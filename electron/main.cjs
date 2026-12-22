@@ -141,7 +141,7 @@ async function openExternalSafe(rawUrl) {
 // ───────────────────────────── paths / logs ─────────────────────────────
 
 function resolvePaths() {
-  const appRoot = app.getAppPath();
+  const appRoot = globalThis.pboxUpdates?.paths.app || app.getAppPath();
   const resourcesDir = IS_DEV ? path.join(appRoot, 'resources') : process.resourcesPath;
   const userDataDir = app.getPath('userData');
   return {
@@ -188,7 +188,7 @@ function initLogger() {
     }
   });
   state.log.info(
-    `P-BOX ${app.getVersion()} starting (standalone): electron=${process.versions.electron} node=${process.versions.node} platform=${process.platform}-${process.arch} packaged=${app.isPackaged}`,
+    `P-BOX ${(globalThis.pboxUpdates?.current.app || app.getVersion())} starting (standalone): electron=${process.versions.electron} node=${process.versions.node} platform=${process.platform}-${process.arch} packaged=${app.isPackaged}`,
   );
   state.log.info(`userData=${state.paths.userDataDir} resources=${state.paths.resourcesDir}`);
 }
@@ -460,7 +460,7 @@ function createEngine() {
     appRoot: state.paths.appRoot,
     resourcesDir: state.paths.resourcesDir,
     userDataDir: state.paths.userDataDir,
-    version: app.getVersion(),
+    version: (globalThis.pboxUpdates?.current.app || app.getVersion()),
     isDev: IS_DEV,
     logDir: state.paths.logDir,
   });
@@ -518,7 +518,7 @@ function buildBootstrapInfo() {
     mode: 'desktop',
     platform: process.platform,
     appId: APP_ID,
-    version: app.getVersion(),
+    version: (globalThis.pboxUpdates?.current.app || app.getVersion()),
     isDev: IS_DEV,
     userDataDir: state.paths ? state.paths.userDataDir : app.getPath('userData'),
     apiBase: engine ? engine.apiBase : null,
@@ -551,7 +551,7 @@ function buildDiagnostics() {
     app: {
       name: APP_NAME,
       appId: APP_ID,
-      version: app.getVersion(),
+      version: (globalThis.pboxUpdates?.current.app || app.getVersion()),
       isPackaged: app.isPackaged,
       isDev: IS_DEV,
       platform: process.platform,
@@ -627,7 +627,7 @@ function createTrayHandle() {
     state.trayHandle = createTray({
       brandDir: state.paths.brandDir,
       platform: process.platform,
-      version: app.getVersion(),
+      version: (globalThis.pboxUpdates?.current.app || app.getVersion()),
       onShow: () => showMainWindow(),
       onQuick: () => quick.toggle(),
       onRestartEngine: () => {
@@ -802,6 +802,10 @@ function registerIpc() {
     });
   };
 
+  handle('pbox:updates',(e,kind,action)=>{
+    if (!e.senderFrame || e.senderFrame!==e.sender.mainFrame || !isSameOrigin(e.senderFrame.url,state.rendererOrigin) || !globalThis.pboxUpdates) throw Error('当前环境无法执行更新');
+    return globalThis.pboxUpdates.ipc(kind,action,{app,state,dialog});
+  });
   const backup = require('./backup.cjs').controller({app,state,dialog});
   handle('pbox:backup', (e,action,payload) => {
     if (!e.senderFrame || e.senderFrame!==e.sender.mainFrame || !isSameOrigin(e.senderFrame.url,state.rendererOrigin)) throw Error('未授权');
@@ -833,6 +837,7 @@ function registerIpc() {
     }
     const firstLaunch = !state.didBootstrap;
     if (state.engineReady) state.didBootstrap = true;
+    if (state.engineReady && !state.fallbackShown) globalThis.pboxUpdates?.commit();
     const restoredPrefs = state.restoredPrefs;
     if (state.engineReady) state.restoredPrefs = undefined;
     return { ...buildBootstrapInfo(), restoredPrefs, firstLaunch: firstLaunch && !restoredPrefs };
@@ -920,8 +925,8 @@ async function onReady() {
   try {
     app.setAboutPanelOptions({
       applicationName: APP_NAME,
-      applicationVersion: app.getVersion(),
-      version: app.getVersion(),
+      applicationVersion: (globalThis.pboxUpdates?.current.app || app.getVersion()),
+      version: (globalThis.pboxUpdates?.current.app || app.getVersion()),
       copyright: 'P-BOX · 独立桌面代理客户端',
     });
     state.paths = resolvePaths();
@@ -940,8 +945,12 @@ async function onReady() {
     // reported through BootGate (bootstrap) instead of crashing the app.
     try {
       await ensureEngine();
+      if (globalThis.pboxUpdates?.trials.includes('core') && state.engine._enabledNodes().length) {
+        await state.engine._writeRuntimeConfig(true,true);
+      }
       if (restore) { await restore.commit(); state.restoredPrefs = restore.ui; }
     } catch (error) {
+      if (globalThis.pboxUpdates?.trials.length) { app.relaunch(); app.quit(); return; }
       if (restore) {
         await state.engine.shutdown().catch(()=>{});
         await restore.rollback();
@@ -966,7 +975,7 @@ async function onReady() {
   }
 }
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
+const gotSingleInstanceLock = !!globalThis.pboxUpdates || app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {

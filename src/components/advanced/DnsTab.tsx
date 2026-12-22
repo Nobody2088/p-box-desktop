@@ -1258,6 +1258,7 @@ export function DnsTab() {
               </button>
             </div>
 
+            <DnsTrace raw={queryResult.raw} system={queryResult.source==='system'}/>
             {queryResult.error ? (
               <div className="pb-adv-query-failed" role="alert">
                 <Icon name="circle-alert" size={14} />
@@ -1388,4 +1389,14 @@ export function DnsTab() {
       )}
     </div>
   )
+}
+
+function DnsTrace({raw,system}:{raw:unknown;system:boolean}){
+ if(system)return <p>本机系统解析器 · 无核心规则、缓存和出站信息。</p>
+ const r=(raw||{}) as {Status?:number;DNSServer?:{tag:string;type:string};Cached?:boolean;MatchedRule?:{description:string;index:number};Outbound?:{name:string;type:string};Answer?:{TTL:number}[]}
+ const ttls=r.Answer?.map(a=>a.TTL).filter(Number.isFinite)??[]
+ return <div style={{lineHeight:1.85,overflowWrap:'anywhere',padding:'8px 0'}}>
+  <div>规则 {r.MatchedRule ? '#'+r.MatchedRule.index+' '+r.MatchedRule.description : '未返回'} → DNS {r.DNSServer ? r.DNSServer.tag+' · '+r.DNSServer.type:'未返回'} → 出站 {r.Outbound?.name||r.Outbound?.type||'未返回'}</div>
+  <div>响应码 {r.Status??'—'} · 缓存 {r.Cached===true?'命中':r.Cached===false?'未命中':'未知'} · 最小 TTL {ttls.length?Math.min(...ttls)+' 秒':'—'}</div>
+ </div>
 }

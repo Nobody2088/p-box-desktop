@@ -69,7 +69,7 @@ function normalizeBootstrap(b: ElectronBootstrap): RuntimeInfo {
     firstLaunch: b.firstLaunch,
     apiBase: b.apiBase.replace(/\/$/, ''),
     token: b.token,
-    version: b.version || '1.0.0',
+    version: b.version || '0.0.1',
     isDev: b.isDev,
     consoleAvailable: b.consoleAvailable !== false,
     engine: b.engine,

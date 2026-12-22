@@ -26,3 +26,5 @@
 *.db
 *.pbox
 *.key
+!docs/
+!docs/*.png

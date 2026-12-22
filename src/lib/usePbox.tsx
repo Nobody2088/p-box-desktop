@@ -137,6 +137,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
   const [runtime, setRuntimeState] = useState<RuntimeInfo | null>(null)
   const [status, setStatus] = useState<ProxyStatus | null>(null)
   const [core, applyCoreState] = useState<CoreStatus | null>(null)
+  const healthRevision = useRef(0)
   const [nodes, setNodes] = useState<NodeItem[]>([])
   const [proxies, setProxies] = useState<Record<string, ProxyEntry>>({})
   const [rules, setRules] = useState<RuleItem[]>([])
@@ -336,6 +337,11 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         const st = await api.proxyStatus()
         if (stale()) return
         setStatus(st)
+        if(st.healthRevision!==undefined && healthRevision.current!==st.healthRevision){
+          const next=await api.nodes()
+          if(stale())return
+          if(Array.isArray(next)){setNodes(next);healthRevision.current=st.healthRevision}
+        }
         const sys = await api.systemProxyStatus().catch(() => null)
         if (stale()) return
         if (sys) setSystemProxyState(sys)

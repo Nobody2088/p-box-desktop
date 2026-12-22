@@ -10,6 +10,7 @@ declare global {
         place: {city: string; lon:number; lat:number; at:number} | null
         auto:boolean; blocked:boolean; pending:boolean; error:string
       } | null>
+      updates?: (kind:'app'|'core',action:'status'|'check'|'download'|'local'|'rollback')=>Promise<{version:string;message:string;latest?:string}>
       backup?: (action:'export'|'import'|'rollback',payload:unknown)=>Promise<string>
       bootstrap: () => Promise<ElectronBootstrap>
       openExternal: (url: string) => Promise<{ ok?: boolean; error?: string } | void>

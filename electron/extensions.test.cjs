@@ -1,0 +1,95 @@
+'use strict'
+const test=require('node:test'),assert=require('node:assert/strict'),path=require('node:path'),os=require('node:os'),fs=require('node:fs')
+const backup=require('./backup.cjs'),{Health}=require('./health.cjs'),{StandaloneEngine}=require('./engine.cjs'),updates=require('./updates.cjs')
+function fixture(t){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'pb-extensions-'))
+ const e=new StandaloneEngine({userDataDir:root,resourcesDir:root})
+ fs.mkdirSync(e.dataDir,{recursive:true})
+ e._normalizeState({version:1,settings:{mixedPort:17893},nodes:[],subscriptions:[],customRules:[],routeGroups:[]})
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+ return {root,e}
+}
+test('authenticated export, reject tampering and unknown files, stage/rollback after interrupted restore',async t=>{
+ const {root,e}=fixture(t)
+ e.state.coreSecret='do-not-export'
+ fs.writeFileSync(path.join(e.dataDir,'services.json'),JSON.stringify({smart:true,cloud:true,network:'restart'}))
+ fs.writeFileSync(path.join(e.dataDir,'untouched'),'original')
+ const data=await backup.capture(e,{skin:'c',autoConnect:true})
+ await backup.validate(e,data)
+ assert.equal(data.files['services.json'].network,'off')
+ const raw=await backup.seal(data,'test-passphrase')
+ assert(!raw.includes('state.json'))
+ const recovered=await backup.open(raw,'test-passphrase')
+ assert.equal(recovered.files['state.json'].coreSecret,undefined)
+ assert.equal(recovered.prefs.autoConnect,false)
+ await assert.rejects(backup.open(raw,'wrong-passphrase'))
+ raw[70]^=1
+ await assert.rejects(backup.open(raw,'test-passphrase'))
+ await assert.rejects(backup.stage(root,{...data,files:{...data.files,'../bad':{}}}))
+ await backup.stage(root,recovered)
+ const tx=await backup.activate(root)
+ assert.equal(tx.ui.skin,'c')
+ await backup.activate(root)
+ assert.equal(fs.readFileSync(path.join(e.dataDir,'untouched'),'utf8'),'original')
+ await backup.stage(root,data)
+ await (await backup.activate(root)).commit()
+ assert(fs.existsSync(path.join(e.dataDir,'state.json')))
+ assert(fs.existsSync(path.join(root,'restore-previous','untouched')))
+})
+function scenario(t){
+ const {e}=fixture(t)
+ const actions=[]
+ e.running=true
+ e.state.nodes=['a','b','c','d'].map((name,i)=>({id:name,name,enabled:true,subscriptionId:i<2?'one':'two'}))
+ e.state.egress={enabled:true,follow:true,primary:'a',backups:['b'],strategy:'failover'}
+ e.refreshSubscription=async sid=>actions.push(sid)
+ e._mutateState=async f=>f()
+ e._coreRequest=async(_method,uri)=>({status:200,data:{delay:uri.includes('/c/')?11:34}})
+ e.getProxies=async()=>({proxies:{proxy:{now:'a'}}})
+ const h=new Health(e,()=> 'network1')
+ t.after(()=>{clearInterval(h.timer);clearTimeout(h.timeout)})
+ const report=async(id,p={})=>{h.onEvent({event:'all_nodes_failed',group_tag:'proxy-main',nodes:['a','b'],event_id:id,...p});await h.tasks}
+ return {e,h,actions,report}
+}
+test('SmartRefresh is opt-in, subscription-limited, deduplicated, gated and ignores recovery',async t=>{
+ const {h,e,actions,report}=scenario(t)
+ await report('0');assert.deepEqual(actions,[])
+ h.cfg.smart=true
+ await report('1',{reason:'recovery'});assert.deepEqual(actions,[])
+ await report('2');await report('2');await report('3');assert.deepEqual(actions,['one'])
+ await report('4',{event:'node_switch',from_node:'c'});assert.deepEqual(actions,['one','two'])
+ e.running=false;await report('5');assert.equal(actions.length,2)
+})
+test('CF candidate selection uses successful proxy checks only, preserves manual and chained selection',async t=>{
+ const {h,e,report}=scenario(t)
+ h.cfg=h.clean({...h.cfg,cloud:true,cfIds:['a','b','c','d']})
+ const p=e.state.egress
+ p.follow=false;await report('a');assert.equal(p.primary,'a')
+ p.follow=true;p.frontEnabled=true;await report('b');assert.equal(p.primary,'a')
+ p.frontEnabled=false;await report('c');assert.equal(p.primary,'c');assert.deepEqual(p.backups,['a','b'])
+ assert.equal(h.view().scores[0].id,'c')
+})
+test('network change settles twice, records omit endpoints and never reconnect a stopped core',async t=>{
+ const {h,e}=scenario(t)
+ let n=0
+ e.restartCore=async()=>n++
+ await h.save({...h.cfg,network:'restart'})
+ h.detect('B');h.detect('network1');assert.equal(n,0)
+ h.detect('C');h.detect('C');await h.tasks;assert.equal(n,1)
+ h.last.clear();e.running=false;h.detect('D');h.detect('D');await h.tasks
+ assert.equal(n,1)
+ h.log('ERROR: lookup sample.invalid: timeout')
+ h.log('ERROR: lookup sample.invalid: timeout')
+ assert.equal(h.view().events[0].count,2)
+ assert(!JSON.stringify(h.view()).includes('sample.invalid'))
+ await h.stop()
+})
+test('signed update channel requires HTTPS and monotonic upstream + numeric revision',()=>{
+ assert(updates.newer('1.14.10+r10','1.14.10+r2'))
+ assert(!updates.newer('1.14.10+r1','1.14.10+r2'))
+ assert(!updates.newer('1.14.9+r900','1.14.10+r1'))
+ assert(!updates.allowed('https://github.com.invalid/'))
+ assert(!updates.allowed('http://github.com/'))
+ assert(!updates.allowed('https://github.com@invalid.example/'))
+ assert.throws(()=>updates.newer('../anything','0.0.1'))
+})

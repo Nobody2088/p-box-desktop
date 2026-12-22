@@ -7,7 +7,7 @@ export const PBOX_CORE_CHIP = 'sing-box · P-BOX 魔改'
 /** Read-only value shown in the desktop settings core row. */
 export const PBOX_CORE_SETTING_VALUE = 'sing-box（P-BOX 魔改核心）'
 /** Source attribution for the bundled, PBox-modified core. */
-export const PBOX_CORE_SOURCE = 'P-BOX Web 端魔改核心（star8618/singboxs）'
+export const PBOX_CORE_SOURCE = 'P-BOX Core · Nobody2088/p-box-core'
 
 /**
  * The desktop engine exposes exactly one `singbox` entry. Keep the lookup

@@ -142,7 +142,7 @@ export function HelpModal({ onClose }: { onClose: () => void }) {
       <button
         type="button"
         className="text-link help-github"
-        onClick={() => void openExternalUrl('https://github.com/p-box2025/P-BOX')}
+        onClick={() => void openExternalUrl('https://github.com/Nobody2088/p-box-desktop')}
       >
         访问 P-BOX 项目主页 <Icon name="arrow-up-right" size={14} />
       </button>

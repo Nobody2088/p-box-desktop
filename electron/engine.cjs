@@ -506,7 +506,7 @@ class StandaloneEngine {
     this.appRoot = opts.appRoot || process.cwd();
     this.resourcesDir = opts.resourcesDir || path.join(this.appRoot, 'resources');
     this.userDataDir = opts.userDataDir;
-    this.version = opts.version || '1.0.0';
+    this.version = opts.version || '0.0.1';
     this.isDev = !!opts.isDev;
     this.logDir = opts.logDir || path.join(this.userDataDir, 'logs');
 
@@ -593,6 +593,7 @@ class StandaloneEngine {
     this._trafficSaveTimer = null;
     this._rulesetCatchupTimer = null;
     this._shuttingDown = false;
+    this.health = new (require('./health.cjs').Health)(this);
     this._tunAllowed = process.platform==='darwin' && process.getuid?.()===0;
     this._tunReason = '当前进程没有创建虚拟网卡的权限，未安装特权服务。请使用系统代理。';
     this._lease = ['darwin','win32'].includes(process.platform) ? new Lease(this.dataDir,adapter(process.platform,runCommand)) : null;
@@ -630,7 +631,7 @@ class StandaloneEngine {
     // Only the bundled PBox-modified sing-box is supported. Never resolve a
     // user-downloaded/upstream binary here: the web-end fork carries the PBox
     // extensions the desktop config generator and engine rely on.
-    return this.bundledCoreBin();
+    return globalThis.pboxUpdates?.paths.core || this.bundledCoreBin();
   }
 
   _rotateLogIfNeeded() {
@@ -674,6 +675,7 @@ class StandaloneEngine {
   _coreLog(line, isErr = false) {
     const clean = stripAnsi(line).trimEnd();
     if (!clean) return;
+    this.health.log(clean);
     this._lastCoreError = clean.slice(0, 400);
     if (this._captureStartup) {
       this._startupLogs = this._startupLogs || [];
@@ -1033,6 +1035,7 @@ class StandaloneEngine {
     return {
       running: this.running,
       stopping: this.stopping,
+      healthRevision: this.health.revision,
       starting: this._starting,
       transition: this._transition || undefined,
       coreType: this.settings.coreType,
@@ -1152,6 +1155,12 @@ class StandaloneEngine {
     };
     const config = buildSingboxConfig(args);
     if (!config || typeof config !== 'object') throw new Error('核心配置生成失败');
+    if (this.apiBase) for (const group of config.outbounds) {
+      if (group.type !== 'failover') continue;
+      group.node_switch_webhook = this.apiBase + '/internal/health-event';
+      group.all_nodes_failed_webhook = group.node_switch_webhook;
+      group.webhook_token = this.health.key;
+    }
     if (preview) {
       const trial = path.join(this.configDir, `check-${crypto.randomUUID()}.json`);
       try {
@@ -1225,6 +1234,7 @@ class StandaloneEngine {
     this.startTimeMs = 0;
     this.coreVersion = '';
     this._stopTrafficPolling();
+    this.health.event('核心异常退出');
     this._engineLog(`代理核心意外退出（code=${code == null ? '-' : code}, signal=${signal || '-'}）`);
     void this._flushTraffic();
     if (this.state.systemProxy?.enabled) {
@@ -1899,7 +1909,7 @@ class StandaloneEngine {
     if (node.enabled === false) throw new HttpError(400, '节点已停用，无法测速');
     const testUrl = /^https?:\/\//i.test(url || '') ? url : this.settings.testUrl;
     const timeout = Math.max(1000, Math.min(15_000, Number(timeoutMs) || 5000));
-    let delay = 0;
+    let delay = 0, transport='TCP';
     if (this.running) {
       try {
         const res = await this._coreRequest(
@@ -1908,7 +1918,7 @@ class StandaloneEngine {
           { timeout: timeout + 5000 },
         );
         if (res.status === 200 && res.data && Number(res.data.delay) > 0) {
-          delay = Math.round(Number(res.data.delay));
+          transport='HTTP';delay = Math.round(Number(res.data.delay));
         }
       } catch {
         delay = 0;
@@ -1921,6 +1931,7 @@ class StandaloneEngine {
     } else {
       delay = await tcpLatency(node.server, node.serverPort, Math.min(timeout, 5000));
     }
+    this.health.sample(node.id,delay,transport);
     this.delays[name] = delay;
     return { delay, name };
   }
@@ -2538,8 +2549,8 @@ class StandaloneEngine {
     };
   }
 
-  async refreshSubscription(id) {
-    const sub = this.state.subscriptions.find((s) => s.id === id);
+  async refreshSubscription(id,stillValid) {
+    const sub = structuredClone(this.state.subscriptions.find((s) => s.id === id));
     if (!sub) throw new HttpError(404, '订阅不存在');
     let fetched;
     try {
@@ -2551,6 +2562,7 @@ class StandaloneEngine {
     }
     await this._mutateState(() => {
       const liveSub = this.state.subscriptions.find((s) => s.id === id);
+      if (stillValid && (!stillValid() || !liveSub || sub.url!==liveSub.url || liveSub.updatedAt!==sub.updatedAt)) throw new Error('恢复设置或订阅已变化');
       if (!liveSub) throw new Error('订阅已不存在');
       const old=new Map(this.state.nodes.filter(n=>n.subscriptionId===id).map(n=>[n.name,n]));
       const policy=egress.normalize(this.state.egress);
@@ -3612,6 +3624,11 @@ class StandaloneEngine {
       routes.push({ method, regex, handler, raw });
     };
 
+    add('GET','/api/desktop/health',()=>this.health.view());
+    add('POST','/api/desktop/health',({body})=>this._exclusive(()=>this.health.save(body)));
+    add('DELETE','/api/desktop/health',()=>this._exclusive(async()=>{
+      this.health.data={events:[],samples:[]};await this.health.flush();return this.health.view();
+    }));
     add('GET', '/api/system/info', () => ({
       name: APP_NAME,
       version: this.version,
@@ -3943,6 +3960,13 @@ class StandaloneEngine {
       });
       return;
     }
+    if (url.pathname==='/internal/health-event') {
+      if (req.method!=='POST'||req.headers['x-pbox-internal-token']!==this.health.key||req.headers.origin) {
+        this._sendJson(res,403,{message:'禁止访问'}); return;
+      }
+      this.health.onEvent(await this._readBody(req));
+      this._sendJson(res,200,{ok:true});return;
+    }
     const auth = String(req.headers.authorization || '');
     if (auth !== `Bearer ${this.token}`) {
       this._sendJson(res, 401, { code: 401, message: '未授权：请通过桌面端访问本机引擎' });
@@ -4016,6 +4040,7 @@ class StandaloneEngine {
       }
     }
     await this._loadTraffic();
+    await this.health.init();
     try {
       await this.rulesets.init();
       // Catch up on a due auto-update shortly after launch (the periodic timer
@@ -4041,6 +4066,7 @@ class StandaloneEngine {
   async shutdown() {
     if (this._shuttingDown) return;
     this._shuttingDown = true;
+    await this.health.stop();
     try {
       if (this._rulesetCatchupTimer) {
         clearTimeout(this._rulesetCatchupTimer);

@@ -33,7 +33,7 @@ function sanitize(data) {
  s.systemProxy={enabled:false,host:'127.0.0.1',port:s.settings.mixedPort}
  Object.assign(s.settings,{tun:false,systemProxy:false,autoStart:false,allowLan:false})
  delete s.token;delete s.coreSecret
- if(files['services.json']){files['services.json'].cloud=false;files['services.json'].smart=false}
+ if(files['services.json']){files['services.json'].cloud=false;files['services.json'].smart=false;files['services.json'].network='off'}
  return {schema:1,created:data.created,files,prefs:prefs(data.prefs)}
 }
 async function capture(engine,ui){

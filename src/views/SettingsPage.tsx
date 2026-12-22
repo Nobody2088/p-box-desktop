@@ -495,7 +495,7 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
       ? '当前由 TUN 接管流量。关闭后会切回系统代理模式，切换会短暂重启核心。'
       : '已选择 TUN 模式；下次连接时尝试用 TUN 接管全部流量，可能需要管理员 / root 权限。'
     : isConnected
-      ? '在线时切换会重启核心并尝试创建虚拟网卡；可能需要管理员 / root 权限，失败会回退并提示。'
+      ? '在线时切换会重启核心并尝试创建虚拟网卡；可能需要管理员 / root 权限，失败时请检查当前连接状态。'
       : '下次连接时尝试用 TUN 接管全部流量；可能需要管理员 / root 权限，日常使用建议系统代理。'
 
   const busyText =
@@ -970,7 +970,7 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
           <div className="pb-setting-note">
             <Icon name="shield" size={14} />
             <span>
-              TUN 需要核心创建虚拟网卡，macOS / Windows 上可能要求管理员或 root 权限；失败会自动回退并提示。日常使用建议系统代理。
+              本版本未安装特权服务，无法代为提权。没有创建虚拟网卡的权限时阻止开启 TUN，保留现有代理。请勿以 root 身份启动应用。
             </span>
           </div>
         </Section>

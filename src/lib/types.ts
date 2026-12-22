@@ -22,6 +22,7 @@ export type TransparentMode = 'off' | 'tun' | 'tproxy' | 'redirect'
 export type CoreType = 'singbox'
 
 export interface ProxyStatus {
+  healthRevision?: number
   egress?: EgressSummary
   selectedNode?: string
   running: boolean

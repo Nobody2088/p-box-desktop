@@ -1,10 +1,10 @@
 {
   "name": "pbox-desktop",
   "productName": "P-BOX",
-  "version": "1.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "P-BOX desktop for macOS and Windows",
-  "main": "electron/main.cjs",
+  "main": "electron/entry.cjs",
   "author": "P-BOX",
   "license": "MIT",
   "scripts": {
