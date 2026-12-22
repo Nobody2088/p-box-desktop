@@ -20,6 +20,7 @@ import {
 import { sleep } from './format'
 import { getPrefs, setPrefs, toggleFavorite as toggleFavoritePref, usePrefs } from './prefs'
 import { buildNodeLabels, labelForProxyName, nodeDestination, type NodeLabel } from './regions'
+import { translate, useI18n } from '../i18n'
 import type {
   ActivityEntry,
   CoreStatus,
@@ -48,11 +49,20 @@ export type BusyKind =
   | 'test'
   | 'restart'
 
+export interface ToastSource {
+  title: string
+  titleVars?: Record<string, string | number>
+  message?: string
+  messageVars?: Record<string, string | number>
+}
+
 export interface ToastMessage {
   id: number
   kind: 'success' | 'error' | 'info'
   title: string
   message?: string
+  /** Original source so a toast already on screen follows a language switch. */
+  source?: ToastSource
 }
 
 export interface TrafficSample {
@@ -126,6 +136,7 @@ const ZERO_TRAFFIC: TrafficSample[] = Array.from({ length: 48 }, () => ({ up: 0,
 
 export function PboxProvider({ children }: { children: ReactNode }) {
   const prefs = usePrefs()
+  const { t } = useI18n('shell')
   const prefsRef = useRef(prefs)
   prefsRef.current = prefs
   const labelByNameRef = useRef<Record<string, NodeLabel>>({})
@@ -187,14 +198,34 @@ export function PboxProvider({ children }: { children: ReactNode }) {
   phaseRef.current = phase
   const prevRunningRef = useRef<boolean | null>(null)
 
-  const notify = useCallback((kind: ToastMessage['kind'], title: string, message?: string) => {
+  const toastMessage = useCallback((kind: ToastMessage['kind'], source: ToastSource) => {
     const id = ++toastSeq.current
-    setToast({ id, kind, title, message })
+    setToast({
+      id,
+      kind,
+      title: translate('shell', source.title, source.titleVars),
+      message: source.message === undefined ? undefined : translate('shell', source.message, source.messageVars),
+      source,
+    })
     if (toastTimer.current) window.clearTimeout(toastTimer.current)
     toastTimer.current = window.setTimeout(() => {
       setToast((current) => (current?.id === id ? null : current))
     }, 3600)
   }, [])
+
+  /** Public notify: callers pass text already translated through their own dictionary. */
+  const notify = useCallback((kind: ToastMessage['kind'], title: string, message?: string) => {
+    toastMessage(kind, { title, message })
+  }, [toastMessage])
+
+  /** Internal helper: keep the Chinese source so a visible toast follows language switches. */
+  const notifySource = useCallback((kind: ToastMessage['kind'], source: ToastSource) => {
+    toastMessage(kind, source)
+  }, [toastMessage])
+
+  const errText = useCallback((err: unknown): string => (
+    translate('shell', err instanceof Error ? err.message : String(err))
+  ), [])
 
   const clearToast = useCallback(() => {
     if (toastTimer.current) window.clearTimeout(toastTimer.current)
@@ -276,7 +307,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
       } else if (!rt) {
         rt = await initRuntime()
       }
-      if (!rt) throw new Error('无法初始化 P-BOX 运行时')
+      if (!rt) throw new Error(translate('shell', '无法初始化 P-BOX 运行时'))
       setRuntimeState(rt)
       setRuntimeVersion((v) => v + 1)
       const st = await refreshAllInner()
@@ -304,15 +335,15 @@ export function PboxProvider({ children }: { children: ReactNode }) {
       if (rt) setRuntimeState(rt)
       setRuntimeVersion((v) => v + 1)
       await refreshAllInner()
-      notify('success', '本机引擎已重启', '认证与代理状态已重新同步')
+      notifySource('success', { title: '本机引擎已重启', message: '认证与代理状态已重新同步' })
       addActivity('info', '本机引擎已重启')
     } catch (err) {
       await syncStatus()
-      notify('error', '重启引擎失败', err instanceof Error ? err.message : String(err))
+      notifySource('error', { title: '重启引擎失败', message: errText(err) })
     } finally {
       setBusy(null)
     }
-  }, [addActivity, notify, refreshAllInner, pending, syncStatus])
+  }, [addActivity, errText, notifySource, refreshAllInner, pending, syncStatus])
 
   // Initial boot.
   useEffect(() => {
@@ -459,7 +490,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         }
         await sleep(450)
       }
-      throw new Error(last ? '操作超时，请稍后重试' : '无法获取代理状态')
+      throw new Error(translate('shell', last ? '操作超时，请稍后重试' : '无法获取代理状态'))
     },
     [],
   )
@@ -480,12 +511,14 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         if (result?.status) setStatus(result.status)
         await waitForStatus((s) => !s.running && !s.stopping && !s.starting && !s.transition, 35_000)
         await refreshSystemProxy()
-        notify('success', '已断开连接', '本机代理端口已关闭')
+        notifySource('success', { title: '已断开连接', message: '本机代理端口已关闭' })
         return
       }
       const { tun: wantTun, systemProxy: applySystem } = prefsRef.current
       if (wantTun && !(current.supportedModes || ['tun', 'off']).includes('tun')) {
-        throw new Error(current.tunUnavailableReason || '当前平台不支持 TUN 模式')
+        throw new Error(current.tunUnavailableReason
+          ? translate('shell', current.tunUnavailableReason)
+          : translate('shell', '当前平台不支持 TUN 模式'))
       }
       await api.setTransparentMode(wantTun ? 'tun' : 'off')
       const result = await api.proxyStart()
@@ -499,23 +532,26 @@ export function PboxProvider({ children }: { children: ReactNode }) {
           detail = '系统代理已指向本机端口'
         } catch (err) {
           failed = true
-          detail = err instanceof Error ? err.message : String(err)
+          detail = errText(err)
         }
       }
       await refreshSystemProxy()
       const confirmed = await api.proxyStatus()
       setStatus(confirmed)
-      if (!confirmed.running || confirmed.stopping || confirmed.transition) throw new Error('核心未保持运行，请查看连接日志')
-      notify(failed ? 'error' : 'success', failed ? '本机端口已启动，系统代理设置失败' : '已连接到 P-BOX', detail)
+      if (!confirmed.running || confirmed.stopping || confirmed.transition) throw new Error(translate('shell', '核心未保持运行，请查看连接日志'))
+      notifySource(failed ? 'error' : 'success', {
+        title: failed ? '本机端口已启动，系统代理设置失败' : '已连接到 P-BOX',
+        message: detail,
+      })
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = errText(err)
       const [actual] = await Promise.all([syncStatus(), refreshSystemProxy()])
       const action = connect ? '连接' : '断开连接'
-      const title = !actual ? '无法确认代理状态' : actual.running === connect
+      const titleSource = !actual ? '无法确认代理状态' : actual.running === connect
         ? (connect ? '核心已运行，连接流程未完成' : '核心已停止，断开流程未完成')
         : action + '失败'
-      addActivity('error', title + '：' + msg)
-      notify('error', title, msg)
+      addActivity('error', titleSource + '：' + msg)
+      notifySource('error', { title: titleSource, message: msg })
     } finally {
       setBusy(null)
       // Ancillary statistics must not hold the power control hostage.
@@ -525,7 +561,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         if (generation.current === token) setRouteStats(stats)
       }).catch(() => {})
     }
-  }, [addActivity, notify, refreshRuntimeData, refreshSystemProxy, status, syncStatus, testingAll, waitForStatus])
+  }, [addActivity, errText, notifySource, refreshRuntimeData, refreshSystemProxy, status, syncStatus, testingAll, waitForStatus])
 
   runPowerRef.current = doPower
 
@@ -548,15 +584,15 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         await refreshRuntimeData()
         const names: Record<string, string> = { rule: '规则', global: '全局', direct: '直连' }
         addActivity('mode', `代理模式已切换为${names[mode] || mode}`)
-        notify('success', `${names[mode] || mode}模式已启用`)
+        notifySource('success', { title: '{name}模式已启用', titleVars: { name: translate('shell', names[mode] || mode) } })
       } catch (err) {
         await syncStatus()
-        notify('error', '切换代理模式失败', err instanceof Error ? err.message : String(err))
+        notifySource('error', { title: '切换代理模式失败', message: errText(err) })
       } finally {
         setBusy(null)
       }
     },
-    [addActivity, notify, refreshRuntimeData, status, waitForStatus, pending, syncStatus],
+    [addActivity, errText, notifySource, refreshRuntimeData, status, waitForStatus, pending, syncStatus],
   )
 
   const followEgress = useCallback(async()=>{
@@ -565,18 +601,18 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     try {
       await api.followEgress()
       await Promise.all([refreshRuntimeData(),syncStatus()])
-      notify('success','已跟随策略出口')
+      notifySource('success', { title: '已跟随策略出口' })
     } catch (err) {
       await syncStatus()
-      notify('error','跟随失败',String(err))
+      notifySource('error', { title: '跟随失败', message: errText(err) })
     } finally { setBusy(null) }
-  },[notify,refreshRuntimeData,pending,syncStatus])
+  },[errText,notifySource,refreshRuntimeData,pending,syncStatus])
 
   const selectNode = useCallback(
     async (name: string, confirmed=false) => {
       if (busyRef.current || pending || !name) return
       if (name === currentNameRef.current && status?.running && !status.egress?.follow) return
-      if (status?.egress?.follow && !confirmed && !window.confirm('手选节点会退出自动策略，绕过默认出口的主备与前置链。要固定到此节点吗？')) return
+      if (status?.egress?.follow && !confirmed && !window.confirm(translate('shell', '手选节点会退出自动策略，绕过默认出口的主备与前置链。要固定到此节点吗？'))) return
       setBusy('node')
       try {
         await api.selectNode(name)
@@ -584,15 +620,15 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         setPrefs({ lastNode: name })
         const label = labelByNameRef.current[name]?.label || labelForProxyName(name).label
         addActivity('node', `已切换到 ${label}`)
-        notify('success', `已选择 ${label}`)
+        notifySource('success', { title: '已选择 {label}', titleVars: { label } })
       } catch (err) {
         await syncStatus()
-        notify('error', '切换节点失败', err instanceof Error ? err.message : String(err))
+        notifySource('error', { title: '切换节点失败', message: errText(err) })
       } finally {
         setBusy(null)
       }
     },
-    [addActivity, notify, status, refreshRuntimeData, pending, syncStatus],
+    [addActivity, errText, notifySource, status, refreshRuntimeData, pending, syncStatus],
   )
 
   const testNode = useCallback(
@@ -624,7 +660,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     try {
       const names = nodes.filter((n) => n.enabled !== false).map((n) => n.name)
       if (!names.length) {
-        notify('info', '还没有可测速的节点', '先在「节点」中添加分享链接或订阅，并启用至少一个节点')
+        notifySource('info', { title: '还没有可测速的节点', message: '先在「节点」中添加分享链接或订阅，并启用至少一个节点' })
         return
       }
       let cursor = 0
@@ -637,11 +673,11 @@ export function PboxProvider({ children }: { children: ReactNode }) {
       }
       await Promise.all(Array.from({ length: Math.min(4, names.length) }, () => worker()))
       addActivity('info', `已完成 ${names.length} 个节点的延迟测速`)
-      notify('success', '测速完成', `已更新 ${names.length} 个节点的延迟`)
+      notifySource('success', { title: '测速完成', message: '已更新 {n} 个节点的延迟', messageVars: { n: names.length } })
     } finally {
       setTestingAll(false)
     }
-  }, [addActivity, nodes, notify, testNode, testingAll])
+  }, [addActivity, nodes, notifySource, testNode, testingAll])
 
   const toggleSystemProxy = useCallback(async () => {
     if (busyRef.current || pending) return
@@ -651,14 +687,17 @@ export function PboxProvider({ children }: { children: ReactNode }) {
       : !prefsRef.current.tun && prefsRef.current.systemProxy)
     if(systemProxy?.pending){
       setBusy('system')
-      try{await api.disableSystemProxy();await refreshSystemProxy();notify('success','已处理系统代理恢复请求')}
-      catch(err){notify('error','系统代理尚未恢复',String(err))}
+      try{await api.disableSystemProxy();await refreshSystemProxy();notifySource('success',{title:'已处理系统代理恢复请求'})}
+      catch(err){notifySource('error',{title:'系统代理尚未恢复',message:errText(err)})}
       finally{setBusy(null)}
       return
     }
     if (!current?.running) {
       setPrefs({ systemProxy: wantOn, tun: false })
-      notify('info', wantOn ? '已记住系统代理设置' : '已关闭系统代理', wantOn ? '下次连接时会自动设置系统代理' : '下次连接时仅启动本机代理端口')
+      notifySource('info', {
+        title: wantOn ? '已记住系统代理设置' : '已关闭系统代理',
+        message: wantOn ? '下次连接时会自动设置系统代理' : '下次连接时仅启动本机代理端口',
+      })
       return
     }
     setBusy('system')
@@ -668,7 +707,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         setPrefs({ systemProxy: false })
         await refreshSystemProxy()
         addActivity('settings', '已关闭系统代理')
-        notify('success', '已关闭系统代理', '代理仍在运行，端口保持可用')
+        notifySource('success', { title: '已关闭系统代理', message: '代理仍在运行，端口保持可用' })
       } else {
         if (current.transparentMode !== 'off') {
           await api.setTransparentMode('off',true)
@@ -678,15 +717,15 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         setPrefs({ systemProxy: true, tun: false })
         await refreshSystemProxy()
         addActivity('settings', '已开启系统代理')
-        notify('success', '系统代理已开启')
+        notifySource('success', { title: '系统代理已开启' })
       }
     } catch (err) {
-      notify('error', '切换系统代理失败', err instanceof Error ? err.message : String(err))
+      notifySource('error', { title: '切换系统代理失败', message: errText(err) })
       await refreshSystemProxy()
     } finally {
       setBusy(null)
     }
-  }, [addActivity, notify, refreshSystemProxy, status, systemProxy, pending, waitForStatus])
+  }, [addActivity, errText, notifySource, refreshSystemProxy, status, systemProxy, pending, waitForStatus])
 
   const toggleTun = useCallback(async () => {
     if (busyRef.current || pending) return
@@ -695,7 +734,11 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     const currentlyOn = running ? current?.transparentMode === 'tun' : prefsRef.current.tun
     const wantOn = !currentlyOn
     if (wantOn && !(current?.supportedModes || ['tun', 'off']).includes('tun')) {
-      notify('error', current?.tunUnavailableReason||'当前平台不支持 TUN 模式')
+      notifySource('error', {
+        title: current?.tunUnavailableReason
+          ? translate('shell', current.tunUnavailableReason)
+          : '当前平台不支持 TUN 模式',
+      })
       return
     }
     if (!running) {
@@ -704,9 +747,12 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         await api.setTransparentMode(wantOn ? 'tun' : 'off')
         setPrefs({ tun: wantOn, systemProxy: wantOn ? false : true })
         await waitForStatus((s) => !s.stopping && s.transparentMode === (wantOn ? 'tun' : 'off'), 8_000)
-        notify('info', wantOn ? '已选择 TUN 模式' : '已切换为系统代理模式', wantOn ? '下次连接时使用 TUN 接管流量' : '下次连接时使用系统代理')
+        notifySource('info', {
+          title: wantOn ? '已选择 TUN 模式' : '已切换为系统代理模式',
+          message: wantOn ? '下次连接时使用 TUN 接管流量' : '下次连接时使用系统代理',
+        })
       } catch (err) {
-        notify('error', '设置代理模式失败', err instanceof Error ? err.message : String(err))
+        notifySource('error', { title: '设置代理模式失败', message: errText(err) })
       } finally {
         setBusy(null)
       }
@@ -721,24 +767,24 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         setStatus(next)
         await refreshSystemProxy()
         addActivity('settings', '已开启 TUN 模式')
-        notify('success', 'TUN 模式已开启', '流量由系统虚拟网卡接管')
+        notifySource('success', { title: 'TUN 模式已开启', message: '流量由系统虚拟网卡接管' })
       } else {
         await api.setTransparentMode('off',true)
         await waitForStatus((s) => s.running && !s.stopping && s.transparentMode === 'off', 35_000)
         setPrefs({ tun: false, systemProxy: true })
         await refreshSystemProxy()
         addActivity('settings', '已关闭 TUN 模式，恢复系统代理')
-        notify('success', '已切换为系统代理模式')
+        notifySource('success', { title: '已切换为系统代理模式' })
       }
     } catch (err) {
-      notify('error', wantOn ? '开启 TUN 模式失败' : '关闭 TUN 模式失败', err instanceof Error ? err.message : String(err))
+      notifySource('error', { title: wantOn ? '开启 TUN 模式失败' : '关闭 TUN 模式失败', message: errText(err) })
       await refreshSystemProxy()
       const st = await api.proxyStatus().catch(() => null)
       if (st) setStatus(st)
     } finally {
       setBusy(null)
     }
-  }, [addActivity, notify, refreshSystemProxy, status, pending, waitForStatus])
+  }, [addActivity, errText, notifySource, refreshSystemProxy, status, pending, waitForStatus])
 
   const toggleRuleDisabled = useCallback(
     async (index: number, disabled: boolean) => {
@@ -746,12 +792,12 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         await api.toggleRule(index, disabled)
         const r = await api.rules()
         if (Array.isArray(r.rules)) setRules(r.rules)
-        notify('success', disabled ? '规则已停用' : '规则已启用')
+        notifySource('success', { title: disabled ? '规则已停用' : '规则已启用' })
       } catch (err) {
-        notify('error', '更新规则失败', err instanceof Error ? err.message : String(err))
+        notifySource('error', { title: '更新规则失败', message: errText(err) })
       }
     },
-    [notify],
+    [errText, notifySource],
   )
 
   const refresh = useCallback(async () => {
@@ -759,13 +805,13 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     setRefreshing(true)
     try {
       await refreshAllInner()
-      notify('success', '状态已刷新')
+      notifySource('success', { title: '状态已刷新' })
     } catch (err) {
-      notify('error', '刷新失败', err instanceof Error ? err.message : String(err))
+      notifySource('error', { title: '刷新失败', message: errText(err) })
     } finally {
       setRefreshing(false)
     }
-  }, [notify, refreshAllInner, refreshing])
+  }, [errText, notifySource, refreshAllInner, refreshing])
 
   const refreshRules = useCallback(async () => {
     try {
@@ -788,7 +834,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     if (cv) applyCoreState(cv)
   }, [])
 
-  const nodeLabels = useMemo(() => buildNodeLabels(nodes), [nodes])
+  const nodeLabels = useMemo(() => buildNodeLabels(nodes, prefs.language), [nodes, prefs.language])
   const labelById = nodeLabels
   const labelByName = useMemo(() => {
     const map: Record<string, NodeLabel> = {}
@@ -796,7 +842,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
       if (labelById[node.id]) map[node.name] = labelById[node.id]
     }
     return map
-  }, [nodes, labelById])
+  }, [nodes, labelById, prefs.language])
   labelByNameRef.current = labelByName
 
   const currentGroup = useMemo(() => {
@@ -836,16 +882,18 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     ? prefs.lastNode
     : nodes[0]?.name || ''
   const known = (name?: string) => name && nodes.some(n=>n.name===name) ? name : ''
-  const currentNodeName = status?.egress?.follow ? (!['single','failover'].includes(status.egress.strategy) ? '负载均衡' : status.running ? known(proxies['proxy-main']?.now) || '策略出口' : status.egress.primary) : known(resolvedNodeName) || known(status?.selectedNode) || resolvedNodeName || fallbackSelected
+  const loadBalanceName = translate('shell', '负载均衡')
+  const policyEgressName = translate('shell', '策略出口')
+  const currentNodeName = status?.egress?.follow ? (!['single','failover'].includes(status.egress.strategy) ? loadBalanceName : status.running ? known(proxies['proxy-main']?.now) || policyEgressName : status.egress.primary) : known(resolvedNodeName) || known(status?.selectedNode) || resolvedNodeName || fallbackSelected
   currentNameRef.current = currentNodeName
 
   const currentNode = useMemo(
     () => nodes.find((n) => n.name === currentNodeName) || null,
-    [nodes, currentNodeName],
+    [nodes, currentNodeName, prefs.language],
   )
   const currentLabel = useMemo(
-    () => (currentNode ? nodeLabels[currentNode.id] : null) || labelForProxyName(currentNodeName || 'P-BOX'),
-    [currentNode, currentNodeName, nodeLabels],
+    () => (currentNode ? nodeLabels[currentNode.id] : null) || labelForProxyName(currentNodeName || 'P-BOX', prefs.language),
+    [currentNode, currentNodeName, nodeLabels, prefs.language],
   )
 
   const uptime = useMemo(() => {
@@ -870,11 +918,11 @@ export function PboxProvider({ children }: { children: ReactNode }) {
   const transition = busy === 'connecting' || busy === 'disconnecting' ? busy
     : busy === 'restart' ? 'restarting'
     : pending
-  const connectionLabel = transition === 'connecting' ? '正在连接'
-    : transition === 'disconnecting' ? '正在断开连接'
-    : transition === 'restarting' ? '正在重载'
-    : !status ? '正在同步' : status.running ? '已连接' : '未连接'
-  const powerLabel = transition || !status ? connectionLabel : status.running ? '断开连接' : '立即连接'
+  const connectionLabel = transition === 'connecting' ? t('正在连接')
+    : transition === 'disconnecting' ? t('正在断开连接')
+    : transition === 'restarting' ? t('正在重载')
+    : !status ? t('正在同步') : status.running ? t('已连接') : t('未连接')
+  const powerLabel = transition || !status ? connectionLabel : status.running ? t('断开连接') : t('立即连接')
   const visualConnected = !!status?.running && !transition
 
   const value: PboxContextValue = {
@@ -935,7 +983,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
 
 export function usePbox(): PboxContextValue {
   const ctx = useContext(PboxContext)
-  if (!ctx) throw new Error('usePbox 必须在 PboxProvider 内使用')
+  if (!ctx) throw new Error(translate('shell', 'usePbox 必须在 PboxProvider 内使用'))
   return ctx
 }
 

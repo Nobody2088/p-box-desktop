@@ -61,7 +61,7 @@ const pbox = {
     done:(id,result)=>ipcRenderer.send('quick:done',id,result),
     update:snapshot=>ipcRenderer.send('quick:update',snapshot)
   },
-  origin: action => invoke('pbox:origin', action),
+  origin: (action, lang) => invoke('pbox:origin', action, lang),
   // Identity
   isDesktop: true,
 
@@ -85,6 +85,7 @@ const pbox = {
   // Shell integration
   openExternal: (url) => invoke('pbox:open-external', url),
   setBadge: (value) => invoke('pbox:set-badge', value),
+  setLanguage: (lang) => invoke('pbox:set-language', lang),
   quit: () => invoke('pbox:quit'),
 };
 

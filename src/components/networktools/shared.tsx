@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon } from '../../art'
+import { localizeBackendText, translate, useT } from '../../i18n'
 import { cn } from '../../lib/format'
 import type {
   ToolsMeta,
@@ -335,10 +336,10 @@ export const DEFAULT_COMMON_PORTS = FALLBACK_META.common_ports.map((item) => ite
 export function errorText(err: unknown, fallback = '操作失败，请稍后重试。'): string {
   if (err && typeof err === 'object' && 'message' in err) {
     const message = (err as { message?: unknown }).message
-    if (typeof message === 'string' && message.trim()) return message
+    if (typeof message === 'string' && message.trim()) return localizeBackendText(message)
   }
-  if (typeof err === 'string' && err.trim()) return err
-  return fallback
+  if (typeof err === 'string' && err.trim()) return localizeBackendText(err)
+  return translate('tools-guide', fallback)
 }
 
 export function formatMs(value: number | null | undefined, digits = 1): string {
@@ -402,10 +403,10 @@ export function joinPorts(ports: number[]): string {
 
 export function parsePortsInput(raw: string): { ports: number[]; error: string | null } {
   const text = raw.trim()
-  if (!text) return { ports: [], error: '请输入要扫描的端口，例如 80,443 或 1-1024。' }
+  if (!text) return { ports: [], error: translate('tools-guide', '请输入要扫描的端口，例如 80,443 或 1-1024。') }
   const ports: number[] = []
   const tokens = text.split(/[,\s，、;；]+/).filter(Boolean)
-  if (!tokens.length) return { ports: [], error: '请输入要扫描的端口，例如 80,443 或 1-1024。' }
+  if (!tokens.length) return { ports: [], error: translate('tools-guide', '请输入要扫描的端口，例如 80,443 或 1-1024。') }
   for (const token of tokens) {
     const range = token.match(/^(\d+)\s*[-~—–]\s*(\d+)$/)
     if (range) {
@@ -418,26 +419,38 @@ export function parsePortsInput(raw: string): { ports: number[]; error: string |
         end > 65535 ||
         start > end
       ) {
-        return { ports: [], error: `端口范围无效：${token}，请输入 1–65535 之间的端口。` }
+        return {
+          ports: [],
+          error: translate('tools-guide', '端口范围无效：{token}，请输入 1–65535 之间的端口。', { token }),
+        }
       }
       if (end - start > 4096) {
-        return { ports: [], error: `端口范围过大：${token}，请缩小范围（建议不超过 4096 个端口）。` }
+        return {
+          ports: [],
+          error: translate('tools-guide', '端口范围过大：{token}，请缩小范围（建议不超过 4096 个端口）。', { token }),
+        }
       }
       for (let p = start; p <= end; p += 1) ports.push(p)
       continue
     }
     if (!/^\d+$/.test(token)) {
-      return { ports: [], error: `端口格式无效：${token}，请输入数字端口或 80-90 形式的范围。` }
+      return {
+        ports: [],
+        error: translate('tools-guide', '端口格式无效：{token}，请输入数字端口或 80-90 形式的范围。', { token }),
+      }
     }
     const port = Number(token)
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      return { ports: [], error: `端口超出范围：${token}，请输入 1–65535 之间的端口。` }
+      return {
+        ports: [],
+        error: translate('tools-guide', '端口超出范围：{token}，请输入 1–65535 之间的端口。', { token }),
+      }
     }
     ports.push(port)
   }
   const unique = Array.from(new Set(ports))
   if (unique.length > 4096) {
-    return { ports: [], error: '端口数量过多，请控制在 4096 个以内。' }
+    return { ports: [], error: translate('tools-guide', '端口数量过多，请控制在 4096 个以内。') }
   }
   return { ports: unique, error: null }
 }
@@ -487,8 +500,10 @@ export function CopyButton({
   className?: string
   disabled?: boolean
 }) {
+  const t = useT('tools-guide')
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const timer = useRef<number | null>(null)
+  const stateLabel = state === 'copied' ? t('已复制') : state === 'failed' ? t('复制失败') : t(label)
 
   useEffect(() => {
     setState('idle')
@@ -520,13 +535,11 @@ export function CopyButton({
       )}
       onClick={() => void onCopy()}
       disabled={disabled || !text}
-      aria-label={state === 'copied' ? '已复制' : state === 'failed' ? '复制失败' : label}
+      aria-label={stateLabel}
       data-copy-state={state}
     >
       <Icon name={state === 'copied' ? 'check' : state === 'failed' ? 'circle-alert' : 'copy'} size={14} />
-      <span aria-live="polite">
-        {state === 'copied' ? '已复制' : state === 'failed' ? '复制失败' : label}
-      </span>
+      <span aria-live="polite">{stateLabel}</span>
     </button>
   )
 }

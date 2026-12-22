@@ -1,5 +1,6 @@
 import { useMemo, type DragEvent } from 'react'
 import { Icon } from '../../art'
+import { useI18n } from '../../i18n'
 import type { NodeItem, RouteGroupView } from '../../lib/types'
 import {
   CATEGORY_LABEL,
@@ -59,12 +60,16 @@ export function GroupCard({
   onDragOverCard,
   onDropCard,
 }: GroupCardProps) {
+  const { t } = useI18n('rules-editor')
   const cat = categoryOf(group)
   const mode = bindingMode(group)
   const names = boundNodeNames(group)
   const srs = group.srs || []
   const rules = group.rules || []
   const icon = group.icon || 'route'
+  const groupName = t(group.name || '')
+  const catLabel = t(CATEGORY_LABEL[cat])
+  const description = group.description ? t(group.description) : t('未填写描述')
 
   const nodeMap = useMemo(() => {
     const m = new Map<string, NodeItem>()
@@ -164,8 +169,8 @@ export function GroupCard({
           <button
             type="button"
             className="pb-rg-movebtn"
-            aria-label={`上移 ${group.name}`}
-            title={index === 0 ? '已在最前' : `上移 ${group.name}`}
+            aria-label={t('上移 {name}', { name: groupName })}
+            title={index === 0 ? t('已在最前') : t('上移 {name}', { name: groupName })}
             disabled={locked || index === 0}
             onClick={(event) => {
               stop(event)
@@ -177,8 +182,8 @@ export function GroupCard({
           <button
             type="button"
             className="pb-rg-movebtn"
-            aria-label={`下移 ${group.name}`}
-            title={index === total - 1 ? '已在最后' : `下移 ${group.name}`}
+            aria-label={t('下移 {name}', { name: groupName })}
+            title={index === total - 1 ? t('已在最后') : t('下移 {name}', { name: groupName })}
             disabled={locked || index === total - 1}
             onClick={(event) => {
               stop(event)
@@ -192,7 +197,7 @@ export function GroupCard({
           className="pb-rg-drag"
           draggable={!locked}
           role="presentation"
-          title="拖拽调整顺序"
+          title={t('拖拽调整顺序')}
           onClick={stop}
           onDragStart={onDragStartHandle}
           onDragEnd={onDragEnd}
@@ -208,17 +213,17 @@ export function GroupCard({
           </span>
           <div className="pb-rg-titlewrap">
             <div className="pb-rg-title">
-              <h3 title={group.name}>{group.name}</h3>
-              <span className={`pb-rg-catbadge pb-rg-catbadge-${cat}`}>{CATEGORY_LABEL[cat]}</span>
+              <h3 title={groupName}>{groupName}</h3>
+              <span className={`pb-rg-catbadge pb-rg-catbadge-${cat}`}>{catLabel}</span>
               {group.custom ? (
-                <span className="pb-rg-origin pb-rg-origin-custom">自定义</span>
+                <span className="pb-rg-origin pb-rg-origin-custom">{t('自定义')}</span>
               ) : (
-                <span className="pb-rg-origin">预设</span>
+                <span className="pb-rg-origin">{t('预设')}</span>
               )}
-              {!group.enabled && <span className="pb-rg-offbadge">已停用</span>}
+              {!group.enabled && <span className="pb-rg-offbadge">{t('已停用')}</span>}
             </div>
-            <p className="pb-rg-desc" title={group.description || undefined}>
-              {group.description || '未填写描述'}
+            <p className="pb-rg-desc" title={group.description ? description : undefined}>
+              {description}
             </p>
           </div>
         </div>
@@ -228,10 +233,12 @@ export function GroupCard({
             <div className="pb-rg-blockhead">
               <span className="pb-rg-label">
                 <Icon name="cable" size={13} />
-                {cat === 'proxy' ? '节点绑定' : '出口方式'}
+                {cat === 'proxy' ? t('节点绑定') : t('出口方式')}
               </span>
               {cat === 'proxy' && (
-                <span className="pb-rg-subcount">{names.length === 0 ? '跟随主代理' : `${names.length} 个节点`}</span>
+                <span className="pb-rg-subcount">
+                  {names.length === 0 ? t('跟随主代理') : t('{n} 个节点', { n: names.length })}
+                </span>
               )}
             </div>
             <div className="pb-rg-bindrow">
@@ -239,9 +246,9 @@ export function GroupCard({
                 <>
                   <span className="pb-rg-mode is-main">
                     <Icon name="arrow-up-right" size={12} />
-                    主代理
+                    {t('主代理')}
                   </span>
-                  <span className="pb-rg-bindnote">· 默认出口，跟随主代理当前节点</span>
+                  <span className="pb-rg-bindnote">{t('· 默认出口，跟随主代理当前节点')}</span>
                 </>
               )}
               {cat === 'proxy' && names.length === 1 && (
@@ -250,17 +257,23 @@ export function GroupCard({
                     <span
                       key={c.name}
                       className={`pb-rg-nodechip${c.missing || c.disabled ? ' is-warn' : ''}`}
-                      title={c.missing ? '节点不存在（可能已被删除）' : c.disabled ? '节点已停用' : c.name}
+                      title={
+                        c.missing
+                          ? t('节点不存在（可能已被删除）')
+                          : c.disabled
+                            ? t('节点已停用')
+                            : t(c.name)
+                      }
                     >
                       <Icon name="server" size={12} />
-                      <span className="pb-rg-nodechip-name">{c.name}</span>
-                      {c.missing && <em>节点不存在</em>}
-                      {c.disabled && <em>已停用</em>}
+                      <span className="pb-rg-nodechip-name">{t(c.name)}</span>
+                      {c.missing && <em>{t('节点不存在')}</em>}
+                      {c.disabled && <em>{t('已停用')}</em>}
                     </span>
                   ))}
                   <span className="pb-rg-mode is-main">
                     <Icon name="circle-dot" size={12} />
-                    指定节点
+                    {t('指定节点')}
                   </span>
                 </>
               )}
@@ -270,12 +283,18 @@ export function GroupCard({
                     <span
                       key={c.name}
                       className={`pb-rg-nodechip${c.missing || c.disabled ? ' is-warn' : ''}`}
-                      title={c.missing ? '节点不存在（可能已被删除）' : c.disabled ? '节点已停用' : c.name}
+                      title={
+                        c.missing
+                          ? t('节点不存在（可能已被删除）')
+                          : c.disabled
+                            ? t('节点已停用')
+                            : t(c.name)
+                      }
                     >
                       <Icon name="server" size={12} />
-                      <span className="pb-rg-nodechip-name">{c.name}</span>
-                      {c.missing && <em>节点不存在</em>}
-                      {c.disabled && <em>已停用</em>}
+                      <span className="pb-rg-nodechip-name">{t(c.name)}</span>
+                      {c.missing && <em>{t('节点不存在')}</em>}
+                      {c.disabled && <em>{t('已停用')}</em>}
                     </span>
                   ))}
                   {chips.length > 3 && (
@@ -287,14 +306,14 @@ export function GroupCard({
                     className={`pb-rg-mode ${modeClass}`}
                     title={
                       mode === 'loadbalance'
-                        ? `负载均衡策略：${modeStrategyLabel(group.loadBalanceStrategy)}`
+                        ? t('负载均衡策略：{strategy}', { strategy: modeStrategyLabel(group.loadBalanceStrategy) })
                         : mode === 'urltest'
-                          ? `按 ${group.testUrl || '测速地址'} 定期测速`
-                          : '按绑定顺序依次尝试'
+                          ? t('按 {url} 定期测速', { url: group.testUrl || t('测速地址') })
+                          : t('按绑定顺序依次尝试')
                     }
                   >
                     <Icon name={modeIcon} size={12} />
-                    {MODE_LABEL[mode]}
+                    {t(MODE_LABEL[mode])}
                     {mode === 'loadbalance' && <em>· {modeStrategyLabel(group.loadBalanceStrategy)}</em>}
                   </span>
                 </>
@@ -303,18 +322,18 @@ export function GroupCard({
                 <>
                   <span className="pb-rg-mode is-direct">
                     <Icon name="arrow-up-right" size={12} />
-                    直连
+                    {t('直连')}
                   </span>
-                  <span className="pb-rg-bindnote">不经过代理节点，直接从本机发出</span>
+                  <span className="pb-rg-bindnote">{t('不经过代理节点，直接从本机发出')}</span>
                 </>
               )}
               {cat === 'block' && (
                 <>
                   <span className="pb-rg-mode is-block">
                     <Icon name="shield" size={12} />
-                    拦截
+                    {t('拦截')}
                   </span>
-                  <span className="pb-rg-bindnote">丢弃匹配流量，不建立连接</span>
+                  <span className="pb-rg-bindnote">{t('丢弃匹配流量，不建立连接')}</span>
                 </>
               )}
             </div>
@@ -324,17 +343,17 @@ export function GroupCard({
             <div className="pb-rg-blockhead">
               <span className="pb-rg-label">
                 <Icon name="layers" size={13} />
-                匹配规则
+                {t('匹配规则')}
               </span>
               <span className="pb-rg-subcount">
-                规则集 {srs.length}
-                {rules.length > 0 ? ` · 组内规则 ${rules.length}` : ''}
+                {t('规则集 {n}', { n: srs.length })}
+                {rules.length > 0 ? ` · ${t('组内规则 {n}', { n: rules.length })}` : ''}
               </span>
             </div>
             <div className="pb-rg-bindrow pb-rg-rulesrow">
               {srs.length === 0 && rules.length === 0 && (
                 <span className="pb-rg-norules">
-                  <Icon name="info" size={12} /> 尚未配置匹配规则
+                  <Icon name="info" size={12} /> {t('尚未配置匹配规则')}
                 </span>
               )}
               {srs.slice(0, 4).map((tag) => (
@@ -348,9 +367,12 @@ export function GroupCard({
                 </span>
               )}
               {rules.length > 0 && (
-                <span className="pb-rg-rulepill" title={rules.map((r) => `${r.type} ${r.value}`).join('\n')}>
+                <span
+                  className="pb-rg-rulepill"
+                  title={rules.map((r) => `${r.type} ${r.value}`).join('\n')}
+                >
                   <Icon name="list" size={12} />
-                  组内 {rules.length}
+                  {t('组内 {n}', { n: rules.length })}
                 </span>
               )}
             </div>
@@ -364,7 +386,7 @@ export function GroupCard({
             <Toggle
               checked={group.enabled}
               onChange={onToggle}
-              label={`${group.enabled ? '停用' : '启用'} ${group.name}`}
+              label={t(group.enabled ? '停用 {name}' : '启用 {name}', { name: groupName })}
               disabled={locked}
             />
           </div>
@@ -372,8 +394,8 @@ export function GroupCard({
             <button
               type="button"
               className="pb-btn pb-btn-soft pb-rg-edit"
-              aria-label={`编辑分组 ${group.name}`}
-              title={`编辑分组 ${group.name}`}
+              aria-label={t('编辑分组 {name}', { name: groupName })}
+              title={t('编辑分组 {name}', { name: groupName })}
               disabled={locked || working}
               onClick={(event) => {
                 stop(event)
@@ -381,13 +403,13 @@ export function GroupCard({
               }}
             >
               <Icon name="edit-3" size={14} />
-              编辑
+              {t('编辑')}
             </button>
             <button
               type="button"
               className="pb-rg-del"
-              aria-label={`删除分组 ${group.name}`}
-              title={`删除分组 ${group.name}`}
+              aria-label={t('删除分组 {name}', { name: groupName })}
+              title={t('删除分组 {name}', { name: groupName })}
               disabled={locked}
               onClick={(event) => {
                 stop(event)

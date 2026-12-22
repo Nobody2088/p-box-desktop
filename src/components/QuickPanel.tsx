@@ -1,17 +1,24 @@
 import {VisibleRows, moveOption} from './VisibleRows'
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useMemo,useRef,useState} from 'react'
 import {Icon} from '../art'
 import {RegionFlag} from './RegionFlag'
+import {LanguageToggle} from './LanguageToggle'
+import {useI18n} from '../i18n'
+import {buildNodeLabels, labelForProxyName} from '../lib/regions'
 import {formatCompactSpeed,formatDuration,formatBytes} from '../lib/format'
+import type {NodeItem} from '../lib/types'
 import type {PanelNode,PanelState} from '../lib/quick'
 import '../styles/quick.css'
+import '../styles/i18n-overview.css'
 
 const modes=['rule','global','direct']
 const links=[
  ['tools','radar','网络工具'],['traffic','activity','流量统计'],['logs','file-text','连接日志'],
  ['rules','route','分流规则'],['advanced','sliders','高级选项'],['settings','settings','偏好设置']
 ]
+const HAN=/[\u3400-\u9fff]/
 function Rate({data,k}:{data:PanelState;k:'up'|'down'}){
+ const {t}=useI18n('overview')
  const values=data.live?data.samples.map(p=>p[k]):[]
  const high=Math.max(...values,1)
  const rate=formatCompactSpeed(values.at(-1)||0)
@@ -22,17 +29,18 @@ function Rate({data,k}:{data:PanelState;k:'up'|'down'}){
   return 'C'+mid+','+py+' '+mid+','+y+' '+x+','+y
  }).join(' ')
  return <section className={'qp-rate '+k}>
-  <div><Icon name={k==='down'?'arrow-down-left':'arrow-up-right'} size={16}/>{k==='down'?'下载':'上传'}</div>
-  <strong>{values.length?rate.value:'—'} <small>{values.length?rate.unit:''}</small></strong>
-  <small>{data.totals?'累计 '+formatBytes(data.totals[k],1):data.running?'等待采样':'暂无流量'}</small>
-  {pts.length>1&&<svg viewBox="0 0 180 34" preserveAspectRatio="none" aria-hidden="true">
-   <defs><linearGradient id={k} x1="0" y1="0" x2="0" y2="1"><stop stopColor="currentColor" stopOpacity=".36"/><stop offset="1" stopColor="currentColor" stopOpacity=".03"/></linearGradient></defs>
-   <path d={path+'V36H'+pts[0][0]+'Z'} fill={'url(#'+k+')'}/>
-   <path d={path} fill="none" stroke="currentColor" strokeLinejoin="round" strokeWidth="1.4"/>
-  </svg>}
- </section>
+   <div><Icon name={k==='down'?'arrow-down-left':'arrow-up-right'} size={16}/>{k==='down'?t('下载'):t('上传')}</div>
+   <strong>{values.length?rate.value:'—'} <small>{values.length?rate.unit:''}</small></strong>
+   <small>{data.totals?t('累计 {value}',{value:formatBytes(data.totals[k],1)}):data.running?t('等待采样'):t('暂无流量')}</small>
+   {pts.length>1&&<svg viewBox="0 0 180 34" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id={k} x1="0" y1="0" x2="0" y2="1"><stop stopColor="currentColor" stopOpacity=".36"/><stop offset="1" stopColor="currentColor" stopOpacity=".03"/></linearGradient></defs>
+    <path d={path+'V36H'+pts[0][0]+'Z'} fill={'url(#'+k+')'}/>
+    <path d={path} fill="none" stroke="currentColor" strokeLinejoin="round" strokeWidth="1.4"/>
+   </svg>}
+  </section>
 }
 export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
+ const {t,lang}=useI18n('overview')
  const [data,setData]=useState<PanelState|null>(null)
  const [tab,setTab]=useState(0)
  const [query,search]=useState('')
@@ -49,8 +57,8 @@ export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
   if(previous.current!==undefined&&next.toast&&next.toast.id!==previous.current)notice(next.toast.title)
   previous.current=next.toast?.id??0
  }),[bridge])
- useEffect(()=>{if(!message)return;const t=setTimeout(()=>notice(''),2400);return ()=>clearTimeout(t)},[message])
- useEffect(()=>{if(!data){const t=setTimeout(()=>offline(true),3000);return ()=>clearTimeout(t)}},[!!data])
+ useEffect(()=>{if(!message)return;const timer=setTimeout(()=>notice(''),2400);return ()=>clearTimeout(timer)},[message])
+ useEffect(()=>{if(!data){const timer=setTimeout(()=>offline(true),3000);return ()=>clearTimeout(timer)}},[!!data])
  const busy=!!(data?.busy||data?.testing||waiting)
  const action=async(name:string,value?:string)=>{
   const operation=!['open','route','terminal','address'].includes(name)
@@ -65,78 +73,93 @@ export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
  const button=(title:string,icon:string,run:()=>void,style='',disabled=false)=>
   <button className={'qp-icon '+style} title={title} aria-label={title} onClick={run} disabled={disabled}><Icon name={icon} size={17} strokeWidth={1.75}/></button>
  const on=data?.running
- const progress=data?.transition==='connecting'?'正在连接':data?.transition==='disconnecting'?'正在断开连接':data?.transition==='restarting'?'正在重载':''
+ const progress=data?.transition==='connecting'?t('正在连接'):data?.transition==='disconnecting'?t('正在断开连接'):data?.transition==='restarting'?t('正在重载'):''
  const nodes=data?.nodes||[]
  const selected=nodes.find(n=>n.name===data?.selected)
- const rows=nodes.filter(n=>(!favorites||n.favorite)&&(n.label+' '+n.name).toLowerCase().includes(query.trim().toLowerCase()))
- const latency=(n:PanelNode)=><button data-delay={n.pending||n.delay==null?"none":n.delay<=0||n.delay>=250?"slow":n.delay>=120?"mid":"fast"} className="qp-delay" disabled={busy||n.pending} title={(on?'测试延迟':'测试 TCP 延迟')+' · '+n.name} onClick={()=>action('test',n.id)}>
-   <Icon name="signal" size={14}/>{n.pending?'测速中':n.delay===undefined?'测速':n.delay<=0?'超时':n.delay+' ms'}</button>
- const info=(n:PanelNode)=><><RegionFlag code={n.code}/><span className="qp-text"><b>{n.label}</b><small>{n.name}</small></span></>
+ // Bridge labels come from the main window; derive labels locally so the
+ // quick panel reacts to language switches immediately (and works standalone).
+ const localLabels=useMemo(()=>{
+  const out:Record<string,string>={}
+  if(lang!=='en')return out
+  const nodesNow=data?.nodes||[]
+  const built=buildNodeLabels(nodesNow.map(n=>({id:n.id,name:n.name} as NodeItem)),'en')
+  for(const n of nodesNow){
+   out[n.id]=n.label&&!HAN.test(n.label)?n.label:built[n.id]?.label||labelForProxyName(n.name,'en').label
+  }
+  return out
+ },[data?.nodes,lang])
+ const labelOf=(n:PanelNode)=>localLabels[n.id]||n.label||n.name
+ const selectedLabel=selected?labelOf(selected):''
+ const rows=nodes.filter(n=>(!favorites||n.favorite)&&(labelOf(n)+' '+n.name).toLowerCase().includes(query.trim().toLowerCase()))
+ const latency=(n:PanelNode)=><button data-delay={n.pending||n.delay==null?"none":n.delay<=0||n.delay>=250?"slow":n.delay>=120?"mid":"fast"} className="qp-delay" disabled={busy||n.pending} title={(on?t('测试延迟'):t('测试 TCP 延迟'))+' · '+n.name} onClick={()=>action('test',n.id)}>
+   <Icon name="signal" size={14}/>{n.pending?t('测速中'):n.delay===undefined?t('测速'):n.delay<=0?t('超时'):n.delay+' ms'}</button>
+ const info=(n:PanelNode)=><><RegionFlag code={n.code}/><span className="qp-text"><b title={labelOf(n)}>{labelOf(n)}</b><small title={n.name}>{n.name}</small></span></>
  const power=()=>!on&&!nodes.length?action('route','nodes'):action('power',on?'disconnect':'connect')
  return <div className={'qp'+(data?.still?' still':'')}>
   <header><img src="./logo.svg" alt=""/><div className="qp-brand"><strong>P-BOX</strong><small className={on?'running':''}>
-   <i/>{data?(progress||(on?'已连接':'未连接')):timeout?'暂时无法同步':'正在同步'}{on&&!progress&&<time>{formatDuration(data.uptime)}</time>}</small></div>
-   {button('打开主窗口','external-link',()=>action('open'))}
-   {button(progress||(on?'断开连接':nodes.length?'连接代理':'添加节点'),'power',power,on?'running':'',busy||!data)}
+   <i/>{data?(progress||(on?t('已连接'):t('未连接'))):timeout?t('暂时无法同步'):t('正在同步')}{on&&!progress&&<time>{formatDuration(data.uptime)}</time>}</small></div>
+   <LanguageToggle variant="quick" />
+   {button(t('打开主窗口'),'external-link',()=>action('open'))}
+   {button(progress||(on?t('断开连接'):nodes.length?t('连接代理'):t('添加节点')),'power',power,on?'running':'',busy||!data)}
   </header>
-  {!data?<div className="qp-empty">{timeout?'请打开主窗口检查启动状态':'正在读取本机代理状态…'}<button onClick={()=>action('open')}>打开主窗口</button></div>:<>
+  {!data?<div className="qp-empty">{timeout?t('请打开主窗口检查启动状态'):t('正在读取本机代理状态…')}<button onClick={()=>action('open')}>{t('打开主窗口')}</button></div>:<>
    <div className="qp-tabs" style={{'--pos':tab} as React.CSSProperties}>
-    {['概览','节点','工具'].map((label,i)=><button key={label} aria-pressed={i===tab} onClick={()=>{choose('');setTab(i)}}><Icon name={['layout-dashboard','globe','sliders-horizontal'][i]} size={16}/>{label}</button>)}
+    {['概览','节点','工具'].map((label,i)=><button key={label} aria-pressed={i===tab} onClick={()=>{choose('');setTab(i)}}><Icon name={['layout-dashboard','globe','sliders-horizontal'][i]} size={16}/>{t(label)}</button>)}
    </div>
    {tab===0&&<div className="qp-page qp-overview">
     
     <div className="qp-box qp-node">
-      <button className="qp-lead" onClick={()=>setTab(1)} title="切换节点">{selected?info(selected):<><Icon name="globe"/>{data.egress?.follow?data.selected:nodes.length?'选择代理节点':'还没有启用的节点'}</>}</button>
+      <button className="qp-lead" onClick={()=>setTab(1)} title={t('切换节点')}>{selected?info(selected):<><Icon name="globe"/>{data.egress?.follow?data.selected:nodes.length?t('选择代理节点'):t('还没有启用的节点')}</>}</button>
       {selected&&latency(selected)}
-      {button('切换节点','chevron-right',()=>setTab(1),'plain')}
+      {button(t('切换节点'),'chevron-right',()=>setTab(1),'plain')}
     </div>
     <div className="qp-pair qp-traffic"><Rate data={data} k="down"/><Rate data={data} k="up"/></div>
     <div className="qp-box qp-control">
-     <div className="qp-control-row"><Icon name="route" size={17}/>代理模式<div className="qp-tabs qp-modes" data-known={modes.includes(data.mode)} style={{'--pos':modes.indexOf(data.mode)} as React.CSSProperties}>
-     {modes.map((mode,i)=><button key={mode} disabled={busy} aria-pressed={data.mode===mode} onClick={()=>action('mode',mode)}>{['规则','全局','直连'][i]}</button>)}
+     <div className="qp-control-row"><Icon name="route" size={17}/>{t('代理模式')}<div className="qp-tabs qp-modes" data-known={modes.includes(data.mode)} style={{'--pos':modes.indexOf(data.mode)} as React.CSSProperties}>
+     {modes.map((mode,i)=><button key={mode} disabled={busy} aria-pressed={data.mode===mode} onClick={()=>action('mode',mode)}>{t(['规则','全局','直连'][i])}</button>)}
     </div>
     </div><div className="qp-switches">
      {[['system','系统代理','monitor'],['tun','TUN 模式','shield-check']].map(([name,title,icon],i)=>
       <button key={name} role="switch" disabled={busy||!!i&&!data.supported&&!data.tun} aria-checked={i?data.tun:data.system} onClick={()=>action(name)}>
-       <Icon name={icon} size={17}/>{title}<small>{i&&!data.supported?'权限不可用':!on?'下次连接生效':''}</small><i/></button>)}
+       <Icon name={icon} size={17}/>{t(title)}<small>{i&&!data.supported?t('权限不可用'):!on?t('下次连接生效'):''}</small><i/></button>)}
     </div>
     </div>
     <div className="qp-pair qp-bottom">
-      <button className="qp-quiet" onClick={()=>action('route','tools')}><Icon name="radar" size={17}/>网络诊断</button>
-      <button className="qp-cta" disabled={busy} onClick={()=>nodes.length?action('testAll'):action('route','nodes')}><Icon name={nodes.length?'gauge':'circle-plus'} size={17}/>{!nodes.length?'添加节点':data.testing?'测速中…':on?'测试全部延迟':'TCP 延迟测试'}</button>
+      <button className="qp-quiet" onClick={()=>action('route','tools')}><Icon name="radar" size={17}/>{t('网络诊断')}</button>
+      <button className="qp-cta" disabled={busy} onClick={()=>nodes.length?action('testAll'):action('route','nodes')}><Icon name={nodes.length?'gauge':'circle-plus'} size={17}/>{!nodes.length?t('添加节点'):data.testing?t('测速中…'):on?t('测试全部延迟'):t('TCP 延迟测试')}</button>
     </div>
    </div>}
    {tab===1&&<div className="qp-page">
      {data.egress&&<div className="qp-route">
-      {choice?<><span><span title="手选将绕过主备与默认前置"><b>手选将绕过主备与默认前置</b>{nodes.find(n=>n.id===choice)?.name}</span></span><button onClick={()=>choose('')}>取消</button><button disabled={busy} onClick={()=>{void action('select',choice);choose('')}}>确认手选</button></>:<>
-       <span title={['主 '+data.egress.primary,'备 '+(data.egress.backups.join('、')||'无'),'前置 '+(data.egress.fronts.join(' → ')||'无')].join(' · ')}>
-        <b>{data.egress.follow?'跟随':'手选'} · {data.selected}</b>
-        主 {data.egress.primary}　备 {data.egress.backups.join('、')||'无'}　前置 {data.egress.fronts.join(' → ')||'无'}
+      {choice?<><span><span title={t('手选将绕过主备与默认前置')}><b>{t('手选将绕过主备与默认前置')}</b>{nodes.find(n=>n.id===choice)?.name}</span></span><button onClick={()=>choose('')}>{t('取消')}</button><button disabled={busy} onClick={()=>{void action('select',choice);choose('')}}>{t('确认手选')}</button></>:<>
+       <span title={t('主 {primary} · 备 {backups} · 前置 {fronts}',{primary:data.egress.primary,backups:data.egress.backups.join('、')||t('无'),fronts:data.egress.fronts.join(' → ')||t('无')})}>
+        <b>{data.egress.follow?t('跟随'):t('手选')} · {data.selected}</b>
+        {t('主 {primary}　备 {backups}　前置 {fronts}',{primary:data.egress.primary,backups:data.egress.backups.join('、')||t('无'),fronts:data.egress.fronts.join(' → ')||t('无')})}
        </span>
-       <button disabled={busy||(data.egress.follow&&!selected)} onClick={()=>data.egress?.follow?choose(selected?.id||''):action('follow')}>{data.egress.follow?'固定手选':'恢复跟随'}</button>
+       <button disabled={busy||(data.egress.follow&&!selected)} onClick={()=>data.egress?.follow?choose(selected?.id||''):action('follow')}>{data.egress.follow?t('固定手选'):t('恢复跟随')}</button>
       </>}
      </div>}
-     <div className="qp-search"><label><Icon name="search" size={16}/><input aria-label="搜索节点" placeholder="搜索名称或地区" value={query} onChange={e=>search(e.target.value)}/></label>
-      {button('只看收藏','star',()=>filter(!favorites),favorites?'fav':'')}
-      {button('刷新节点','refresh-cw',()=>action('refresh'),'',busy)}
+     <div className="qp-search"><label><Icon name="search" size={16}/><input aria-label={t('搜索节点')} placeholder={t('搜索名称或地区')} value={query} onChange={e=>search(e.target.value)}/></label>
+      {button(t('只看收藏'),'star',()=>filter(!favorites),favorites?'fav':'')}
+      {button(t('刷新节点'),'refresh-cw',()=>action('refresh'),'',busy)}
      </div>
-     <div className="qp-rows" role="listbox" aria-label="快捷节点列表" onKeyDown={moveOption}>{rows.length?<VisibleRows items={rows} height={52} batch={8}>{(n,i)=><div role="option" aria-selected={selected===n} aria-posinset={i+1} aria-setsize={rows.length} className={'qp-node'+(selected===n?' active':'')} key={n.id}>
+     <div className="qp-rows" role="listbox" aria-label={t('快捷节点列表')} onKeyDown={moveOption}>{rows.length?<VisibleRows items={rows} height={52} batch={8}>{(n,i)=><div role="option" aria-selected={selected===n} aria-posinset={i+1} aria-setsize={rows.length} className={'qp-node'+(selected===n?' active':'')} key={n.id}>
       <button className="qp-lead" aria-pressed={n===selected} disabled={busy} onClick={()=>data.egress?.follow?choose(n.id):action('select',n.id)}>{info(n)}</button>
-      {latency(n)}{button((n.favorite?'取消收藏':'收藏')+n.name,'star',()=>action('favorite',n.id),n.favorite?'fav plain':'plain',busy)}
-     </div>}</VisibleRows>:<div className="qp-empty">{!nodes.length?'暂无可用节点，请在主窗口添加':favorites?'没有匹配的收藏':'找不到相关节点'}</div>}</div>
-     <div className="qp-pair qp-bottom"><button className="qp-box" onClick={()=>action('route','nodes')}><Icon name="settings" size={17}/>管理节点</button>
-     <button className="qp-cta" disabled={!nodes.length||busy} onClick={()=>action('testAll')}><Icon name="gauge" size={17}/>{data.testing?'测速中…':on?'全部测速':'TCP 延迟测试'}</button></div>
+      {latency(n)}{button(lang==='zh'?(n.favorite?'取消收藏':'收藏')+n.name:n.favorite?t('取消收藏 {name}',{name:labelOf(n)}):t('收藏 {name}',{name:labelOf(n)}),'star',()=>action('favorite',n.id),n.favorite?'fav plain':'plain',busy)}
+     </div>}</VisibleRows>:<div className="qp-empty">{!nodes.length?t('暂无可用节点，请在主窗口添加'):favorites?t('没有匹配的收藏'):t('找不到相关节点')}</div>}</div>
+     <div className="qp-pair qp-bottom"><button className="qp-box" onClick={()=>action('route','nodes')}><Icon name="settings" size={17}/>{t('管理节点')}</button>
+     <button className="qp-cta" disabled={!nodes.length||busy} onClick={()=>action('testAll')}><Icon name="gauge" size={17}/>{data.testing?t('测速中…'):on?t('全部测速'):t('TCP 延迟测试')}</button></div>
    </div>}
    {tab===2&&<div className="qp-page">
-     <div className="qp-group"><div className="qp-caption">本机代理<span>{on?'正在运行':'未启动'}</span></div>
+     <div className="qp-group"><div className="qp-caption">{t('本机代理')}<span>{on?t('正在运行'):t('未启动')}</span></div>
      <div className="qp-box qp-copy">{['address','terminal'].map((name,i)=>
       <button key={name} disabled={!data.port} onClick={()=>action(name)}>
-       <Icon name={i?'terminal':'link'} size={18}/><span className="qp-text"><b>{i?'复制终端代理命令':'复制本机代理地址'}</b><small>{!data.port?'端口未就绪':i?(data.windows?'PowerShell':'zsh / bash'):'http://127.0.0.1:'+data.port}</small></span><Icon name="copy" size={16}/>
+       <Icon name={i?'terminal':'link'} size={18}/><span className="qp-text"><b>{i?t('复制终端代理命令'):t('复制本机代理地址')}</b><small>{!data.port?t('端口未就绪'):i?(data.windows?'PowerShell':'zsh / bash'):'http://127.0.0.1:'+data.port}</small></span><Icon name="copy" size={16}/>
       </button>)}</div>
-     </div><div className="qp-group"><div className="qp-caption">快捷入口</div><div className="qp-links">{links.map(([route,icon,name])=><button className="qp-box" key={route} onClick={()=>action('route',route)}><span><Icon name={icon} size={20} strokeWidth={1.7}/></span>{name}</button>)}</div>
+     </div><div className="qp-group"><div className="qp-caption">{t('快捷入口')}</div><div className="qp-links">{links.map(([route,icon,name])=><button className="qp-box" key={route} onClick={()=>action('route',route)}><span><Icon name={icon} size={20} strokeWidth={1.7}/></span>{t(name)}</button>)}</div>
      </div>
    </div>}
   </>}
-  {message&&<div role="status" className="qp-notice">{message}</div>}
+  {message&&<div role="status" className="qp-notice">{t(message)}</div>}
  </div>
 }

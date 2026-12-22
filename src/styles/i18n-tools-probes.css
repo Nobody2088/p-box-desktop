@@ -1,0 +1,45 @@
+/* i18n layout glue for the network probes domain (IP Lookup / Ping / Port Scan).
+   English labels are wider than the Chinese source. These overrides only apply
+   in English so the Chinese layout stays untouched. */
+
+/* At the narrowest widths the 2-column attribution grid leaves ~30px for the
+   label text, clipping "Country / region" / "State / province" /
+   "IP classification". Give the six labels their own full-width rows in
+   English instead of ellipsising them. */
+@media (max-width: 520px) {
+  html[data-lang="en"] .pb-tools-page .pb-ip-kv-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html[data-lang="en"] .pb-tools-page .pb-ip-kv-grid .pb-probe-kv > small {
+    white-space: normal;
+    overflow: visible;
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+
+  /* "Timeout / filtered" is clipped to "Timeout / fi…" in the 2-column stat
+     strip when the sidebar is open. Let the English stat label wrap instead. */
+  html[data-lang="en"] .pb-tools-page .pb-probe-stat.pb-tools-portstat > small {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+  }
+
+  /* Stage metric labels ("Packets scanned" etc.) never clip or collide. */
+  html[data-lang="en"] .pb-tools-page .pb-tools-stage-metric > small {
+    white-space: normal;
+    flex-wrap: wrap;
+    row-gap: 1px;
+    line-height: 1.3;
+  }
+
+  /* 3 columns at 430 leaves only 19px for the chip's service name ("MSSQL",
+     "PostgreSQL" clip). Two columns keep every chip readable without
+     changing the Chinese layout. */
+  html[data-lang="en"] .pb-tools-page .pb-port-chips {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

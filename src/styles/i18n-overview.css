@@ -1,0 +1,51 @@
+/* Overview-domain i18n layout adjustments (quick panel, egress, origin, overviews). */
+
+/* Quick panel header: keep the compact language switch in the tight 340px header. */
+body.quick-body .qp header { gap: 6px; }
+body.quick-body .qp header > img { margin-right: 0; }
+body.quick-body .qp-brand { min-width: 0; overflow: hidden; }
+body.quick-body .qp-brand strong,
+body.quick-body .qp-brand small { white-space: nowrap; }
+body.quick-body .qp-brand small { overflow: hidden; text-overflow: ellipsis; }
+body.quick-body #pb-quick-lang { flex: none; padding: 0 6px; gap: 4px; }
+body.quick-body #pb-quick-lang em { display: none; }
+
+/* English origin controls: allow long city names and labels to wrap cleanly. */
+.pb-origin-details label { text-align: left; }
+.pb-origin-details label input { flex: none; }
+
+/* English-only narrow-window reading fixes; the Chinese layout is untouched. */
+@media (max-width: 560px) {
+  /* Qingchuan: with the sidebar still visible on narrow windows, wrap setting rows instead of overflowing. */
+  html[data-lang="en"] .a .pb-home .fields,
+  html[data-lang="en"] .a .pb-home .controls { min-width: 0; }
+  html[data-lang="en"] .a .pb-home .entry { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
+  html[data-lang="en"] .a .pb-home .entry > span:first-of-type { flex: 1 1 auto; min-width: 0; }
+  html[data-lang="en"] .a .pb-home .entry > .segments { flex: 1 1 100%; width: 100%; max-width: 100%; }
+  html[data-lang="en"] .a .pb-home .entry > .segments button { flex: 1 1 0; min-width: 0; padding-inline: 6px; }
+  html[data-lang="en"] .a .pb-home .entry > .pb-core-static { flex: 0 1 auto; max-width: 100%; min-width: 0; overflow: hidden; }
+  html[data-lang="en"] .a .pb-home .notch { flex-wrap: wrap; row-gap: 4px; }
+  html[data-lang="en"] .a .pb-home .nodepick { max-width: 100%; padding-left: 6px; gap: 8px; }
+  html[data-lang="en"] .a .pb-home .nodepick > .icon:last-child { display: none; }
+  html[data-lang="en"] .a .pb-home .nodepick strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  html[data-lang="en"] .a .pb-home .traffic .overview { flex-wrap: wrap; row-gap: 4px; }
+
+  /* Xinghang: give node labels a little more room in the narrow column. */
+  html[data-lang="en"] .b .station { padding-inline: 8px; }
+  html[data-lang="en"] .b .station .server { gap: 2px; }
+  html[data-lang="en"] .b .station .server > button:first-child { gap: 6px; padding-inline: 5px; }
+  html[data-lang="en"] .b .station .server .region-flag { width: 24px; }
+  html[data-lang="en"] .b .station .server .ping { font-size: 10.5px; }
+
+  /* Shengbo: stack the three dock controls so English labels are readable instead of clipped. */
+  html[data-lang="en"] body.c footer.dive-dock { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 6px 10px; width: 90%; }
+  html[data-lang="en"] body.c .dive-dock > * { width: 100%; padding: 8px 10px; gap: 10px; }
+  html[data-lang="en"] body.c .dive-dock > * + * { border-top: 1px solid #b0e6ff26; }
+  html[data-lang="en"] body.c .dive-dock button > div,
+  html[data-lang="en"] body.c .dive-dock .pb-shengbo-core > div { min-width: 0; flex: 1; text-align: left; }
+  html[data-lang="en"] body.c .dive-dock small { white-space: nowrap; font-size: 10px; }
+  html[data-lang="en"] body.c .dive-dock strong { font-size: 13px; }
+  html[data-lang="en"] body.c .dive-dock .region-flag { width: 26px; height: 19px; flex: none; }
+  html[data-lang="en"] body.c .dive-dock button > .icon:last-child { margin-left: auto; }
+  html[data-lang="en"] body.c .dive-dock .pb-shengbo-core > .icon:last-child { margin-left: auto; }
+}

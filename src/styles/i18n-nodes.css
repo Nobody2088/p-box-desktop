@@ -1,0 +1,49 @@
+/* Nodes page i18n polish: English labels are longer than the zh source, and the
+   sidebar keeps its rail width in narrow windows. Keep every control inside the
+   viewport without touching the desktop (1440 / 1120) layout. */
+
+@media (max-width: 760px) {
+  .pb-page-nodes .pb-nodes-card .pb-card-title,
+  .pb-page-nodes .pb-nodes-card .pb-card-title > div,
+  .pb-page-nodes .pb-nodes-tabs,
+  .pb-page-nodes .pb-nodes-head-actions,
+  .pb-page-nodes .pb-nodes-head-actions > * { min-width: 0; }
+  .pb-page-nodes .pb-nodes-tabs { flex-wrap: wrap; }
+  .pb-page-nodes .pb-nodes-toolbar .pb-search { min-width: 0; }
+}
+
+@media (max-width: 520px) {
+  .pb-page-nodes .pb-nodes-toolbar .pb-search { min-width: 0; flex-basis: 100%; }
+  .pb-page-nodes .pb-nodes-filters { min-width: 0; flex-wrap: wrap; }
+  .pb-page-nodes .pb-node-row {
+    grid-template-columns: 20px 20px minmax(0, 1fr) 38px 62px;
+    column-gap: 3px;
+    padding: 7px 2px;
+  }
+  .pb-page-nodes .pb-node-row .pb-node-download { display: none; }
+  .pb-page-nodes .pb-node-action .pb-btn { min-width: 38px; padding: 0 4px; font-size: 10px; }
+  .pb-page-nodes .pb-node-action .pb-nodes-icon-btn { width: 20px; }
+  .pb-page-nodes .pb-node-select .pb-nodes-check { width: 20px; }
+  .pb-page-nodes .pb-nodes-enable .switch { width: 36px; height: 22px; padding: 2px; }
+  .pb-page-nodes .pb-nodes-enable .switch i { width: 18px; height: 18px; }
+  .pb-page-nodes .pb-nodes-enable .switch[aria-checked='true'] i { transform: translateX(14px); }
+  .pb-page-nodes .pb-node-group-label { flex: 1 1 auto; }
+}
+
+/* English broadband labels are longer than the zh source (`≈100M broadband` vs
+   `≈100M 宽带`): wrap instead of ellipsizing the compact download cell. */
+html[lang='en'] .pb-page-nodes .pb-download-sub {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.12;
+  font-size: 8.8px;
+}
+
+/* The egress banner is shared with the overview page; this scoped tweak only
+   keeps its buttons from colliding with the copy on very narrow Nodes layouts. */
+@media (max-width: 620px) {
+  .pb-page-nodes .eg-banner { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+  .pb-page-nodes .eg-banner > div { flex: 1 1 calc(100% - 38px); }
+  .pb-page-nodes .eg-banner > .pb-btn { flex: 1 1 auto; justify-content: center; }
+}

@@ -5,6 +5,7 @@
  */
 import type { ReactNode } from 'react'
 import { Icon } from '../../art'
+import { translate } from '../../i18n'
 import type {
   NodeItem,
   RouteGroupCategory,
@@ -15,6 +16,10 @@ import type {
   RulesetSettings,
   RulesetSourceId,
 } from '../../lib/types'
+
+/** Localise a routing-editor source string at call time (never at module load). */
+const tr = (source: string, vars?: Record<string, string | number>): string =>
+  translate('rules-editor', source, vars)
 
 export type RulesTab = 'groups' | 'rulesets' | 'custom'
 
@@ -153,20 +158,27 @@ export const MODE_LABEL: Record<BindingMode, string> = {
 }
 
 export function modeStrategyLabel(strategy?: string): string {
-  return LB_STRATEGY_LABEL[strategy || ''] || strategy || '轮询'
+  return tr(LB_STRATEGY_LABEL[strategy || ''] || strategy || '轮询')
 }
 
 export function groupSearchText(group: RouteGroupView): string {
+  const catLabel = CATEGORY_LABEL[categoryOf(group)] || ''
+  const catEn = tr(catLabel)
+  const nameEn = tr(group.name || '')
+  const descEn = tr(group.description || '')
   const parts: string[] = [
-    group.name || '',
-    group.description || '',
+    group.name || '', nameEn,
+    group.description || '', descEn,
     group.category || '',
-    CATEGORY_LABEL[categoryOf(group)] || '',
+    catLabel, catEn,
     group.tag || '',
     ...(group.srs || []),
     ...(group.srs || []).map((s) => friendlyRulesetName(s)),
     ...boundNodeNames(group),
-    ...(group.rules || []).map((r) => `${RULE_TYPE_LABEL[r.type] || r.type} ${r.value}`),
+    ...(group.rules || []).flatMap((r) => {
+      const label = RULE_TYPE_LABEL[r.type] || r.type
+      return [label, tr(label), r.value]
+    }),
   ]
   return parts.join(' ').toLowerCase()
 }
@@ -186,17 +198,17 @@ export function targetLabel(
   nodes: Pick<NodeItem, 'id' | 'name'>[],
   withKind = false,
 ): string {
-  if (target === 'proxy') return withKind ? '主代理' : '主代理'
-  if (target === 'direct') return '直连'
-  if (target === 'reject' || target === 'block') return '拦截'
+  if (target === 'proxy') return tr('主代理')
+  if (target === 'direct') return tr('直连')
+  if (target === 'reject' || target === 'block') return tr('拦截')
   const byTag = groups.find((g) => g.tag && g.tag === target)
-  if (byTag) return withKind ? `${byTag.name} · 分组` : byTag.name
+  if (byTag) return withKind ? tr('{name} · 分组', { name: tr(byTag.name) }) : tr(byTag.name)
   const byId = groups.find((g) => g.id === target)
-  if (byId) return withKind ? `${byId.name} · 分组` : byId.name
+  if (byId) return withKind ? tr('{name} · 分组', { name: tr(byId.name) }) : tr(byId.name)
   const nodeById = nodes.find((n) => n.id === target)
-  if (nodeById) return withKind ? `${nodeById.name} · 节点` : nodeById.name
+  if (nodeById) return withKind ? tr('{name} · 节点', { name: tr(nodeById.name) }) : tr(nodeById.name)
   const nodeByName = nodes.find((n) => n.name === target)
-  if (nodeByName) return withKind ? `${nodeByName.name} · 节点` : nodeByName.name
+  if (nodeByName) return withKind ? tr('{name} · 节点', { name: tr(nodeByName.name) }) : tr(nodeByName.name)
   return target
 }
 
@@ -262,8 +274,8 @@ const RULESET_NAME_MAP: Record<string, string> = {
 export function friendlyRulesetName(tag: string): string {
   const raw = tag.replace(/^(geosite|geoip)-/i, '')
   const mapped = RULESET_NAME_MAP[raw]
-  if (mapped) return mapped
-  return raw
+  if (mapped) return tr(mapped)
+  const pretty = raw
     .split('-')
     .filter(Boolean)
     .map((part) => {
@@ -271,12 +283,13 @@ export function friendlyRulesetName(tag: string): string {
       return part.charAt(0).toUpperCase() + part.slice(1)
     })
     .join(' ')
+  return tr(pretty)
 }
 
 export function rulesetKindLabel(category: string): string {
-  if (category === 'geosite') return '域名'
+  if (category === 'geosite') return tr('域名')
   if (category === 'geoip') return 'IP'
-  return '本地'
+  return tr('本地')
 }
 
 export function formatBytes(bytes: number | undefined | null): string {
@@ -343,7 +356,7 @@ export function rulesetUsage(groups: RouteGroupView[]): Map<string, string[]> {
 }
 
 export function fileStateLabel(file: RulesetFileView): string {
-  return file.updatable ? '可更新' : '本地内置'
+  return file.updatable ? tr('可更新') : tr('本地内置')
 }
 
 /* ───────────────────────────── UI primitives ───────────────────────────── */
@@ -456,9 +469,10 @@ export function TinyDot({ tone = 'main' }: { tone?: 'main' | 'good' | 'warn' | '
 /** Two-step "please confirm" copy helper for delete dialogs. */
 export function groupDeleteCopy(group: RouteGroupView): { title: string; body: string } {
   return {
-    title: `删除分组「${group.name}」？`,
-    body:
+    title: tr('删除分组「{name}」？', { name: tr(group.name) }),
+    body: tr(
       '删除后该分组及其规则集绑定、组内规则将从分流列表移除；如果核心已连接，保存会自动重载。内置预设可在「恢复默认」中找回。',
+    ),
   }
 }
 

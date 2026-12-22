@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '../../art'
+import { useT } from '../../i18n'
 
 interface ConfirmDialogProps {
   title: string
@@ -29,7 +30,7 @@ export function ConfirmDialog({
   tone = 'danger',
   confirmLabel,
   busyLabel,
-  cancelLabel = '取消',
+  cancelLabel,
   confirmId,
   cancelId,
   busy = false,
@@ -37,6 +38,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const t = useT('rules-editor')
   const panelRef = useRef<HTMLDivElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const titleId = useId()
@@ -107,7 +109,7 @@ export function ConfirmDialog({
           {error && (
             <div className="pb-confirm-error" role="alert">
               <Icon name="circle-alert" size={14} />
-              <span>{error}</span>
+              <span>{t(error)}</span>
             </div>
           )}
         </div>
@@ -120,7 +122,7 @@ export function ConfirmDialog({
             disabled={busy}
             onClick={onCancel}
           >
-            {cancelLabel}
+            {t(cancelLabel || '取消')}
           </button>
           <button
             id={confirmId}
@@ -130,7 +132,7 @@ export function ConfirmDialog({
             onClick={onConfirm}
           >
             {busy && <span className="pb-rules-spin pb-rules-spin-ink" aria-hidden="true" />}
-            {busy ? busyLabel || confirmLabel : confirmLabel}
+            {t(busy ? busyLabel || confirmLabel : confirmLabel)}
           </button>
         </div>
       </div>

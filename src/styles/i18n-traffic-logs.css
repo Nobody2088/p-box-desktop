@@ -1,0 +1,52 @@
+/* PBox Desktop — i18n layout adjustments for the Traffic & Logs pages.
+   English labels are longer than the Chinese source; these rules only kick in
+   when cards get narrow so the 1440 layout stays untouched. */
+
+@media (max-width: 1180px) {
+  /* Stat hints ("Ring buffer · up to 500 lines", "Next fetch in 3s · 1 refresh")
+     and the history summary captions ("Download in range") are longer in
+     English. Wrap them once the 4-up stat row collapses to 2 columns. */
+  .pb-page-traffic .pb-stat > div > span,
+  .pb-page-logs .pb-stat > div > span {
+    overflow: visible;
+    white-space: normal;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+  }
+  .pb-page-traffic .pb-hist-summary small {
+    overflow: visible;
+    white-space: normal;
+    text-overflow: clip;
+    line-height: 1.35;
+  }
+}
+
+@media (max-width: 760px) {
+  /* Range labels ("7 days", "30 days", "90 days", "1 year") are wider than the
+     Chinese source. Let the segmented control wrap instead of pushing the
+     history card (and the whole page) sideways at 430px. */
+  .pb-page-traffic .pb-card-actions .pb-tabs {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .pb-page-traffic .pb-card-actions .pb-tabs button {
+    padding: 4px 7px;
+  }
+
+  /* Five English level tabs ("All Error Warning Info Debug") are wider than
+     the Chinese ones; constrain the group so its buttons wrap inside the
+     toolbar instead of overflowing the log card at 430px. */
+  .pb-page-logs .pb-log-levels {
+    max-width: 100%;
+  }
+
+  /* The 2-column history summary is only ~80px wide when the 430px window
+     keeps the rail open; tighten padding/size so "183.74 MB" is not ellipsized. */
+  .pb-page-traffic .pb-hist-summary > div {
+    padding: 8px;
+  }
+  .pb-page-traffic .pb-hist-summary strong {
+    font-size: 11px;
+  }
+}

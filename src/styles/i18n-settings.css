@@ -1,0 +1,51 @@
+/* Settings-domain i18n layout glue.
+   English copy runs longer than the Chinese source; keep rows/cards intact on narrow windows. */
+
+/* Read-only core pill: allow wrapping instead of pushing the row wider than the card. */
+.pb-page-settings .pb-core-static {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex: 0 1 auto;
+}
+
+@media (max-width: 760px) {
+  .pb-page-settings .pb-core-static {
+    flex: 1 1 100%;
+    border-radius: 12px;
+  }
+
+  /* Longer English action labels inside this page (incl. embedded maintenance
+     cards) wrap within their card instead of overflowing the layout. */
+  .pb-page-settings .pb-card .pb-btn {
+    max-width: 100%;
+    height: auto;
+    min-height: 34px;
+    white-space: normal;
+    line-height: 1.25;
+    text-align: center;
+  }
+}
+
+/* English path labels ("Data directory", "Runtime config", …) are wider than the
+   Chinese source and would collide with the path column at the fixed 92px width. */
+html[lang="en"] .pb-page-settings .pb-path-row {
+  grid-template-columns: 122px minmax(0, 1fr) 28px;
+}
+html[lang="en"] .pb-page-settings .pb-path-label {
+  white-space: normal;
+  line-height: 1.35;
+}
+
+@media (max-width: 760px) {
+  html[lang="en"] .pb-page-settings .pb-path-row {
+    grid-template-columns: 112px minmax(0, 1fr) 28px;
+  }
+}
+
+@media (max-width: 520px) {
+  html[lang="en"] .pb-page-settings .pb-path-row {
+    grid-template-columns: minmax(0, 1fr) 28px;
+  }
+}

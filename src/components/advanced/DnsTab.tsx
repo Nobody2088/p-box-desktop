@@ -6,6 +6,7 @@ import { api } from '../../lib/api'
 import { cn, formatClock } from '../../lib/format'
 import type { DnsConfig, DnsProtocol, DnsQueryResult } from '../../lib/types'
 import { usePbox } from '../../lib/usePbox'
+import { useI18n, type TFunction } from '../../i18n'
 import {
   AdvBanner,
   AdvSelect,
@@ -14,7 +15,9 @@ import {
   Field,
   LoadingBlock,
   StateCard,
+  errorClause,
   errorText,
+  translateAdvancedError,
 } from './shared'
 
 /* ───────────────────────────── constants ───────────────────────────── */
@@ -254,86 +257,116 @@ function isIpv6(value: string): boolean {
   }
 }
 
-function portError(raw: string, label: string): string | undefined {
+const PORT_MESSAGES: Record<'proxy' | 'direct' | 'listen', { required: string; range: string }> = {
+  proxy: { required: '请输入代理 DNS 端口', range: '代理 DNS 端口需为 1–65535 的整数' },
+  direct: { required: '请输入直连 DNS 端口', range: '直连 DNS 端口需为 1–65535 的整数' },
+  listen: { required: '请输入 DNS 监听端口', range: 'DNS 监听端口需为 1–65535 的整数' },
+}
+
+interface ServerMessages {
+  required: string
+  tooLong: string
+  invalid: string
+}
+
+const PROXY_SERVER_MESSAGES: ServerMessages = {
+  required: '请输入代理 DNS 主服务器',
+  tooLong: '代理 DNS 主服务器过长（最多 253 个字符）',
+  invalid: '代理 DNS 主服务器需为域名或 IP，不含协议、端口与路径',
+}
+
+const DIRECT_SERVER_MESSAGES: ServerMessages = {
+  required: '请输入直连 DNS 主服务器',
+  tooLong: '直连 DNS 主服务器过长（最多 253 个字符）',
+  invalid: '直连 DNS 主服务器需为域名或 IP，不含协议、端口与路径',
+}
+
+const BACKUP_SERVER_MESSAGES: ServerMessages = {
+  required: '请输入备用 DNS 服务器',
+  tooLong: '备用 DNS 服务器过长（最多 253 个字符）',
+  invalid: '备用 DNS 服务器需为域名或 IP，不含协议、端口与路径',
+}
+
+function portError(raw: string, messages: { required: string; range: string }, t: TFunction): string | undefined {
   const value = raw.trim()
-  if (!value) return `请输入${label}`
-  if (!/^\d+$/.test(value)) return `${label}需为 1–65535 的整数`
+  if (!value) return t(messages.required)
+  if (!/^\d+$/.test(value)) return t(messages.range)
   const n = Number(value)
-  if (!Number.isInteger(n) || n < 1 || n > 65535) return `${label}需为 1–65535 的整数`
+  if (!Number.isInteger(n) || n < 1 || n > 65535) return t(messages.range)
   return undefined
 }
 
-function serverError(raw: string, label: string, required = true): string | undefined {
+function serverError(raw: string, messages: ServerMessages, t: TFunction, required = true): string | undefined {
   const value = raw.trim()
-  if (!value) return required ? `请输入${label}` : undefined
-  if (value.length > 253) return `${label}过长（最多 253 个字符）`
+  if (!value) return required ? t(messages.required) : undefined
+  if (value.length > 253) return t(messages.tooLong)
   const bare = value.startsWith('[') && value.endsWith(']') ? value.slice(1, -1) : value
   const valid = isIpv4(bare) || isIpv6(bare) || HOSTNAME_RE.test(bare)
-  if (!valid) return `${label}需为域名或 IP，不含协议、端口与路径`
+  if (!valid) return t(messages.invalid)
   return undefined
 }
 
-function cidrError(raw: string, family: 4 | 6): string | undefined {
+function cidrError(raw: string, family: 4 | 6, t: TFunction): string | undefined {
   const value = raw.trim()
   const label = family === 4 ? 'IPv4 地址段' : 'IPv6 地址段'
   const example = family === 4 ? '198.18.0.0/15' : 'fc00::/18'
-  if (!value) return `请输入 FakeIP ${label}`
+  if (!value) return t('请输入 FakeIP {label}', { label: t(label) })
   const match = /^([^/\s]+)\/(\d{1,3})$/.exec(value)
-  if (!match) return `${label}需为 CIDR 格式，例如 ${example}`
+  if (!match) return t('{label}需为 CIDR 格式，例如 {example}', { label: t(label), example })
   const address = match[1]
   const prefix = Number(match[2])
   const max = family === 4 ? 32 : 128
   const addressOk = family === 4 ? isIpv4(address) : isIpv6(address)
-  if (!addressOk || prefix > max) return `${label}需为 CIDR 格式，例如 ${example}`
+  if (!addressOk || prefix > max) return t('{label}需为 CIDR 格式，例如 {example}', { label: t(label), example })
   return undefined
 }
 
-function validateForm(form: DnsForm): FormErrors {
+function validateForm(form: DnsForm, t: TFunction): FormErrors {
   const errors: FormErrors = {}
 
   // Servers stay mandatory even when the master switch is off so a partial
   // draft can never be saved as an unusable config; backups remain optional.
-  const proxyServer = serverError(form.proxyServer, '代理 DNS 主服务器')
+  const proxyServer = serverError(form.proxyServer, PROXY_SERVER_MESSAGES, t)
   if (proxyServer) errors.proxyServer = proxyServer
-  const directServer = serverError(form.directServer, '直连 DNS 主服务器')
+  const directServer = serverError(form.directServer, DIRECT_SERVER_MESSAGES, t)
   if (directServer) errors.directServer = directServer
   for (const key of ['proxyServer2', 'proxyServer3', 'directServer2', 'directServer3'] as const) {
-    const message = serverError(form[key], '备用 DNS 服务器', false)
+    const message = serverError(form[key], BACKUP_SERVER_MESSAGES, t, false)
     if (message) errors[key] = message
   }
 
-  const proxyPort = portError(form.proxyPort, '代理 DNS 端口')
+  const proxyPort = portError(form.proxyPort, PORT_MESSAGES.proxy, t)
   if (proxyPort) errors.proxyPort = proxyPort
-  const directPort = portError(form.directPort, '直连 DNS 端口')
+  const directPort = portError(form.directPort, PORT_MESSAGES.direct, t)
   if (directPort) errors.directPort = directPort
 
   if (form.enableFakeIP) {
-    const v4 = cidrError(form.fakeipInet4Range, 4)
+    const v4 = cidrError(form.fakeipInet4Range, 4, t)
     if (v4) errors.fakeipInet4Range = v4
-    const v6 = cidrError(form.fakeipInet6Range, 6)
+    const v6 = cidrError(form.fakeipInet6Range, 6, t)
     if (v6) errors.fakeipInet6Range = v6
   }
 
   if (form.enableDNSListen) {
     const address = form.dnsListenAddress.trim()
     if (!address) {
-      errors.dnsListenAddress = '请选择或填写 DNS 监听地址'
+      errors.dnsListenAddress = t('请选择或填写 DNS 监听地址')
     } else if (!isIpv4(address) && !isIpv6(address) && !HOSTNAME_RE.test(address)) {
-      errors.dnsListenAddress = '监听地址需为有效的 IP 或主机名'
+      errors.dnsListenAddress = t('监听地址需为有效的 IP 或主机名')
     }
-    const listenPort = portError(form.dnsListenPort, 'DNS 监听端口')
+    const listenPort = portError(form.dnsListenPort, PORT_MESSAGES.listen, t)
     if (listenPort) errors.dnsListenPort = listenPort
   }
 
   if (!form.disableCache) {
     const value = form.cacheCapacity.trim()
     if (!value) {
-      errors.cacheCapacity = '请输入 DNS 缓存条数'
+      errors.cacheCapacity = t('请输入 DNS 缓存条数')
     } else if (!/^\d+$/.test(value)) {
-      errors.cacheCapacity = '缓存条数需为 128–4096 的整数'
+      errors.cacheCapacity = t('缓存条数需为 128–4096 的整数')
     } else {
       const n = Number(value)
-      if (n < 128 || n > 4096) errors.cacheCapacity = '缓存条数需为 128–4096 的整数'
+      if (n < 128 || n > 4096) errors.cacheCapacity = t('缓存条数需为 128–4096 的整数')
     }
   }
 
@@ -343,6 +376,7 @@ function validateForm(form: DnsForm): FormErrors {
 /* ───────────────────────────── component ───────────────────────────── */
 
 export function DnsTab() {
+  const { t } = useI18n('advanced')
   const { notify, refresh, tunOn } = usePbox()
 
   const [loaded, setLoaded] = useState<DnsConfig | null>(null)
@@ -406,7 +440,7 @@ export function DnsTab() {
     [nextConfig, loaded],
   )
   const dirty = Object.keys(patch).length > 0
-  const errors = useMemo(() => (draft ? validateForm(draft) : {}), [draft])
+  const errors = useMemo(() => (draft ? validateForm(draft, t) : {}), [draft, t])
   const errorCount = Object.keys(errors).length
   const locked = saving || resetting
 
@@ -447,13 +481,13 @@ export function DnsTab() {
       setDraft(toForm(saved))
       setSavedAt(Date.now())
       setSaveError(null)
-      notify('success', 'DNS 设置已保存', '已写入本机配置；连接中会自动重载核心')
+      notify('success', t('DNS 设置已保存'), t('已写入本机配置；连接中会自动重载核心'))
       void refresh().catch(() => undefined)
     } catch (err) {
       if (!aliveRef.current) return
       const message = errorText(err)
       setSaveError(message)
-      notify('error', '保存 DNS 设置失败', message)
+      notify('error', t('保存 DNS 设置失败'), translateAdvancedError(t, message))
     } finally {
       if (aliveRef.current) setSaving(false)
     }
@@ -473,14 +507,14 @@ export function DnsTab() {
       setDraft(toForm(res.dns))
       setSavedAt(Date.now())
       setResetOpen(false)
-      notify('success', 'DNS 设置已恢复默认', '已重置本机 DNS 配置；连接中会自动重载核心')
+      notify('success', t('DNS 设置已恢复默认'), t('已重置本机 DNS 配置；连接中会自动重载核心'))
       void refresh().catch(() => undefined)
     } catch (err) {
       if (!aliveRef.current) return
       const message = errorText(err)
       setResetOpen(false)
       setSaveError(message)
-      notify('error', '恢复 DNS 默认设置失败', message)
+      notify('error', t('恢复 DNS 默认设置失败'), translateAdvancedError(t, message))
     } finally {
       if (aliveRef.current) setResetting(false)
     }
@@ -489,7 +523,7 @@ export function DnsTab() {
   const cleanQueryName = queryName.trim().replace(/\.$/, '')
   const queryNameError =
     queryName.trim() && !QUERY_NAME_RE.test(cleanQueryName)
-      ? '请输入有效域名，例如 example.com（支持字母、数字、连字符与下划线）'
+      ? t('请输入有效域名，例如 example.com（支持字母、数字、连字符与下划线）')
       : null
   const canQuery = !!cleanQueryName && !queryNameError && !querying
 
@@ -521,7 +555,7 @@ export function DnsTab() {
   if (loading && !draft) {
     return (
       <StateCard>
-        <LoadingBlock label="正在读取本机 DNS 配置…" />
+        <LoadingBlock label={t('正在读取本机 DNS 配置…')} />
       </StateCard>
     )
   }
@@ -530,8 +564,10 @@ export function DnsTab() {
     return (
       <StateCard>
         <ErrorBanner
-          title="无法读取本机 DNS 配置"
-          message={`${loadError}。请确认本机引擎正在运行，然后重试。`}
+          title={t('无法读取本机 DNS 配置')}
+          message={t('{error}。请确认本机引擎正在运行，然后重试。', {
+            error: errorClause(t, loadError),
+          })}
           onRetry={() => setReloadToken((value) => value + 1)}
           retryDisabled={loading}
         />
@@ -543,8 +579,8 @@ export function DnsTab() {
     return (
       <StateCard>
         <ErrorBanner
-          title="DNS 配置暂不可用"
-          message="本机引擎返回了空的 DNS 配置，请重试读取。"
+          title={t('DNS 配置暂不可用')}
+          message={t('本机引擎返回了空的 DNS 配置，请重试读取。')}
           onRetry={() => setReloadToken((value) => value + 1)}
         />
       </StateCard>
@@ -558,7 +594,9 @@ export function DnsTab() {
     : [
         {
           value: draft.dnsListenAddress,
-          label: draft.dnsListenAddress ? `当前地址 · ${draft.dnsListenAddress}` : '请选择监听地址',
+          label: draft.dnsListenAddress
+            ? t('当前地址 · {address}', { address: draft.dnsListenAddress })
+            : t('请选择监听地址'),
         },
         ...LISTEN_ADDRESS_OPTIONS,
       ]
@@ -573,19 +611,21 @@ export function DnsTab() {
 
   const saveDisabled = !dirty || errorCount > 0 || saving || resetting
   const saveTitle = saving
-    ? '正在保存 DNS 设置…'
+    ? t('正在保存 DNS 设置…')
     : errorCount > 0
-      ? '请先修正标红的字段'
+      ? t('请先修正标红的字段')
       : !dirty
-        ? '没有需要保存的修改'
-        : '保存并应用到本机核心'
+        ? t('没有需要保存的修改')
+        : t('保存并应用到本机核心')
 
   return (
     <div className="pb-adv-tab pb-adv-tab-dns">
       {loadError && (
         <ErrorBanner
-          title="刷新 DNS 配置失败"
-          message={`${loadError}。当前显示的是上次读取的配置。`}
+          title={t('刷新 DNS 配置失败')}
+          message={t('{error}。当前显示的是上次读取的配置。', {
+            error: errorClause(t, loadError),
+          })}
           onRetry={() => setReloadToken((value) => value + 1)}
           retryDisabled={loading}
         />
@@ -593,40 +633,38 @@ export function DnsTab() {
 
       <Section
         icon="dns"
-        title="DNS 总开关"
-        description="控制本机核心是否使用下方自定义 DNS。关闭后保留设置，普通模式不启用此 DNS 模块，TUN 仍使用内置加密解析。"
+        title={t('DNS 总开关')}
+        description={t('控制本机核心是否使用下方自定义 DNS。关闭后保留设置，普通模式不启用此 DNS 模块，TUN 仍使用内置加密解析。')}
         actions={
           <Badge tone={draft.enabled ? 'accent' : 'neutral'} dot>
-            {draft.enabled ? '自定义 DNS 已启用' : '使用核心默认 DNS'}
+            {draft.enabled ? t('自定义 DNS 已启用') : t('使用核心默认 DNS')}
           </Badge>
         }
       >
         <div className="pb-adv-row">
           <div className="pb-adv-row-text">
-            <strong>启用自定义 DNS 配置</strong>
+            <strong>{t('启用自定义 DNS 配置')}</strong>
             <small>
-              开启后，代理 DNS 与直连 DNS 会写入核心配置；保存时若代理正在运行，核心会自动重载以应用新配置。
+              {t('开启后，代理 DNS 与直连 DNS 会写入核心配置；保存时若代理正在运行，核心会自动重载以应用新配置。')}
             </small>
           </div>
           <SwitchControl
             checked={draft.enabled}
             onChange={() => update({ enabled: !draft.enabled })}
-            label="启用自定义 DNS 配置"
+            label={t('启用自定义 DNS 配置')}
             disabled={locked}
           />
         </div>
         <div className="pb-adv-note">
           <Icon name="info" size={14} />
           <span>
-            <strong>作用范围：</strong>
-            P-BOX 魔改 sing-box 的 DNS 用于核心自身的域名解析，以及 TUN 或本机 DNS 监听收到的查询。
-            仅配置系统 HTTP 代理时，普通应用仍由操作系统解析域名；要让它们走这里的 DNS，请开启 TUN，或把应用的 DNS
-            指向下方的本机 DNS 监听地址。
+            <strong>{t('作用范围：')}</strong>
+            {t('P-BOX 魔改 sing-box 的 DNS 用于核心自身的域名解析，以及 TUN 或本机 DNS 监听收到的查询。仅配置系统 HTTP 代理时，普通应用仍由操作系统解析域名；要让它们走这里的 DNS，请开启 TUN，或把应用的 DNS 指向下方的本机 DNS 监听地址。')}
           </span>
         </div>
         {!draft.enabled && (
           <AdvBanner tone="info" className="pb-adv-inline-banner">
-            自定义 DNS 当前已关闭。TUN 仍会劫持 DNS，使用内置 DoH 分流；若代理正在运行，核心会自动重载。
+            {t('自定义 DNS 当前已关闭。TUN 仍会劫持 DNS，使用内置 DoH 分流；若代理正在运行，核心会自动重载。')}
           </AdvBanner>
         )}
       </Section>
@@ -634,25 +672,25 @@ export function DnsTab() {
       <div className="pb-adv-grid-2">
         <Section
           icon="globe"
-          title="代理 DNS（经代理查询）"
-          description="查询会经当前代理节点发出，适合解析被代理的境外域名，避免本地 DNS 污染。"
+          title={t('代理 DNS（经代理查询）')}
+          description={t('查询会经当前代理节点发出，适合解析被代理的境外域名，避免本地 DNS 污染。')}
         >
           <div className="pb-adv-protocol-row">
-            <span className="pb-adv-mini-label">传输协议</span>
+            <span className="pb-adv-mini-label">{t('传输协议')}</span>
             <Segmented
               options={PROTOCOL_OPTIONS}
               value={draft.proxyProtocol}
               onChange={(value) => changeProtocol('proxy', value)}
-              ariaLabel="代理 DNS 协议"
+              ariaLabel={t('代理 DNS 协议')}
               disabled={locked}
             />
           </div>
-          <p className="pb-adv-proto-note">{PROTOCOL_NOTES[draft.proxyProtocol]}</p>
+          <p className="pb-adv-proto-note">{t(PROTOCOL_NOTES[draft.proxyProtocol])}</p>
 
           <div className="pb-adv-form-row">
             <Field
               id="pb-adv-proxy-server"
-              label="主服务器"
+              label={t('主服务器')}
               error={errors.proxyServer}
               className="pb-adv-grow"
             >
@@ -663,7 +701,7 @@ export function DnsTab() {
                 list="pb-adv-proxy-server-list"
                 value={draft.proxyServer}
                 onChange={(event) => update({ proxyServer: event.target.value })}
-                placeholder="例如 1.1.1.1 或 dns.google"
+                placeholder={t('例如 1.1.1.1 或 dns.google')}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={locked}
@@ -671,7 +709,7 @@ export function DnsTab() {
                 aria-describedby={errors.proxyServer ? 'pb-adv-proxy-server-error' : undefined}
               />
             </Field>
-            <Field id="pb-adv-proxy-port" label="端口" error={errors.proxyPort} className="pb-adv-port-field">
+            <Field id="pb-adv-proxy-port" label={t('端口')} error={errors.proxyPort} className="pb-adv-port-field">
               <input
                 id="pb-adv-proxy-port"
                 className="pb-adv-input no-drag"
@@ -691,7 +729,7 @@ export function DnsTab() {
           </div>
 
           <div className="pb-adv-form-row">
-            <Field id="pb-adv-proxy-server2" label="备用服务器 2" hint="可选" error={errors.proxyServer2}>
+            <Field id="pb-adv-proxy-server2" label={t('备用服务器 2')} hint={t('可选')} error={errors.proxyServer2}>
               <input
                 id="pb-adv-proxy-server2"
                 className="pb-adv-input no-drag"
@@ -699,7 +737,7 @@ export function DnsTab() {
                 list="pb-adv-proxy-server-list"
                 value={draft.proxyServer2}
                 onChange={(event) => update({ proxyServer2: event.target.value })}
-                placeholder="留空则不使用"
+                placeholder={t('留空则不使用')}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={locked}
@@ -707,7 +745,7 @@ export function DnsTab() {
                 aria-describedby={errors.proxyServer2 ? 'pb-adv-proxy-server2-error' : undefined}
               />
             </Field>
-            <Field id="pb-adv-proxy-server3" label="备用服务器 3" hint="可选" error={errors.proxyServer3}>
+            <Field id="pb-adv-proxy-server3" label={t('备用服务器 3')} hint={t('可选')} error={errors.proxyServer3}>
               <input
                 id="pb-adv-proxy-server3"
                 className="pb-adv-input no-drag"
@@ -715,7 +753,7 @@ export function DnsTab() {
                 list="pb-adv-proxy-server-list"
                 value={draft.proxyServer3}
                 onChange={(event) => update({ proxyServer3: event.target.value })}
-                placeholder="留空则不使用"
+                placeholder={t('留空则不使用')}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={locked}
@@ -727,33 +765,34 @@ export function DnsTab() {
           <div className="pb-adv-note">
             <Icon name="info" size={14} />
             <span>
-              推荐 Cloudflare → Google，使用 DoH 443。主备共用协议和端口，失败时按顺序尝试同组备用。
-              DoH / DoT 可填写主机名（如 <code>dns.google</code>），UDP / TCP 请填写 IP。
+              {t('推荐 Cloudflare → Google，使用 DoH 443。主备共用协议和端口，失败时按顺序尝试同组备用。 DoH / DoT 可填写主机名（如')}{' '}
+              <code>dns.google</code>
+              {t('），UDP / TCP 请填写 IP。')}
             </span>
           </div>
         </Section>
 
         <Section
           icon="server"
-          title="直连 DNS（不经代理）"
-          description="用于国内域名、私有域名和核心自身的直连解析；查询不经过代理节点，通常选择低延迟的本地公共 DNS。"
+          title={t('直连 DNS（不经代理）')}
+          description={t('用于国内域名、私有域名和核心自身的直连解析；查询不经过代理节点，通常选择低延迟的本地公共 DNS。')}
         >
           <div className="pb-adv-protocol-row">
-            <span className="pb-adv-mini-label">传输协议</span>
+            <span className="pb-adv-mini-label">{t('传输协议')}</span>
             <Segmented
               options={PROTOCOL_OPTIONS}
               value={draft.directProtocol}
               onChange={(value) => changeProtocol('direct', value)}
-              ariaLabel="直连 DNS 协议"
+              ariaLabel={t('直连 DNS 协议')}
               disabled={locked}
             />
           </div>
-          <p className="pb-adv-proto-note">{PROTOCOL_NOTES[draft.directProtocol]}</p>
+          <p className="pb-adv-proto-note">{t(PROTOCOL_NOTES[draft.directProtocol])}</p>
 
           <div className="pb-adv-form-row">
             <Field
               id="pb-adv-direct-server"
-              label="主服务器"
+              label={t('主服务器')}
               error={errors.directServer}
               className="pb-adv-grow"
             >
@@ -764,7 +803,7 @@ export function DnsTab() {
                 list="pb-adv-direct-server-list"
                 value={draft.directServer}
                 onChange={(event) => update({ directServer: event.target.value })}
-                placeholder="例如 223.5.5.5"
+                placeholder={t('例如 223.5.5.5')}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={locked}
@@ -772,7 +811,7 @@ export function DnsTab() {
                 aria-describedby={errors.directServer ? 'pb-adv-direct-server-error' : undefined}
               />
             </Field>
-            <Field id="pb-adv-direct-port" label="端口" error={errors.directPort} className="pb-adv-port-field">
+            <Field id="pb-adv-direct-port" label={t('端口')} error={errors.directPort} className="pb-adv-port-field">
               <input
                 id="pb-adv-direct-port"
                 className="pb-adv-input no-drag"
@@ -792,7 +831,7 @@ export function DnsTab() {
           </div>
 
           <div className="pb-adv-form-row">
-            <Field id="pb-adv-direct-server2" label="备用服务器 2" hint="可选" error={errors.directServer2}>
+            <Field id="pb-adv-direct-server2" label={t('备用服务器 2')} hint={t('可选')} error={errors.directServer2}>
               <input
                 id="pb-adv-direct-server2"
                 className="pb-adv-input no-drag"
@@ -800,7 +839,7 @@ export function DnsTab() {
                 list="pb-adv-direct-server-list"
                 value={draft.directServer2}
                 onChange={(event) => update({ directServer2: event.target.value })}
-                placeholder="留空则不使用"
+                placeholder={t('留空则不使用')}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={locked}
@@ -808,7 +847,7 @@ export function DnsTab() {
                 aria-describedby={errors.directServer2 ? 'pb-adv-direct-server2-error' : undefined}
               />
             </Field>
-            <Field id="pb-adv-direct-server3" label="备用服务器 3" hint="可选" error={errors.directServer3}>
+            <Field id="pb-adv-direct-server3" label={t('备用服务器 3')} hint={t('可选')} error={errors.directServer3}>
               <input
                 id="pb-adv-direct-server3"
                 className="pb-adv-input no-drag"
@@ -816,7 +855,7 @@ export function DnsTab() {
                 list="pb-adv-direct-server-list"
                 value={draft.directServer3}
                 onChange={(event) => update({ directServer3: event.target.value })}
-                placeholder="留空则不使用"
+                placeholder={t('留空则不使用')}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={locked}
@@ -828,7 +867,7 @@ export function DnsTab() {
           <div className="pb-adv-note">
             <Icon name="info" size={14} />
             <span>
-              推荐阿里 DNS → 腾讯 DNSPod，使用 DoH 443。国内、私有域名与节点地址优先直连解析。
+              {t('推荐阿里 DNS → 腾讯 DNSPod，使用 DoH 443。国内、私有域名与节点地址优先直连解析。')}
             </span>
           </div>
         </Section>
@@ -836,65 +875,65 @@ export function DnsTab() {
 
       <datalist id="pb-adv-proxy-server-list">
         {PROXY_SERVERS.map((server) => (
-          <option key={server.value} value={server.value} label={server.label} />
+          <option key={server.value} value={server.value} label={t(server.label)} />
         ))}
       </datalist>
       <datalist id="pb-adv-direct-server-list">
         {DIRECT_SERVERS.map((server) => (
-          <option key={server.value} value={server.value} label={server.label} />
+          <option key={server.value} value={server.value} label={t(server.label)} />
         ))}
       </datalist>
 
       <div className="pb-adv-grid-2">
         <Section
           icon="route"
-          title="解析策略"
-          description="未命中规则或核心需要默认解析时使用的上游，以及是否允许 IPv6 查询。"
+          title={t('解析策略')}
+          description={t('未命中规则或核心需要默认解析时使用的上游，以及是否允许 IPv6 查询。')}
         >
           <div className="pb-adv-row">
             <div className="pb-adv-row-text">
-              <strong>默认解析上游</strong>
+              <strong>{t('默认解析上游')}</strong>
               <small>
-                未命中规则的域名默认交给哪组 DNS。一般保持「代理 DNS」，让被代理域名经代理链路解析；需要强制本机解析时再改为「直连 DNS」。
+                {t('未命中规则的域名默认交给哪组 DNS。一般保持「代理 DNS」，让被代理域名经代理链路解析；需要强制本机解析时再改为「直连 DNS」。')}
               </small>
             </div>
             <Segmented
               options={[
-                { value: 'proxy', label: '代理 DNS' },
-                { value: 'direct', label: '直连 DNS' },
+                { value: 'proxy', label: t('代理 DNS') },
+                { value: 'direct', label: t('直连 DNS') },
               ]}
               value={draft.final}
               onChange={(value) => update({ final: value })}
-              ariaLabel="默认 DNS 上游"
+              ariaLabel={t('默认 DNS 上游')}
               disabled={locked}
             />
           </div>
           <div className="pb-adv-row">
             <div className="pb-adv-row-text">
-              <strong>直连模式仍使用代理 DNS</strong>
-              <small>默认直连模式仅查直连上游。明确开启后，未匹配的查询仍由代理 DNS 处理，需要可用节点。</small>
+              <strong>{t('直连模式仍使用代理 DNS')}</strong>
+              <small>{t('默认直连模式仅查直连上游。明确开启后，未匹配的查询仍由代理 DNS 处理，需要可用节点。')}</small>
             </div>
-            <SwitchControl label="直连模式仍使用代理 DNS" checked={draft.final==='proxy'&&draft.proxyInDirect}
+            <SwitchControl label={t('直连模式仍使用代理 DNS')} checked={draft.final==='proxy'&&draft.proxyInDirect}
               disabled={locked||draft.final!=='proxy'} onChange={()=>update({proxyInDirect:!draft.proxyInDirect})}/>
           </div>
           <div className="pb-adv-row">
             <div className="pb-adv-row-text">
-              <strong>允许 AAAA / IPv6 DNS 查询</strong>
+              <strong>{t('允许 AAAA / IPv6 DNS 查询')}</strong>
               <small>
-                开启后允许查询并返回 IPv6 地址（AAAA 记录）；若当前网络不支持 IPv6，开启可能导致解析变慢或失败，可按需关闭。
+                {t('开启后允许查询并返回 IPv6 地址（AAAA 记录）；若当前网络不支持 IPv6，开启可能导致解析变慢或失败，可按需关闭。')}
               </small>
             </div>
             <SwitchControl
               checked={draft.enableIPv6}
               onChange={() => update({ enableIPv6: !draft.enableIPv6 })}
-              label="允许 AAAA / IPv6 DNS 查询"
+              label={t('允许 AAAA / IPv6 DNS 查询')}
               disabled={locked}
             />
           </div>
           <div className="pb-adv-note">
             <Icon name="info" size={14} />
             <span>
-              无论此项如何设置，国内与私有域名都会优先走直连 DNS；关闭 IPv6 查询后，AAAA 记录会被忽略，但代理节点本身的 IPv6 连接不受影响。
+              {t('无论此项如何设置，国内与私有域名都会优先走直连 DNS；关闭 IPv6 查询后，AAAA 记录会被忽略，但代理节点本身的 IPv6 连接不受影响。')}
             </span>
           </div>
         </Section>
@@ -902,31 +941,30 @@ export function DnsTab() {
         <Section
           icon="layers"
           title="FakeIP"
-          description="由核心为域名分配 FakeIP 地址，TUN 反查域名后按规则分流；仅在 TUN 或 DNS 监听场景下有意义。"
+          description={t('由核心为域名分配 FakeIP 地址，TUN 反查域名后按规则分流；仅在 TUN 或 DNS 监听场景下有意义。')}
           actions={
             <Badge tone={draft.enableFakeIP ? 'accent' : 'neutral'}>
-              {draft.enableFakeIP ? 'FakeIP 已开启' : 'FakeIP 已关闭'}
+              {draft.enableFakeIP ? t('FakeIP 已开启') : t('FakeIP 已关闭')}
             </Badge>
           }
         >
           <div className="pb-adv-row">
             <div className="pb-adv-row-text">
-              <strong>启用 FakeIP</strong>
+              <strong>{t('启用 FakeIP')}</strong>
               <small>
-                开启后，A / AAAA 查询会返回 FakeIP 段内的地址，再由核心根据域名还原并按规则路由。可能影响依赖真实 IP
-                的应用或检测；遇到解析异常时可关闭。
+                {t('开启后，A / AAAA 查询会返回 FakeIP 段内的地址，再由核心根据域名还原并按规则路由。可能影响依赖真实 IP 的应用或检测；遇到解析异常时可关闭。')}
               </small>
             </div>
             <SwitchControl
               checked={draft.enableFakeIP}
               onChange={() => update({ enableFakeIP: !draft.enableFakeIP })}
-              label="启用 FakeIP"
+              label={t('启用 FakeIP')}
               disabled={locked}
             />
           </div>
           {draft.enableFakeIP && (
             <div className="pb-adv-form-row pb-adv-form-row-top">
-              <Field id="pb-adv-fakeip-v4" label="IPv4 地址段" hint="CIDR" error={errors.fakeipInet4Range}>
+              <Field id="pb-adv-fakeip-v4" label={t('IPv4 地址段')} hint="CIDR" error={errors.fakeipInet4Range}>
                 <input
                   id="pb-adv-fakeip-v4"
                   className="pb-adv-input no-drag"
@@ -941,7 +979,7 @@ export function DnsTab() {
                   aria-describedby={errors.fakeipInet4Range ? 'pb-adv-fakeip-v4-error' : undefined}
                 />
               </Field>
-              <Field id="pb-adv-fakeip-v6" label="IPv6 地址段" hint="CIDR" error={errors.fakeipInet6Range}>
+              <Field id="pb-adv-fakeip-v6" label={t('IPv6 地址段')} hint="CIDR" error={errors.fakeipInet6Range}>
                 <input
                   id="pb-adv-fakeip-v6"
                   className="pb-adv-input no-drag"
@@ -961,8 +999,7 @@ export function DnsTab() {
           <div className="pb-adv-note">
             <Icon name="info" size={14} />
             <span>
-              FakeIP 仅在使用 TUN 或 DNS 监听时生效，且会改变 A / AAAA 的返回结果。默认关闭；不建议与依赖真实 IP
-              的场景同时使用，FakeIP 开启时国内与私有域名仍优先返回真实解析。
+              {t('FakeIP 仅在使用 TUN 或 DNS 监听时生效，且会改变 A / AAAA 的返回结果。默认关闭；不建议与依赖真实 IP 的场景同时使用，FakeIP 开启时国内与私有域名仍优先返回真实解析。')}
             </span>
           </div>
         </Section>
@@ -971,26 +1008,30 @@ export function DnsTab() {
       <div className="pb-adv-grid-2">
         <Section
           icon="radio-tower"
-          title="DNS 监听与劫持"
-          description="让本机核心在指定地址监听 DNS，并在 TUN 或显式开启时劫持 DNS 查询，统一交给本配置解析。"
+          title={t('DNS 监听与劫持')}
+          description={t('让本机核心在指定地址监听 DNS，并在 TUN 或显式开启时劫持 DNS 查询，统一交给本配置解析。')}
           actions={
             <Badge tone={draft.enableDNSListen ? 'accent' : 'neutral'}>
-              {draft.enableDNSListen ? `监听 ${draft.dnsListenAddress || '—'}:${draft.dnsListenPort || '—'}` : '未监听 DNS'}
+              {draft.enableDNSListen
+                ? t('监听 {address}:{port}', {
+                    address: draft.dnsListenAddress || '—',
+                    port: draft.dnsListenPort || '—',
+                  })
+                : t('未监听 DNS')}
             </Badge>
           }
         >
           <div className="pb-adv-row">
             <div className="pb-adv-row-text">
-              <strong>启用 DNS 监听</strong>
+              <strong>{t('启用 DNS 监听')}</strong>
               <small>
-                开启后核心会按下方地址与端口监听 DNS，供本机应用或其他设备直接查询。默认 127.0.0.1:5353；如需局域网访问可改为
-                0.0.0.0，并注意仅用于可信网络。
+                {t('开启后核心会按下方地址与端口监听 DNS，供本机应用或其他设备直接查询。默认 127.0.0.1:5353；如需局域网访问可改为 0.0.0.0，并注意仅用于可信网络。')}
               </small>
             </div>
             <SwitchControl
               checked={draft.enableDNSListen}
               onChange={() => update({ enableDNSListen: !draft.enableDNSListen })}
-              label="启用 DNS 监听"
+              label={t('启用 DNS 监听')}
               disabled={locked}
             />
           </div>
@@ -999,7 +1040,7 @@ export function DnsTab() {
               <div className="pb-adv-form-row pb-adv-form-row-top">
                 <Field
                   id="pb-adv-listen-address"
-                  label="监听地址"
+                  label={t('监听地址')}
                   error={errors.dnsListenAddress}
                   className="pb-adv-grow"
                 >
@@ -1013,14 +1054,14 @@ export function DnsTab() {
                   >
                     {listenAddressOptions.map((option) => (
                       <option key={option.value || 'empty'} value={option.value}>
-                        {option.label}
+                        {t(option.label)}
                       </option>
                     ))}
                   </AdvSelect>
                 </Field>
                 <Field
                   id="pb-adv-listen-port"
-                  label="监听端口"
+                  label={t('监听端口')}
                   hint="1–65535"
                   error={errors.dnsListenPort}
                   className="pb-adv-port-field"
@@ -1045,13 +1086,13 @@ export function DnsTab() {
               {listenOnLan && (
                 <div className="pb-adv-warn-inline" role="note">
                   <Icon name="circle-alert" size={13} />
-                  <span>监听 0.0.0.0 会向局域网开放 DNS 解析，请只在可信网络使用，并确认系统防火墙设置。</span>
+                  <span>{t('监听 0.0.0.0 会向局域网开放 DNS 解析，请只在可信网络使用，并确认系统防火墙设置。')}</span>
                 </div>
               )}
               {listenPortNeedsAdmin && (
                 <div className="pb-adv-warn-inline" role="note">
                   <Icon name="circle-alert" size={13} />
-                  <span>端口低于 1024 通常需要管理员 / root 权限；推荐使用 5353，避免启动失败。</span>
+                  <span>{t('端口低于 1024 通常需要管理员 / root 权限；推荐使用 5353，避免启动失败。')}</span>
                 </div>
               )}
             </>
@@ -1059,54 +1100,54 @@ export function DnsTab() {
 
           <div className="pb-adv-row">
             <div className="pb-adv-row-text">
-              <strong>TUN 劫持 DNS 查询到本配置</strong>
+              <strong>{t('TUN 劫持 DNS 查询到本配置')}</strong>
               <small>
-                开启后，核心会劫持发往 53 端口的 DNS 查询并按上方 DNS 配置解析，避免 DNS 泄漏。
-                开启 TUN 时核心始终会将进入虚拟网卡的 DNS 查询交给本机 DNS 模块（无论本开关是否关闭）；本开关主要控制非 TUN 场景下的 DNS 劫持规则。
+                {t('开启后，核心会劫持发往 53 端口的 DNS 查询并按上方 DNS 配置解析，避免 DNS 泄漏。开启 TUN 时核心始终会将进入虚拟网卡的 DNS 查询交给本机 DNS 模块（无论本开关是否关闭）；本开关主要控制非 TUN 场景下的 DNS 劫持规则。')}
               </small>
             </div>
             <SwitchControl
               checked={draft.enableDNSHijack}
               onChange={() => update({ enableDNSHijack: !draft.enableDNSHijack })}
-              label="TUN 劫持 DNS 查询到本配置"
+              label={t('TUN 劫持 DNS 查询到本配置')}
               disabled={locked}
             />
           </div>
           {!draft.enableDNSHijack && tunOn && (
             <AdvBanner tone="warn" className="pb-adv-inline-banner">
-              检测到 TUN 模式已开启。关闭 DNS 劫持可能导致 TUN 下的 DNS 查询未按本配置解析，建议开启 DNS 劫持并保存。
+              {t('检测到 TUN 模式已开启。关闭 DNS 劫持可能导致 TUN 下的 DNS 查询未按本配置解析，建议开启 DNS 劫持并保存。')}
             </AdvBanner>
           )}
           <div className="pb-adv-note">
             <Icon name="info" size={14} />
             <span>
-              DNS 监听与劫持都只在「启用自定义 DNS 配置」开启时生效。若关闭总开关，TUN 模式下核心会回退到内置的简化 DNS
-              配置，不再使用上方各项。
+              {t('DNS 监听与劫持都只在「启用自定义 DNS 配置」开启时生效。若关闭总开关，TUN 模式下核心会回退到内置的简化 DNS 配置，不再使用上方各项。')}
             </span>
           </div>
         </Section>
 
         <Section
           icon="hard-drive"
-          title="DNS 缓存"
-          description="控制核心是否缓存解析结果以及缓存条数，减少重复查询、加快常用域名解析。"
+          title={t('DNS 缓存')}
+          description={t('控制核心是否缓存解析结果以及缓存条数，减少重复查询、加快常用域名解析。')}
           actions={
             <Badge tone={draft.disableCache ? 'warn' : 'neutral'}>
-              {draft.disableCache ? '缓存已禁用' : `缓存 ${draft.cacheCapacity || '—'} 条`}
+              {draft.disableCache
+                ? t('缓存已禁用')
+                : t('缓存 {count} 条', { count: draft.cacheCapacity || '—' })}
             </Badge>
           }
         >
           <div className="pb-adv-row">
             <div className="pb-adv-row-text">
-              <strong>禁用 DNS 缓存</strong>
+              <strong>{t('禁用 DNS 缓存')}</strong>
               <small>
-                开启后核心不缓存解析结果，每次查询都会重新解析。调试 DNS 或排查旧记录问题时可以临时禁用；日常使用建议保持关闭。
+                {t('开启后核心不缓存解析结果，每次查询都会重新解析。调试 DNS 或排查旧记录问题时可以临时禁用；日常使用建议保持关闭。')}
               </small>
             </div>
             <SwitchControl
               checked={draft.disableCache}
               onChange={() => update({ disableCache: !draft.disableCache })}
-              label="禁用 DNS 缓存"
+              label={t('禁用 DNS 缓存')}
               disabled={locked}
             />
           </div>
@@ -1114,7 +1155,7 @@ export function DnsTab() {
             <div className="pb-adv-form-row pb-adv-form-row-single">
               <Field
                 id="pb-adv-cache-capacity"
-                label="缓存条数"
+                label={t('缓存条数')}
                 hint="128–4096"
                 error={errors.cacheCapacity}
               >
@@ -1139,7 +1180,7 @@ export function DnsTab() {
           <div className="pb-adv-note">
             <Icon name="info" size={14} />
             <span>
-              缓存条数越大，可复用的解析记录越多、内存占用也越高；建议保持默认 4096。禁用缓存后每次查询都会重新解析，延迟会略增。
+              {t('缓存条数越大，可复用的解析记录越多、内存占用也越高；建议保持默认 4096。禁用缓存后每次查询都会重新解析，延迟会略增。')}
             </span>
           </div>
         </Section>
@@ -1147,14 +1188,16 @@ export function DnsTab() {
 
       <Section
         icon="radar"
-        title="DNS 测试"
-        description="用当前核心或系统解析器即时查询一个域名，验证 DNS 配置是否生效。测试不会修改任何设置。"
+        title={t('DNS 测试')}
+        description={t('用当前核心或系统解析器即时查询一个域名，验证 DNS 配置是否生效。测试不会修改任何设置。')}
       >
         <div className="pb-adv-note pb-adv-query-scope">
           <Icon name="info" size={14} />
           <span>
-            核心运行时，查询由当前核心按<strong>已保存</strong>的 DNS 配置执行；未连接时引擎会回退到本机系统 DNS
-            解析器，并在结果中标注「系统 DNS」。{dirty && <em>当前有未保存的修改，测试仍使用上次保存的配置；保存后再查询更准确。</em>}
+            {t('核心运行时，查询由当前核心按')}
+            <strong>{t('已保存')}</strong>
+            {t('的 DNS 配置执行；未连接时引擎会回退到本机系统 DNS 解析器，并在结果中标注「系统 DNS」。')}
+            {dirty && <em>{t('当前有未保存的修改，测试仍使用上次保存的配置；保存后再查询更准确。')}</em>}
           </span>
         </div>
 
@@ -1167,7 +1210,7 @@ export function DnsTab() {
         >
           <div className="pb-adv-query-field">
             <label className="pb-adv-mini-label" htmlFor="pb-adv-query-name">
-              要查询的域名
+              {t('要查询的域名')}
             </label>
             <input
               id="pb-adv-query-name"
@@ -1178,7 +1221,7 @@ export function DnsTab() {
               placeholder="example.com"
               autoComplete="off"
               spellCheck={false}
-              aria-label="DNS 查询域名"
+              aria-label={t('DNS 查询域名')}
               aria-invalid={!!queryNameError || undefined}
               aria-describedby={queryNameError ? 'pb-adv-query-name-error' : undefined}
             />
@@ -1191,18 +1234,18 @@ export function DnsTab() {
           </div>
           <div className="pb-adv-query-type">
             <label className="pb-adv-mini-label" htmlFor="pb-adv-query-type">
-              记录类型
+              {t('记录类型')}
             </label>
             <AdvSelect
               id="pb-adv-query-type"
               value={queryType}
               onChange={(value) => setQueryType(value as 'A' | 'AAAA' | 'CNAME' | 'TXT')}
               disabled={querying}
-              ariaLabel="DNS 查询记录类型"
+              ariaLabel={t('DNS 查询记录类型')}
             >
               {QUERY_TYPES.map((item) => (
                 <option key={item.value} value={item.value}>
-                  {item.label}
+                  {t(item.label)}
                 </option>
               ))}
             </AdvSelect>
@@ -1219,16 +1262,16 @@ export function DnsTab() {
               ) : (
                 <Icon name="radar" size={15} />
               )}
-              {querying ? '查询中…' : '查询'}
+              {querying ? t('查询中…') : t('查询')}
             </button>
           </div>
         </form>
 
         {queryError && (
-          <AdvBanner tone="error" title="查询失败" className="pb-adv-query-error-banner">
-            <p>{queryError}</p>
+          <AdvBanner tone="error" title={t('查询失败')} className="pb-adv-query-error-banner">
+            <p>{translateAdvancedError(t, queryError)}</p>
             <p className="pb-adv-banner-sub">
-              核心运行中时由核心 DNS 解析，未连接时回退到系统解析器。请检查本机引擎与代理连接状态后重试。
+              {t('核心运行中时由核心 DNS 解析，未连接时回退到系统解析器。请检查本机引擎与代理连接状态后重试。')}
             </p>
           </AdvBanner>
         )}
@@ -1242,19 +1285,19 @@ export function DnsTab() {
               </span>
               <Badge tone="neutral">{queryResult.type || queryType}</Badge>
               <Badge tone={queryResult.source === 'core' ? 'accent' : 'warn'} dot>
-                {queryResult.source === 'core' ? '本机核心 DNS' : '系统 DNS'}
+                {queryResult.source === 'core' ? t('本机核心 DNS') : t('系统 DNS')}
               </Badge>
               <span className="pb-adv-query-elapsed">
-                耗时 {Math.max(0, Math.round(Number(queryResult.elapsedMs) || 0))} ms
+                {t('耗时 {ms} ms', { ms: Math.max(0, Math.round(Number(queryResult.elapsedMs) || 0)) })}
               </span>
-              {queryError && <Badge tone="warn">上次结果</Badge>}
+              {queryError && <Badge tone="warn">{t('上次结果')}</Badge>}
               <button
                 type="button"
                 className="pb-adv-text-btn no-drag"
                 onClick={clearQuery}
-                title="清除当前查询结果"
+                title={t('清除当前查询结果')}
               >
-                清除结果
+                {t('清除结果')}
               </button>
             </div>
 
@@ -1262,11 +1305,11 @@ export function DnsTab() {
             {queryResult.error ? (
               <div className="pb-adv-query-failed" role="alert">
                 <Icon name="circle-alert" size={14} />
-                <span>查询失败：{queryResult.error}</span>
+                <span>{t('查询失败：{message}', { message: translateAdvancedError(t, queryResult.error) })}</span>
               </div>
             ) : Array.isArray(queryResult.answers) && queryResult.answers.length > 0 ? (
               <>
-                <ul className="pb-adv-answer-list" aria-label="DNS 解析结果">
+                <ul className="pb-adv-answer-list" aria-label={t('DNS 解析结果')}>
                   {queryResult.answers.map((answer, index) => (
                     <li key={`${index}-${answer}`}>
                       <code>{answer}</code>
@@ -1275,11 +1318,13 @@ export function DnsTab() {
                 </ul>
                 <div className="pb-adv-query-foot">
                   <span>
-                    共 {queryResult.answers.length} 条记录
-                    {queryResult.source === 'core'
-                      ? ' · 由运行中的核心按已保存的 DNS 配置解析'
-                      : ' · 代理未连接，由本机系统解析器返回'}
-                    。
+                    {t('共 {count} 条记录{source}。', {
+                      count: queryResult.answers.length,
+                      source:
+                        queryResult.source === 'core'
+                          ? t(' · 由运行中的核心按已保存的 DNS 配置解析')
+                          : t(' · 代理未连接，由本机系统解析器返回'),
+                    })}
                   </span>
                 </div>
               </>
@@ -1287,8 +1332,13 @@ export function DnsTab() {
               <div className="pb-adv-query-empty">
                 <Icon name="info" size={14} />
                 <span>
-                  无解析结果 — 该域名没有 {queryResult.type || queryType} 记录，或上游未返回答案。
-                  {queryResult.source !== 'core' && ' 当前为系统 DNS 回退结果，连接代理后再测试可验证核心 DNS。'}
+                  {t('无解析结果 — 该域名没有 {type} 记录，或上游未返回答案。{fallback}', {
+                    type: queryResult.type || queryType,
+                    fallback:
+                      queryResult.source !== 'core'
+                        ? t(' 当前为系统 DNS 回退结果，连接代理后再测试可验证核心 DNS。')
+                        : '',
+                  })}
                 </span>
               </div>
             )}
@@ -1298,51 +1348,56 @@ export function DnsTab() {
         {!queryResult && !queryError && !querying && (
           <div className="pb-adv-query-placeholder">
             <Icon name="radar" size={15} />
-            <span>输入域名并选择记录类型，点击「查询」验证本机 DNS；测试结果会显示解析来源与耗时。</span>
+            <span>{t('输入域名并选择记录类型，点击「查询」验证本机 DNS；测试结果会显示解析来源与耗时。')}</span>
           </div>
         )}
         {querying && (
           <div className="pb-adv-query-loading" role="status" aria-live="polite">
             <span className="pb-adv-spinner" aria-hidden="true" />
-            <span>正在通过 {cleanQueryName || '域名'} 查询 {queryType} 记录…</span>
+            <span>
+              {t('正在通过 {name} 查询 {type} 记录…', {
+                name: cleanQueryName || t('域名'),
+                type: queryType,
+              })}
+            </span>
           </div>
         )}
       </Section>
 
       {saveError && (
-        <AdvBanner tone="error" title="DNS 设置尚未保存" className="pb-adv-save-error">
-          <p>{saveError}</p>
-          <p className="pb-adv-banner-sub">修改仍保留在页面中，请修正后重试；如问题持续，查看设置页的本机引擎诊断信息。</p>
+        <AdvBanner tone="error" title={t('DNS 设置尚未保存')} className="pb-adv-save-error">
+          <p>{translateAdvancedError(t, saveError)}</p>
+          <p className="pb-adv-banner-sub">{t('修改仍保留在页面中，请修正后重试；如问题持续，查看设置页的本机引擎诊断信息。')}</p>
         </AdvBanner>
       )}
 
-      <div className="pb-adv-savebar" role="group" aria-label="DNS 设置操作">
+      <div className="pb-adv-savebar" role="group" aria-label={t('DNS 设置操作')}>
         <div className="pb-adv-savebar-info">
           {errorCount > 0 ? (
             <span className="pb-adv-savebar-msg is-error">
               <Icon name="circle-alert" size={13} />
-              有 {errorCount} 项待修正
+              {t('有 {count} 项待修正', { count: errorCount })}
             </span>
           ) : dirty ? (
             <span className="pb-adv-savebar-msg is-dirty">
               <i aria-hidden="true" />
-              有未保存的修改
+              {t('有未保存的修改')}
             </span>
           ) : savedAt ? (
             <span className="pb-adv-savebar-msg is-saved">
               <Icon name="circle-check" size={13} />
-              已保存并生效 · {formatClock(savedAt)}
+              {t('已保存并生效 · {time}', { time: formatClock(savedAt) })}
             </span>
           ) : (
             <span className="pb-adv-savebar-msg">
               <Icon name="info" size={13} />
-              修改会写入本机配置；连接中保存会自动重载核心
+              {t('修改会写入本机配置；连接中保存会自动重载核心')}
             </span>
           )}
           <span className="pb-adv-savebar-hint">
             {errorCount > 0
-              ? '请修正标红字段后再保存；未保存的修改不会影响当前 DNS。'
-              : '保存后写入本机引擎；若核心正在运行，会短暂重启以应用 DNS 设置。'}
+              ? t('请修正标红字段后再保存；未保存的修改不会影响当前 DNS。')
+              : t('保存后写入本机引擎；若核心正在运行，会短暂重启以应用 DNS 设置。')}
           </span>
         </div>
         <div className="pb-adv-savebar-actions no-drag">
@@ -1350,9 +1405,9 @@ export function DnsTab() {
             icon="rotate-ccw"
             onClick={() => setResetOpen(true)}
             disabled={saving || resetting || !loaded}
-            title="恢复为内置默认 DNS 配置"
+            title={t('恢复为内置默认 DNS 配置')}
           >
-            {resetting ? '恢复中…' : '恢复默认'}
+            {resetting ? t('恢复中…') : t('恢复默认')}
           </ActionButton>
           <ActionButton
             icon={saving ? 'refresh-cw' : 'check'}
@@ -1361,16 +1416,16 @@ export function DnsTab() {
             disabled={saveDisabled}
             title={saveTitle}
           >
-            {saving ? '保存中…' : '保存 DNS 设置'}
+            {saving ? t('保存中…') : t('保存 DNS 设置')}
           </ActionButton>
         </div>
       </div>
 
       {resetOpen && (
         <ConfirmDialog
-          title="恢复 DNS 默认设置？"
-          subtitle="直连使用阿里 DNS 与 DNSPod，代理使用 Cloudflare 与 Google。两组使用 DoH 443，缓存 4096 条。"
-          confirmLabel="恢复默认"
+          title={t('恢复 DNS 默认设置？')}
+          subtitle={t('直连使用阿里 DNS 与 DNSPod，代理使用 Cloudflare 与 Google。两组使用 DoH 443，缓存 4096 条。')}
+          confirmLabel={t('恢复默认')}
           icon="rotate-ccw"
           danger
           busy={resetting}
@@ -1380,10 +1435,12 @@ export function DnsTab() {
           onConfirm={() => void resetDefaults()}
         >
           <p>
-            将重置代理 DNS、直连 DNS、解析策略、FakeIP、DNS 监听与劫持、DNS 缓存等全部 DNS 选项为内置默认值。
+            {t('将重置代理 DNS、直连 DNS、解析策略、FakeIP、DNS 监听与劫持、DNS 缓存等全部 DNS 选项为内置默认值。')}
           </p>
           <p>
-            当前未保存的修改会丢失；<strong>若代理正在运行，核心会自动重载</strong>，连接可能短暂中断。节点、规则、代理端口等其它设置不受影响。
+            {t('当前未保存的修改会丢失；')}
+            <strong>{t('若代理正在运行，核心会自动重载')}</strong>
+            {t('，连接可能短暂中断。节点、规则、代理端口等其它设置不受影响。')}
           </p>
         </ConfirmDialog>
       )}
@@ -1392,11 +1449,17 @@ export function DnsTab() {
 }
 
 function DnsTrace({raw,system}:{raw:unknown;system:boolean}){
- if(system)return <p>本机系统解析器 · 无核心规则、缓存和出站信息。</p>
+ const { t } = useI18n('advanced')
+ if(system)return <p>{t('本机系统解析器 · 无核心规则、缓存和出站信息。')}</p>
  const r=(raw||{}) as {Status?:number;DNSServer?:{tag:string;type:string};Cached?:boolean;MatchedRule?:{description:string;index:number};Outbound?:{name:string;type:string};Answer?:{TTL:number}[]}
  const ttls=r.Answer?.map(a=>a.TTL).filter(Number.isFinite)??[]
+ const rule = r.MatchedRule ? `#${r.MatchedRule.index} ${t(r.MatchedRule.description)}` : t('未返回')
+ const server = r.DNSServer ? `${r.DNSServer.tag} · ${r.DNSServer.type}` : t('未返回')
+ const outbound = r.Outbound?.name || r.Outbound?.type || t('未返回')
+ const cache = r.Cached === true ? t('命中') : r.Cached === false ? t('未命中') : t('未知')
+ const ttl = ttls.length ? t('{seconds} 秒', { seconds: Math.min(...ttls) }) : '—'
  return <div style={{lineHeight:1.85,overflowWrap:'anywhere',padding:'8px 0'}}>
-  <div>规则 {r.MatchedRule ? '#'+r.MatchedRule.index+' '+r.MatchedRule.description : '未返回'} → DNS {r.DNSServer ? r.DNSServer.tag+' · '+r.DNSServer.type:'未返回'} → 出站 {r.Outbound?.name||r.Outbound?.type||'未返回'}</div>
-  <div>响应码 {r.Status??'—'} · 缓存 {r.Cached===true?'命中':r.Cached===false?'未命中':'未知'} · 最小 TTL {ttls.length?Math.min(...ttls)+' 秒':'—'}</div>
+  <div>{t('规则 {rule} → DNS {server} → 出站 {outbound}', { rule, server, outbound })}</div>
+  <div>{t('响应码 {status} · 缓存 {cache} · 最小 TTL {ttl}', { status: r.Status ?? '—', cache, ttl })}</div>
  </div>
 }

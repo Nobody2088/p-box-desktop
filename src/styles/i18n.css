@@ -1,0 +1,118 @@
+/* Interface language switch (sidebar rail, Settings appearance, tray quick panel). */
+
+/* Rail variant lives inside the sidebar secondary nav; inherit nav button sizing. */
+body #app .pb-sidebar nav button.pb-lang-rail {
+  justify-content: flex-start;
+  gap: 15px;
+}
+body #app .pb-sidebar nav button.pb-lang-rail em {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--track);
+  color: var(--muted);
+  font: 600 9.5px/1.7 var(--digits);
+  letter-spacing: 0.04em;
+  font-style: normal;
+  transition: opacity .15s ease;
+  flex: none;
+}
+body #app .pb-sidebar nav button.pb-lang-rail:hover em {
+  color: var(--main);
+  border-color: color-mix(in srgb, var(--main) 32%, var(--line));
+}
+body #app[data-sidebar="closed"] .pb-sidebar nav button.pb-lang-rail em {
+  visibility: hidden;
+  opacity: 0;
+  width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
+}
+body #app .pb-sidebar nav button.pb-lang-rail .icon {
+  color: var(--muted);
+  transition: color .15s ease;
+}
+body #app .pb-sidebar nav button.pb-lang-rail:hover .icon {
+  color: var(--main);
+}
+body.b #app .pb-sidebar nav button.pb-lang-rail em { background: #ffffff0d; border-color: #ffffff1f; color: #b9b5e8; }
+body.c #app .pb-sidebar nav button.pb-lang-rail em { background: #f7f4ef; border-color: #e5dfd5; color: #7c766d; }
+
+/* Settings variant */
+.pb-lang-seg {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: var(--track);
+  flex: 0 0 auto;
+}
+.pb-lang-opt {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  min-width: 92px;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+.pb-lang-opt > span { font-size: 12.5px; font-weight: 600; line-height: 1.35; color: inherit; }
+.pb-lang-opt > small { font-size: 9px; line-height: 1.4; letter-spacing: 0.03em; opacity: .72; color: inherit; }
+.pb-lang-opt:hover { color: var(--ink); background: var(--hover); }
+.pb-lang-opt.is-active {
+  color: var(--main);
+  background: color-mix(in srgb, var(--main) 11%, var(--panel));
+  border-color: color-mix(in srgb, var(--main) 34%, var(--line));
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--main) 12%, transparent), inset 0 1px 0 #ffffff5c;
+}
+.pb-lang-opt:focus-visible { outline: 2px solid var(--main); outline-offset: 2px; }
+body.b .pb-lang-opt.is-active { background: #8b73f52e; border-color: #a896ff52; box-shadow: 0 2px 10px #8b73f529; }
+body.c .pb-lang-opt.is-active { background: #fff; border-color: #7bf7eb4d; color: #0c7e87; box-shadow: 0 2px 9px #0a6b7426; }
+.pb-lang-seg .pb-lang-opt + .pb-lang-opt { position: relative; }
+
+@media (max-width: 760px) {
+  .pb-lang-seg { width: 100%; }
+  .pb-lang-opt { flex: 1 1 0; min-width: 0; }
+}
+
+/* Quick panel compact variant */
+.pb-lang-rail.is-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid #ffffff1a;
+  background: #ffffff0a;
+  color: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pb-lang-rail.is-quick em {
+  font-style: normal;
+  font-size: 8.5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #ffffff14;
+  opacity: .78;
+}
+.pb-lang-rail.is-quick:hover { background: #ffffff17; }
+
+@media (max-width: 1160px) {
+  html[data-lang="en"] .pb-tools-page .pb-speed-steps { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  html[data-lang="en"] .pb-tools-page .pb-speed-metric[data-metric="peak"] small { white-space: normal; flex-wrap: wrap; }
+}

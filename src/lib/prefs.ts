@@ -25,6 +25,7 @@ export function defaultPrefs(): PboxPreferences {
     version: 1,
     sidebar: { a:true, b:false, c:false },
     skin: win ? 'b' : 'a',
+    language: 'zh',
     os: detectOs(),
     reduceMotion: false,
     autoConnect: false,
@@ -48,6 +49,7 @@ function sanitize(raw: unknown, base: PboxPreferences): PboxPreferences {
       c: typeof r.sidebar?.c === 'boolean' ? r.sidebar.c : base.sidebar.c,
     },
     skin: r.skin === 'a' || r.skin === 'b' || r.skin === 'c' ? (r.skin as SkinCode) : base.skin,
+    language: r.language === 'en' ? 'en' : r.language === 'zh' ? 'zh' : base.language,
     // `os` is derived from the running OS below; ignore any stored value.
     os: base.os,
     reduceMotion: typeof r.reduceMotion === 'boolean' ? r.reduceMotion : base.reduceMotion,
@@ -74,6 +76,20 @@ function load(): PboxPreferences {
 
 let state: PboxPreferences = load()
 const listeners = new Set<() => void>()
+
+// Keep separate windows (e.g. the tray quick panel) in sync when another
+// window changes appearance / language preferences.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== KEY || !event.newValue) return
+    try {
+      state = sanitize(JSON.parse(event.newValue), defaultPrefs())
+      emit()
+    } catch {
+      /* ignore malformed cross-window payloads */
+    }
+  })
+}
 
 function emit() {
   listeners.forEach((fn) => fn())

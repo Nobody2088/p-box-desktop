@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import {useQuickBridge} from './lib/quick'
+import { useI18n } from './i18n'
+import { useQuickBridge } from './lib/quick'
 import { usePbox } from './lib/usePbox'
 import type { RouteId } from './lib/types'
 import { XinghangHeader, Sidebar, ShengboHeader } from './components/Chrome'
@@ -53,6 +54,7 @@ type ChoiceKind = 'mode' | null
 
 export default function App() {
   const pbox = usePbox()
+  const { t } = useI18n('shell')
   const { prefs, isConnected, status, busy, setMode } = pbox
   const [route, setRoute] = useState<RouteId>(() => readRouteFromLocation())
   const [nodePickerOpen, setNodePickerOpen] = useState(false)
@@ -90,8 +92,8 @@ export default function App() {
   }, [isConnected, prefs.os, prefs.reduceMotion, prefs.skin])
 
   useEffect(() => {
-    document.title = `${ROUTE_TITLES[route]} · P-BOX`
-  }, [route])
+    document.title = `${t(ROUTE_TITLES[route])} · P-BOX`
+  }, [route, t])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -213,8 +215,8 @@ export default function App() {
 
       {choice === 'mode' && (
         <ChoiceModal
-          title="代理模式"
-          subtitle="控制流量如何选择出口。切换会立刻应用到本机核心。"
+          title={t('代理模式')}
+          subtitle={t('控制流量如何选择出口。切换会立刻应用到本机核心。')}
           value={modeValue}
           busy={!!busy}
           onClose={() => setChoice(null)}
@@ -222,9 +224,9 @@ export default function App() {
             if (value !== modeValue) void setMode(value)
           }}
           options={[
-            { value: 'rule', label: '规则模式', description: '按分流规则匹配，未命中走默认代理', icon: 'route' },
-            { value: 'global', label: '全局模式', description: '所有流量都从当前节点出去', icon: 'globe' },
-            { value: 'direct', label: '直连模式', description: '所有流量直接连接，不经过代理', icon: 'zap' },
+            { value: 'rule', label: t('规则模式'), description: t('按分流规则匹配，未命中走默认代理'), icon: 'route' },
+            { value: 'global', label: t('全局模式'), description: t('所有流量都从当前节点出去'), icon: 'globe' },
+            { value: 'direct', label: t('直连模式'), description: t('所有流量直接连接，不经过代理'), icon: 'zap' },
           ]}
         />
       )}

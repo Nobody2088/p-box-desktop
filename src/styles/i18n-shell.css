@@ -1,0 +1,61 @@
+/* Shell-only polish for the sidebar language entry (three skins, open / closed). */
+
+/* The language row is a normal nav button: same height, radius, hover and focus ring. */
+body #app .pb-sidebar nav button.pb-lang-rail {
+  width: 100%;
+  text-align: left;
+}
+body #app .pb-sidebar nav button.pb-lang-rail > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Collapsed rail: icon only, aligned with every other nav icon (no lingering gap). */
+body #app[data-sidebar="closed"] .pb-sidebar nav button.pb-lang-rail {
+  justify-content: flex-start;
+  gap: 0;
+}
+body #app[data-sidebar="closed"] .pb-sidebar nav button.pb-lang-rail em {
+  display: none;
+}
+
+/* Narrow desktop rails (900–1180px): English nav labels are longer than the zh
+   source; give them a little more room instead of clipping "Connection logs". */
+@media (max-width: 1180px) {
+  body #app[data-sidebar="open"] .pb-sidebar nav button,
+  body #app[data-sidebar="open"] .pb-sidebar .rail-toggle {
+    gap: 12px;
+    padding-inline: 13px;
+    font-size: 13.5px;
+    letter-spacing: -0.1px;
+  }
+  body #app[data-sidebar="open"] .pb-sidebar nav button.pb-lang-rail { gap: 12px; }
+}
+
+/* Compact heights: keep the extra row reachable without pushing controls out. */
+@media (max-height: 640px) {
+  body #app .pb-sidebar nav { gap: 3px; }
+  body #app .pb-sidebar nav button.pb-lang-rail { height: 36px; }
+}
+
+/* Maintenance / health / updates: English labels are much longer than the zh source. */
+@media (max-width: 760px) {
+  /* desktop.css already sets this to 0 at <=760, but sidebar.css's ID/class
+     selector wins and shifts the titlebar over the page when the rail is open. */
+  body #app .pb-qing-titlebar { left: 0; }
+
+  .pb-shell-maintenance .pb-settings-actions { flex-wrap: wrap; }
+  .pb-shell-maintenance .pb-settings-actions > strong { flex: 1 1 100%; }
+  .pb-shell-maintenance .pb-btn {
+    white-space: normal;
+    height: auto;
+    min-height: 34px;
+    max-width: 100%;
+    padding-block: 7px;
+    line-height: 1.3;
+    text-align: center;
+  }
+  .pb-shell-maintenance .pb-settings-actions > label { flex-wrap: wrap; max-width: 100%; }
+  .pb-shell-maintenance .pb-input { max-width: 100%; }
+}

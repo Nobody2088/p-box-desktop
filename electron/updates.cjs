@@ -3,6 +3,7 @@ const fs=process.versions.electron?require('original-fs'):require('node:fs')
 const crypto=require('node:crypto')
 const path=require('node:path')
 const {execFileSync}=require('node:child_process')
+const { tr } = require('./native-i18n.cjs')
 const target=process.platform+'-'+process.arch
 const channels={
  app:{repo:'Nobody2088/p-box-desktop',file:'app.asar',prefix:'P-BOX-',key:"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAyGSUhqM0hh9bb2X1p+Yby33SmWcPJX+P1u8L8URBc5M=\n-----END PUBLIC KEY-----\n",domain:'P-BOX-desktop-update-v1'},
@@ -173,6 +174,7 @@ function create(root,base){
   write(kind,{active:s.previous,previous:s.active,trial:true})
  }
  async function ipc(kind,action,{state:appState,dialog,app}){
+  const L=(key,vars)=>tr(appState.language,key,vars)
   must(kind==='app'||kind==='core')
   const version=current[kind]
   if(action==='status')return {version:display(version),message:notices.join('，')}
@@ -185,14 +187,14 @@ function create(root,base){
     item=await check(kind,version)
     if(action==='check'||!item.m||!newer(id(item.m),version))return {version:display(version),message:item.message,latest:item.m&&newer(id(item.m),version)?display(id(item.m)):undefined}
    }else if(action==='local'){
-    const pick=await dialog.showOpenDialog(appState.mainWindow,{properties:['openFile'],filters:[{name:'选择相邻 ZIP 的签名清单',extensions:['json']}]})
+    const pick=await dialog.showOpenDialog(appState.mainWindow,{properties:['openFile'],filters:[{name:L('manifestFilter'),extensions:['json']}]})
     if(pick.canceled)return {version:display(version),message:'已取消'}
     const manifest=pick.filePaths[0],envelope=JSON.parse(readLimited(manifest,8192)),m=verify(kind,envelope)
     must(newer(id(m),version),'不能重复安装或降级')
     item={m,envelope,local:path.join(path.dirname(manifest),m.file)}
    }else must(action==='rollback','未知操作')
    available()
-   const answer=await dialog.showMessageBox(appState.mainWindow,{type:'question',buttons:['取消','继续并重启'],cancelId:0,defaultId:0,message:(kind==='app'?'应用层':'核心')+(action==='rollback'?'回滚至上一版本？':'升级至 '+display(id(item.m))+'？'),detail:'请先保存尚未提交的编辑。只会应用通过当前通道签名校验的版本。'})
+   const answer=await dialog.showMessageBox(appState.mainWindow,{type:'question',buttons:[L('cancel'),L('continueRestart')],cancelId:0,defaultId:0,message:L(kind==='core'?'coreLayer':'appLayer')+' · '+(action==='rollback'?L('rollbackTitle'):L('upgradeTitle',{version:display(id(item.m))})),detail:L('updateDetail')})
    if(answer.response!==1)return {version:display(version),message:'已取消'}
    if(item)zip=item.local?readLimited(item.local,item.m.size):await download(item.link,item.m.size)
    await appState.engine._exclusive(async()=>{available();if(item)await install(kind,item.envelope,zip);else rollback(kind)})

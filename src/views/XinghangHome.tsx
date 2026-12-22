@@ -1,7 +1,9 @@
 import { VisibleRows, moveOption } from '../components/VisibleRows'
 import { useMemo, useState } from 'react'
 import { OriginControl,useOrigin } from '../components/OriginControl'
+import { useI18n } from '../i18n'
 import { cn, formatDuration } from '../lib/format'
+import { buildNodeLabels, labelForProxyName, localizeCityName } from '../lib/regions'
 import { latencyText, resolveLatency } from '../lib/nodeUtils'
 import { usePbox } from '../lib/usePbox'
 import { PBOX_CORE_CHIP } from '../lib/core'
@@ -20,17 +22,16 @@ export interface XinghangHomeProps {
 }
 
 export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) {
+  const { t, lang } = useI18n('overview')
   const {
     prefs,
     nodes,
-    nodeLabels,
     proxies,
     delays,
     testing,
     testingAll,
     busy,
     currentNodeName,
-    currentLabel,
     isConnected, connectionLabel,
     status,
     uptime,
@@ -45,15 +46,21 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
   const [onlyFav, setOnlyFav] = useState(false)
 
   const modeValue = status?.mode === 'global' || status?.mode === 'direct' ? status.mode : 'rule'
-  const modeLabel = modeValue === 'global' ? '全局模式' : modeValue === 'direct' ? '直连模式' : '规则模式'
+  const modeLabel = modeValue === 'global' ? t('全局模式') : modeValue === 'direct' ? t('直连模式') : t('规则模式')
+
+  const nodeLabels = useMemo(() => buildNodeLabels(nodes, lang), [nodes, lang])
+  const currentLabel = useMemo(() => {
+    const current = nodes.find((node) => node.name === currentNodeName)
+    return (current && nodeLabels[current.id]) || labelForProxyName(currentNodeName || 'P-BOX', lang)
+  }, [currentNodeName, lang, nodeLabels, nodes])
 
   const sortedNodes = useMemo(() => {
     return [...nodes].sort((a, b) => {
       if (a.name === currentNodeName) return -1
       if (b.name === currentNodeName) return 1
-      return (nodeLabels[a.id]?.label || a.name).localeCompare(nodeLabels[b.id]?.label || b.name, 'zh-CN')
+      return (nodeLabels[a.id]?.label || a.name).localeCompare(nodeLabels[b.id]?.label || b.name, lang === 'en' ? 'en' : 'zh-CN')
     })
-  }, [currentNodeName, nodeLabels, nodes])
+  }, [currentNodeName, lang, nodeLabels, nodes])
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -66,7 +73,7 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
 
   const choose = (name: string) => {
     if (!isConnected) {
-      notify('info', '请先连接 P-BOX', '连接后才能切换出口节点')
+      notify('info', t('请先连接 P-BOX'), t('连接后才能切换出口节点'))
       return
     }
     if (busy) return
@@ -75,16 +82,19 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
 
   const origin = useOrigin(isConnected)
   const destination = currentNodeName && currentLabel.code!=='UNKNOWN' && nodes.some(node=>node.name===currentNodeName) ? currentLabel.region : undefined
+  const originPlace = origin.state.place
+    ? { ...origin.state.place, city: localizeCityName(origin.state.place.city, lang) }
+    : undefined
   return (
     <>
       <XinghangHeader active="overview" onGo={onGo} onHelp={onHelp} />
       <main className="pb-home pb-home-b">
-        <section className="space" aria-label="实时航线">
-          <GlobeScene origin={origin.state.place ?? undefined} destination={destination} className={prefs.reduceMotion?'still':''} />
+        <section className="space" aria-label={t('实时航线')}>
+          <GlobeScene origin={originPlace} destination={destination} className={prefs.reduceMotion?'still':''} />
           <div className="over">
             <span className="state">
               <i />
-              {connectionLabel}
+              {t(connectionLabel)}
             </span>
             <span className="time">{formatDuration(uptime)}</span>
             <OriginControl {...origin} connected={isConnected} destination={destination?.city} />
@@ -92,10 +102,10 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
           <div className="console">
             <PowerButton iconSize={27} />
             <div>
-              <small>当前节点</small>
-              <strong>{!nodes.length ? <button type="button" className="pb-inline-link" onClick={() => onGo('nodes')}>添加节点</button> : currentNodeName ? currentLabel.label : '选择节点'}</strong>
+              <small>{t('当前节点')}</small>
+              <strong>{!nodes.length ? <button type="button" className="pb-inline-link" onClick={() => onGo('nodes')}>{t('添加节点')}</button> : currentNodeName ? currentLabel.label : t('选择节点')}</strong>
             </div>
-            <button type="button" onClick={onModeChoice} title="切换代理模式">
+            <button type="button" onClick={onModeChoice} title={t('切换代理模式')}>
               <Icon name="route" size={16} />
               {modeLabel}
               <Icon name="chevron-down" size={14} />
@@ -103,21 +113,21 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
           </div>
         </section>
 
-        <section className="station" aria-label="代理节点">
+        <section className="station" aria-label={t('代理节点')}>
           <div className="overview">
-            <h3>代理节点</h3>
-            <button type="button" onClick={() => onGo('nodes')} title="打开节点管理">
+            <h3>{t('代理节点')}</h3>
+            <button type="button" onClick={() => onGo('nodes')} title={t('打开节点管理')}>
               <Icon name="panels-top-left" size={15} />
-              管理
+              {t('管理')}
             </button>
             <button
               type="button"
               onClick={() => void testAll()}
               disabled={testingAll || !nodes.length || !!busy}
-              title="测试全部节点延迟"
+              title={t('测试全部节点延迟')}
             >
               <Icon name="gauge" size={17} />
-              {testingAll ? '测速中…' : '测速'}
+              {testingAll ? t('测速中…') : t('测速')}
             </button>
           </div>
           <div className="search">
@@ -126,33 +136,33 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索节点"
-              aria-label="搜索节点"
+              placeholder={t('搜索节点')}
+              aria-label={t('搜索节点')}
             />
             <button
               type="button"
               className={cn('star-btn', onlyFav && 'is-on')}
               onClick={() => setOnlyFav((v) => !v)}
               aria-pressed={onlyFav}
-              title="只看收藏"
-              aria-label="只看收藏"
+              title={t('只看收藏')}
+              aria-label={t('只看收藏')}
             >
               <Icon name="star" size={17} />
             </button>
           </div>
-          <div className="list" role="listbox" onKeyDown={moveOption} aria-label="节点列表">
+          <div className="list" role="listbox" onKeyDown={moveOption} aria-label={t('节点列表')}>
             {list.length === 0 ? (
               <div className="pb-empty-mini">
                 <Icon name="globe" size={28} />
-                <p>{nodes.length === 0 ? '还没有节点' : '没有匹配的节点'}</p>
+                <p>{nodes.length === 0 ? t('还没有节点') : t('没有匹配的节点')}</p>
                 <span>
                   {nodes.length === 0
-                    ? '到「节点」添加分享链接或导入订阅。'
-                    : '换个关键词，或关闭收藏筛选。'}
+                    ? t('到「节点」添加分享链接或导入订阅。')
+                    : t('换个关键词，或关闭收藏筛选。')}
                 </span>
                 {nodes.length === 0 && (
                   <button type="button" className="pb-inline-link" onClick={() => onGo('nodes')}>
-                    管理节点 <Icon name="arrow-up-right" size={13} />
+                    {t('管理节点')} <Icon name="arrow-up-right" size={13} />
                   </button>
                 )}
               </div>
@@ -168,7 +178,7 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
                     <button
                       type="button"
                       onClick={() => choose(node.name)}
-                      title={isConnected ? `切换到 ${label?.label || node.name}` : '请先连接 P-BOX'}
+                      title={isConnected ? t('切换到 {label}', { label: label?.label || node.name }) : t('请先连接 P-BOX')}
                     >
                       <RegionFlag code={label?.code || 'UNKNOWN'} />
                       <span>{label?.label || node.name}</span>
@@ -181,8 +191,8 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
                       type="button"
                       className={cn(fav && 'on')}
                       onClick={() => toggleFavorite(node.name)}
-                      aria-label={fav ? '取消收藏' : '收藏节点'}
-                      title={fav ? '取消收藏' : '收藏节点'}
+                      aria-label={fav ? t('取消收藏') : t('收藏节点')}
+                      title={fav ? t('取消收藏') : t('收藏节点')}
                     >
                       <Icon name="star" size={15} />
                     </button>
@@ -196,15 +206,15 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
       <footer>
         <Speed value={isConnected ? traffic.down : 0} />
         <Speed up value={isConnected ? traffic.up : 0} />
-        <TrafficChart samples={isConnected ? traffic.samples : []} ariaLabel="星航实时流量图" />
+        <TrafficChart samples={isConnected ? traffic.samples : []} ariaLabel={t('星航实时流量图')} />
         <div className="engine">
-          <small>代理核心</small>
+          <small>{t('代理核心')}</small>
           <span
             className="pb-core-static"
-            title="随应用内置的 P-BOX 魔改 sing-box 核心"
+            title={t('随应用内置的 P-BOX 魔改 sing-box 核心')}
           >
             <Icon name="layers" size={14} />
-            {PBOX_CORE_CHIP}
+            {t(PBOX_CORE_CHIP)}
           </span>
         </div>
       </footer>

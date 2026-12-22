@@ -6,7 +6,7 @@ declare global {
   interface Window {
     pbox?: {
       quick?: import('./lib/quick').QuickBridge
-      origin?: (action: 'check' | 'once' | 'enable' | 'clear') => Promise<{
+      origin?: (action: 'check' | 'once' | 'enable' | 'clear', lang?: 'zh' | 'en') => Promise<{
         place: {city: string; lon:number; lat:number; at:number} | null
         auto:boolean; blocked:boolean; pending:boolean; error:string
       } | null>
@@ -15,6 +15,7 @@ declare global {
       bootstrap: () => Promise<ElectronBootstrap>
       openExternal: (url: string) => Promise<{ ok?: boolean; error?: string } | void>
       quit: () => Promise<void> | void
+      setLanguage?: (lang: 'zh' | 'en') => Promise<{ ok?: boolean; language?: string }>
       restartEngine: () => Promise<{
         ok?: boolean
         error?: string

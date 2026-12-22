@@ -3,14 +3,61 @@ import { Icon } from '../../art'
 import { ActionButton } from '../Page'
 import { Modal } from '../Modal'
 import { cn } from '../../lib/format'
+import { useI18n, type TFunction } from '../../i18n'
 
 export type Notify = (kind: 'success' | 'error' | 'info', title: string, message?: string) => void
 
-/** Human-readable message for the ApiError / Error / string shapes thrown by the local engine. */
+/**
+ * Human-readable source message for the ApiError / Error / string shapes thrown
+ * by the local engine. The returned text is still untranslated (backend zh
+ * messages and the Chinese fallback) — render it through `t(errorText(err))`
+ * so it follows the active language (and updates instantly when it changes).
+ */
 export function errorText(err: unknown): string {
   if (err instanceof Error && err.message) return err.message
   if (typeof err === 'string' && err.trim()) return err.trim()
   return '未知错误，请稍后重试'
+}
+
+/** Strip trailing sentence punctuation before embedding an error in a sentence template. */
+export function trimErrorPunctuation(text: string): string {
+  return text.replace(/[。．.!！?？\s]+$/u, '')
+}
+
+/**
+ * Engine errors for this page that wrap a dynamic inner message, e.g.
+ * `本机核心 DNS 查询失败：<detail>`. The inner detail is translated too.
+ */
+const DYNAMIC_ERROR_PREFIXES: Record<string, string> = {
+  '本机核心 DNS 查询失败': '本机核心 DNS 查询失败：{message}',
+  'DNS 查询失败': 'DNS 查询失败：{message}',
+  '读取活动连接失败': '读取活动连接失败：{message}',
+  '断开连接失败': '断开连接失败：{message}',
+  '断开全部连接失败': '断开全部连接失败：{message}',
+  '系统 DNS 查询失败': '系统 DNS 查询失败：{message}',
+  'DNS 配置无效': 'DNS 配置无效：{message}',
+}
+const DYNAMIC_ERROR_RE =
+  /^(本机核心 DNS 查询失败|DNS 查询失败|系统 DNS 查询失败|读取活动连接失败|断开连接失败|断开全部连接失败|DNS 配置无效)[：:]\s*(.+)$/
+
+/** Translate an engine / API error message (including wrapped dynamic details) at render time. */
+export function translateAdvancedError(t: TFunction, raw: string | null | undefined): string {
+  const text = raw || '未知错误，请稍后重试'
+  const match = DYNAMIC_ERROR_RE.exec(text)
+  if (match) {
+    return t(DYNAMIC_ERROR_PREFIXES[match[1]], { message: t(match[2]) })
+  }
+  return t(text)
+}
+
+/** Translate a caught error / stored raw error message for display. */
+export function translateError(t: TFunction, err: unknown): string {
+  return translateAdvancedError(t, errorText(err))
+}
+
+/** Translate a stored raw error and trim trailing punctuation so it can be embedded in a sentence. */
+export function errorClause(t: TFunction, raw: string | null | undefined): string {
+  return trimErrorPunctuation(translateAdvancedError(t, raw))
 }
 
 /** Copy text to the clipboard, with a legacy fallback for sandboxed webviews. */
@@ -55,8 +102,10 @@ export function CopyButton({
   disabled?: boolean
   className?: string
 }) {
+  const { t } = useI18n('advanced')
   const [copied, setCopied] = useState(false)
   const timer = useRef<number | null>(null)
+  const labelText = t(label)
 
   useEffect(() => {
     return () => {
@@ -68,12 +117,12 @@ export function CopyButton({
     if (disabled || !text) return
     const ok = await copyText(text)
     if (!ok) {
-      notify('error', '复制失败', '当前系统不允许访问剪贴板')
+      notify('error', t('复制失败'), t('当前系统不允许访问剪贴板'))
       return
     }
     setCopied(true)
     const preview = text.length > 140 ? `${text.slice(0, 140)}…` : text
-    notify('success', `已复制${label}`, preview)
+    notify('success', t('已复制{label}', { label: labelText }), preview)
     if (timer.current) window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setCopied(false), 1800)
   }
@@ -84,8 +133,8 @@ export function CopyButton({
       className={cn('pb-adv-copy no-drag', copied && 'is-copied', className)}
       onClick={() => void copy()}
       disabled={disabled || !text}
-      aria-label={copied ? `${label}已复制` : `复制${label}`}
-      title={copied ? '已复制' : `复制${label}`}
+      aria-label={copied ? t('{label}已复制', { label: labelText }) : t('复制{label}', { label: labelText })}
+      title={copied ? t('已复制') : t('复制{label}', { label: labelText })}
     >
       <Icon name={copied ? 'check' : 'copy'} size={14} />
     </button>
@@ -218,6 +267,7 @@ export function ErrorBanner({
   retryDisabled?: boolean
   extra?: ReactNode
 }) {
+  const { t } = useI18n('advanced')
   return (
     <AdvBanner
       tone="error"
@@ -225,7 +275,7 @@ export function ErrorBanner({
       action={
         onRetry ? (
           <ActionButton icon="refresh-cw" onClick={onRetry} disabled={retryDisabled}>
-            重试
+            {t('重试')}
           </ActionButton>
         ) : undefined
       }
@@ -272,6 +322,7 @@ export function ConfirmDialog({
   onConfirm: () => void
   onClose: () => void
 }) {
+  const { t } = useI18n('advanced')
   return (
     <Modal
       title={title}
@@ -288,7 +339,7 @@ export function ConfirmDialog({
             onClick={onClose}
             disabled={busy}
           >
-            取消
+            {t('取消')}
           </button>
           <button
             type="button"
@@ -302,7 +353,7 @@ export function ConfirmDialog({
             ) : (
               <Icon name={icon} size={15} />
             )}
-            {busy ? '处理中…' : confirmLabel}
+            {busy ? t('处理中…') : confirmLabel}
           </button>
         </div>
       }

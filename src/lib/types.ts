@@ -327,10 +327,14 @@ export interface ProxySettings {
   [key: string]: unknown
 }
 
+export type Locale = 'zh' | 'en'
+
 export interface PboxPreferences {
   sidebar: Record<SkinCode, boolean>
   version: 1
   skin: SkinCode
+  /** Interface language (zh = 简体中文, en = English); persisted with prefs. */
+  language: Locale
   /** Derived from the running OS at runtime (never user-selectable). */
   os: OsLook
   reduceMotion: boolean

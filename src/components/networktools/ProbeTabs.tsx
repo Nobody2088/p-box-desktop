@@ -3,6 +3,7 @@ import { Icon } from '../../art'
 import { Badge } from '../Page'
 import { api } from '../../lib/api'
 import { cn } from '../../lib/format'
+import { useI18n, type TFunction } from '../../i18n'
 import type {
   ToolsLocation,
   ToolsMeta,
@@ -20,7 +21,6 @@ import {
   ToolsIdle,
   ToolsNote,
   ToolsSpinner,
-  errorText,
   formatElapsed,
   formatMs,
   joinPorts,
@@ -29,6 +29,7 @@ import {
 } from './shared'
 import '../../styles/tools-tech.css'
 import '../../styles/tools-tech-probes.css'
+import '../../styles/i18n-tools-probes.css'
 
 /* ════════════════════════════════════════════════════════════════════════
    网络工具 · 探针三页（IP 查询 / Ping 测试 / 端口扫描）
@@ -83,17 +84,43 @@ function ProbeCardHead({
   )
 }
 
+/**
+ * Keep the raw error source in state and localise it at render time so client
+ * validation messages and backend errors follow live language switches. The
+ * API layer may already have localised `err.message`; the raw payload is kept
+ * on `detail` and is preferred so switching languages can undo it.
+ */
+function probeErrorSource(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object') {
+    const detail = (err as { detail?: unknown }).detail
+    if (detail && typeof detail === 'object') {
+      const record = detail as Record<string, unknown>
+      if (typeof record.error === 'string' && record.error.trim()) return record.error
+      if (typeof record.message === 'string' && record.message.trim()) return record.message
+    }
+    const message = (err as { message?: unknown }).message
+    if (typeof message === 'string' && message.trim()) return message
+  }
+  if (typeof err === 'string' && err.trim()) return err
+  return fallback
+}
+
+/** `{n} hosts · {n} ports` summary used by the port scan header/readout. */
+function hostPortSummary(hostCount: number, portCount: number, t: TFunction): string {
+  return `${t('{n} 个主机', { n: hostCount })} · ${t('{n} 个端口', { n: portCount })}`
+}
+
 /* ════════════════════════════════════════════════════════════════════════
    IP 查询
    ════════════════════════════════════════════════════════════════════════ */
 
 type IpLoading = { kind: 'my' | 'lookup'; target?: string }
 
-function locationLine(result: ToolsLocation): string {
+function locationLine(result: ToolsLocation, t: TFunction): string {
   const direct = (result.location || '').trim()
   if (direct) return direct
   const parts = [result.country, result.province, result.city].map((item) => (item || '').trim()).filter(Boolean)
-  return parts.length ? parts.join(' · ') : '未知位置'
+  return parts.length ? parts.join(' · ') : t('未知位置')
 }
 
 const IP_EXAMPLES = ['8.8.8.8', '1.1.1.1', '223.5.5.5']
@@ -110,6 +137,7 @@ function IpGlobe({
   city: string
   viaProxy: boolean | null
 }) {
+  const { t } = useI18n('tools-probes')
   const done = state === 'done'
   return (
     <div
@@ -178,17 +206,17 @@ function IpGlobe({
             <circle cx="146" cy="84" r="3.6" className="pb-ip-marker-core" />
           </g>
         </svg>
-        <span className="pb-ip-globe-tag">{done ? country || '未知位置' : state === 'loading' ? '定位中…' : '—'}</span>
+        <span className="pb-ip-globe-tag">{done ? country || t('未知位置') : state === 'loading' ? t('定位中…') : '—'}</span>
         <span className="pb-ip-globe-scanline" />
       </div>
       <div className="pb-ip-globe-foot">
         <div className="pb-ip-globe-cell">
-          <small>归属区域</small>
-          <strong>{done ? city || country || '—' : state === 'loading' ? '解析中' : '—'}</strong>
+          <small>{t('归属区域')}</small>
+          <strong>{done ? city || country || '—' : state === 'loading' ? t('解析中') : '—'}</strong>
         </div>
         <div className="pb-ip-globe-cell">
-          <small>出口属性</small>
-          <strong>{done ? (viaProxy ? '代理出口' : '本机直连') : state === 'loading' ? '解析中' : '—'}</strong>
+          <small>{t('出口属性')}</small>
+          <strong>{done ? (viaProxy ? t('代理出口') : t('本机直连')) : state === 'loading' ? t('解析中') : '—'}</strong>
         </div>
       </div>
     </div>
@@ -196,6 +224,7 @@ function IpGlobe({
 }
 
 export function IpLookupTab({ active }: { active: boolean }) {
+  const { t } = useI18n('tools-probes')
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState<IpLoading | null>(null)
   const [result, setResult] = useState<ToolsLocation | null>(null)
@@ -214,7 +243,7 @@ export function IpLookupTab({ active }: { active: boolean }) {
       setResult(data)
     } catch (err) {
       if (seq !== requestSeq.current) return
-      setError(errorText(err, '查询当前出口失败，请稍后重试。'))
+      setError(probeErrorSource(err, '查询当前出口失败，请稍后重试。'))
     } finally {
       if (seq === requestSeq.current) setLoading(null)
     }
@@ -236,7 +265,7 @@ export function IpLookupTab({ active }: { active: boolean }) {
       setResult(data)
     } catch (err) {
       if (seq !== requestSeq.current) return
-      setError(errorText(err, 'IP 查询失败，请检查地址格式后重试。'))
+      setError(probeErrorSource(err, 'IP 查询失败，请检查地址格式后重试。'))
     } finally {
       if (seq === requestSeq.current) setLoading(null)
     }
@@ -250,6 +279,7 @@ export function IpLookupTab({ active }: { active: boolean }) {
   }, [active, loadMyIp])
 
   const busy = loading !== null
+  const errorMsg = error ? t(error) : null
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -275,18 +305,28 @@ export function IpLookupTab({ active }: { active: boolean }) {
         : 'cyan'
 
   const heroIp = result?.ip || (loading?.kind === 'lookup' ? loading.target || '' : '')
-  const heroLocation = result ? locationLine(result) : ''
-  const statusLabel = loading ? '查询中' : result ? '已解析' : error ? '查询失败' : '待查询'
+  const heroLocation = result ? locationLine(result, t) : ''
+  const statusLabel = loading
+    ? t('查询中')
+    : result
+      ? t('已解析')
+      : error
+        ? t('查询失败')
+        : t('待查询')
   const statusTone = loading ? 'warn' : result ? 'good' : error ? 'bad' : 'quiet'
 
   const kvItems = result
     ? [
-        { label: '国家 / 地区', value: result.country || '—', icon: 'globe-2' },
-        { label: '省 / 州', value: result.province || '—', icon: 'map-pin' },
-        { label: '城市', value: result.city || '—', icon: 'map-pin' },
-        { label: '区县', value: result.district || '—', icon: 'layers' },
-        { label: '运营商 / ISP', value: result.isp || '—', icon: 'server' },
-        { label: 'IP 归属', value: result.is_china_ip ? '中国大陆 IP' : '非中国大陆 IP', icon: 'shield-check' },
+        { label: t('国家 / 地区'), value: result.country || '—', icon: 'globe-2' },
+        { label: t('省 / 州'), value: result.province || '—', icon: 'map-pin' },
+        { label: t('城市'), value: result.city || '—', icon: 'map-pin' },
+        { label: t('区县'), value: result.district || '—', icon: 'layers' },
+        { label: t('运营商 / ISP'), value: result.isp || '—', icon: 'server' },
+        {
+          label: t('IP 归属'),
+          value: result.is_china_ip ? t('中国大陆 IP') : t('非中国大陆 IP'),
+          icon: 'shield-check',
+        },
       ]
     : []
 
@@ -295,13 +335,15 @@ export function IpLookupTab({ active }: { active: boolean }) {
       <TechStage
         icon="map-pin"
         kicker="IP INTELLIGENCE"
-        title="IP 归属情报"
-        description="读取当前网络出口或任意 IP 的地理归属、运营商与出口属性；当前出口经节点解析，任意 IP 查询始终从本机直连发起。"
+        title={t('IP 归属情报')}
+        description={t(
+          '读取当前网络出口或任意 IP 的地理归属、运营商与出口属性；当前出口经节点解析，任意 IP 查询始终从本机直连发起。',
+        )}
         tone={heroTone}
         badges={
           <>
             <StagePill tone={statusTone}>{statusLabel}</StagePill>
-            <StagePill tone="quiet">本机直连</StagePill>
+            <StagePill tone="quiet">{t('本机直连')}</StagePill>
             <StagePill tone="quiet">IPv4 · IPv6</StagePill>
           </>
         }
@@ -309,7 +351,7 @@ export function IpLookupTab({ active }: { active: boolean }) {
         <div className="pb-ip-hero-copy">
           <span className="pb-tools-stage-kicker-label">
             <i aria-hidden="true" />
-            {loading ? '解析中' : result ? '当前读数' : '实时读数'}
+            {loading ? t('解析中') : result ? t('当前读数') : t('实时读数')}
           </span>
           <strong className={cn('pb-tools-ip-address', !heroIp && 'is-placeholder', heroIp.length > 20 && 'is-long')}>
             {heroIp || '— — —'}
@@ -321,10 +363,10 @@ export function IpLookupTab({ active }: { active: boolean }) {
                 {result
                   ? heroLocation
                   : loading
-                    ? '正在解析当前出口的地理位置…'
+                    ? t('正在解析当前出口的地理位置…')
                     : error
-                      ? '未获取到归属信息，请检查输入后重试'
-                      : '等待查询当前出口'}
+                      ? t('未获取到归属信息，请检查输入后重试')
+                      : t('等待查询当前出口')}
               </span>
             </span>
             {result?.isp ? (
@@ -339,11 +381,11 @@ export function IpLookupTab({ active }: { active: boolean }) {
               <>
                 <span className="pb-tools-stage-tag">
                   <Icon name="globe-2" size={11} />
-                  {result.is_china_ip ? '中国大陆 IP' : '境外 IP'}
+                  {result.is_china_ip ? t('中国大陆 IP') : t('境外 IP')}
                 </span>
                 <span className="pb-tools-stage-tag">
                   <Icon name={result.via_proxy ? 'route' : 'wifi'} size={11} />
-                  {result.via_proxy ? '代理出口' : '本机直连出口'}
+                  {result.via_proxy ? t('代理出口') : t('本机直连出口')}
                 </span>
                 {result.city ? (
                   <span className="pb-tools-stage-tag">
@@ -355,22 +397,24 @@ export function IpLookupTab({ active }: { active: boolean }) {
             ) : loading ? (
               <span className="pb-tools-stage-tag">
                 <ToolsSpinner small />
-                {loading.kind === 'my' ? '正在读取当前出口' : `正在解析 ${loading.target || ''}`}
+                {loading.kind === 'my'
+                  ? t('正在读取当前出口')
+                  : t('正在解析 {target}', { target: loading.target || '' })}
               </span>
             ) : error ? (
               <span className="pb-tools-stage-tag">
                 <Icon name="circle-alert" size={11} />
-                查询失败 · 可修正后重试
+                {t('查询失败 · 可修正后重试')}
               </span>
             ) : (
               <span className="pb-tools-stage-tag">
                 <Icon name="circle-dot" size={11} />
-                等待查询 · 自动读取当前出口
+                {t('等待查询 · 自动读取当前出口')}
               </span>
             )}
             <span className="pb-tools-stage-tag">
               <Icon name="shield-check" size={11} />
-              归属查询不经代理
+              {t('归属查询不经代理')}
             </span>
           </div>
         </div>
@@ -387,17 +431,17 @@ export function IpLookupTab({ active }: { active: boolean }) {
         <ProbeCardHead
           icon="search"
           eyebrow="QUERY CONSOLE"
-          title="查询控制台"
-          desc="输入任意 IPv4 / IPv6 地址解析归属，或一键读取当前网络出口。"
+          title={t('查询控制台')}
+          desc={t('输入任意 IPv4 / IPv6 地址解析归属，或一键读取当前网络出口。')}
           aside={
             <Badge tone="accent" dot>
-              支持 IPv4 / IPv6
+              {t('支持 IPv4 / IPv6')}
             </Badge>
           }
         />
         <form className="pb-ip-form" onSubmit={onSubmit} noValidate>
           <label className="pb-tools-sr-only" htmlFor="pb-tools-ip-input">
-            要查询的 IP 地址
+            {t('要查询的 IP 地址')}
           </label>
           <div className="pb-ip-search">
             <Icon name="search" size={16} />
@@ -408,17 +452,17 @@ export function IpLookupTab({ active }: { active: boolean }) {
               inputMode="text"
               autoComplete="off"
               spellCheck={false}
-              placeholder="输入 IP，例如 8.8.8.8；留空查询当前出口"
+              placeholder={t('输入 IP，例如 8.8.8.8；留空查询当前出口')}
               value={input}
               onChange={(event) => setInput(event.target.value)}
               disabled={busy}
-              aria-label="要查询的 IP 地址"
+              aria-label={t('要查询的 IP 地址')}
             />
             {input && !busy ? (
               <button
                 type="button"
                 className="pb-tools-input-clear"
-                aria-label="清空 IP 输入"
+                aria-label={t('清空 IP 输入')}
                 onClick={() => setInput('')}
               >
                 <Icon name="x" size={14} />
@@ -434,7 +478,7 @@ export function IpLookupTab({ active }: { active: boolean }) {
               aria-busy={busy}
             >
               {busy && loading?.kind === 'lookup' ? <ToolsSpinner small /> : <Icon name="search" size={15} />}
-              查询
+              {t('查询')}
             </button>
             <button
               id="pb-tools-ip-my"
@@ -444,16 +488,18 @@ export function IpLookupTab({ active }: { active: boolean }) {
               onClick={() => void loadMyIp()}
             >
               {busy && loading?.kind === 'my' ? <ToolsSpinner small /> : <Icon name="radar" size={15} />}
-              查询当前出口
+              {t('查询当前出口')}
             </button>
           </div>
         </form>
         <div className="pb-ip-query-foot">
           <ToolsNote icon="info" className="pb-ip-query-note">
-            已连接时「查询当前出口」走当前节点，未连接时为本机公网出口；查询任意 IP 的归属信息始终从本机直连发起。
+            {t(
+              '已连接时「查询当前出口」走当前节点，未连接时为本机公网出口；查询任意 IP 的归属信息始终从本机直连发起。',
+            )}
           </ToolsNote>
-          <div className="pb-ip-examples" role="group" aria-label="IP 示例">
-            <span className="pb-ip-examples-label">示例</span>
+          <div className="pb-ip-examples" role="group" aria-label={t('IP 示例')}>
+            <span className="pb-ip-examples-label">{t('示例')}</span>
             {IP_EXAMPLES.map((ip) => (
               <button
                 key={ip}
@@ -480,38 +526,38 @@ export function IpLookupTab({ active }: { active: boolean }) {
         <ProbeCardHead
           icon="layers"
           eyebrow="ATTRIBUTION"
-          title="归属详情"
+          title={t('归属详情')}
           desc={
             result
-              ? `${result.ip || '—'} · ${locationLine(result)}`
+              ? `${result.ip || '—'} · ${locationLine(result, t)}`
               : loading
-                ? '正在解析归属与运营商信息…'
+                ? t('正在解析归属与运营商信息…')
                 : error
-                  ? '本次查询未返回归属信息'
-                  : '查询结果的国家、地区、运营商与归属属性会展示在这里。'
+                  ? t('本次查询未返回归属信息')
+                  : t('查询结果的国家、地区、运营商与归属属性会展示在这里。')
           }
           aside={
             result ? (
               <>
                 <Badge tone={result.is_china_ip ? 'accent' : 'neutral'} dot>
-                  {result.is_china_ip ? '中国大陆 IP' : '境外 IP'}
+                  {result.is_china_ip ? t('中国大陆 IP') : t('境外 IP')}
                 </Badge>
                 <Badge tone={result.via_proxy ? 'accent' : 'neutral'} dot>
-                  {result.via_proxy ? '代理出口' : '本机直连出口'}
+                  {result.via_proxy ? t('代理出口') : t('本机直连出口')}
                 </Badge>
-                <CopyButton text={result.ip || ''} label="复制 IP" />
+                <CopyButton text={result.ip || ''} label={t('复制 IP')} />
               </>
             ) : loading ? (
               <Badge tone="warn" dot>
-                解析中
+                {t('解析中')}
               </Badge>
             ) : error ? (
               <Badge tone="bad" dot>
-                查询失败
+                {t('查询失败')}
               </Badge>
             ) : (
               <Badge tone="neutral" dot>
-                等待查询
+                {t('等待查询')}
               </Badge>
             )
           }
@@ -519,7 +565,7 @@ export function IpLookupTab({ active }: { active: boolean }) {
 
         <div className="pb-ip-result-body" data-state={resultState}>
           {loading ? (
-            <div className="pb-ip-skeleton" role="status" aria-live="polite" aria-label="正在解析归属信息">
+            <div className="pb-ip-skeleton" role="status" aria-live="polite" aria-label={t('正在解析归属信息')}>
               <span className="pb-ip-skeleton-scan" aria-hidden="true" />
               {Array.from({ length: 6 }).map((_, index) => (
                 <span key={index} className="pb-ip-skeleton-tile" style={{ animationDelay: `${index * 80}ms` }} />
@@ -529,8 +575,8 @@ export function IpLookupTab({ active }: { active: boolean }) {
 
           {error && !loading ? (
             <ToolsError
-              message={error}
-              hint="请检查 IP 地址格式后重试；当前出口查询依赖本机 P-BOX 引擎。"
+              message={errorMsg || ''}
+              hint={t('请检查 IP 地址格式后重试；当前出口查询依赖本机 P-BOX 引擎。')}
             />
           ) : null}
 
@@ -551,11 +597,13 @@ export function IpLookupTab({ active }: { active: boolean }) {
               <div className="pb-ip-result-foot">
                 <span className="pb-ip-result-foot-item">
                   <Icon name="shield-check" size={13} />
-                  归属信息仅保存在当前页面内存，不上传服务器。
+                  {t('归属信息仅保存在当前页面内存，不上传服务器。')}
                 </span>
                 <span className="pb-ip-result-foot-item">
                   <Icon name="clock-3" size={13} />
-                  出口路径：{result.via_proxy ? '经当前 P-BOX 节点' : '本机直连'}
+                  {t('出口路径：{path}', {
+                    path: result.via_proxy ? t('经当前 P-BOX 节点') : t('本机直连'),
+                  })}
                 </span>
               </div>
             </>
@@ -570,8 +618,8 @@ export function IpLookupTab({ active }: { active: boolean }) {
                 </svg>
               </span>
               <div className="pb-probe-empty-copy">
-                <strong>等待查询</strong>
-                <small>输入一个 IP 地址并点击「查询」，或直接查询当前网络出口。</small>
+                <strong>{t('等待查询')}</strong>
+                <small>{t('输入一个 IP 地址并点击「查询」，或直接查询当前网络出口。')}</small>
               </div>
             </div>
           ) : null}
@@ -613,6 +661,7 @@ function niceCeil(value: number): number {
 
 /** RTT waveform generated from result.probes (or a quiet baseline when idle). */
 function PingWave({ probes, running }: { probes: ToolsPingProbe[]; running: boolean }) {
+  const { t } = useI18n('tools-probes')
   const W = 320
   const H = 132
   const left = 28
@@ -654,8 +703,8 @@ function PingWave({ probes, running }: { probes: ToolsPingProbe[]; running: bool
   const successCount = times.filter((value) => value !== null).length
   const summary =
     probes.length === 0
-      ? '响应波形：等待探测'
-      : `响应波形：共 ${probes.length} 次探测，成功 ${successCount} 次，最高 ${maxTime} ms`
+      ? t('响应波形：等待探测')
+      : `${t('响应波形：共 {n} 次探测', { n: probes.length })} · ${t('成功 {n} 次', { n: successCount })} · ${t('最高 {max} ms', { max: maxTime })}`
 
   return (
     <div className={cn('pb-ping-scope', running && 'is-running', probes.length === 0 && 'is-idle')}>
@@ -667,15 +716,15 @@ function PingWave({ probes, running }: { probes: ToolsPingProbe[]; running: bool
         <span className="pb-ping-scope-legend" aria-hidden="true">
           <span>
             <i className="is-ok" />
-            成功
+            {t('成功')}
           </span>
           <span>
             <i className="is-timeout" />
-            超时
+            {t('超时')}
           </span>
           <span>
             <i className="is-error" />
-            失败
+            {t('失败')}
           </span>
         </span>
       </div>
@@ -797,6 +846,7 @@ function PingWave({ probes, running }: { probes: ToolsPingProbe[]; running: bool
 }
 
 export function PingTab({ meta }: { meta: ToolsMeta }) {
+  const { t } = useI18n('tools-probes')
   const [host, setHost] = useState(meta.default_ping_host || 'www.baidu.com')
   const hostDirty = useRef(false)
   const [type, setType] = useState<ToolsPingType>('tcp')
@@ -867,7 +917,7 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
       })
       setResult(data)
     } catch (err) {
-      setError(errorText(err, 'Ping 测试失败，请稍后重试。'))
+      setError(probeErrorSource(err, 'Ping 测试失败，请稍后重试。'))
       setErrorHint(
         type === 'icmp'
           ? 'ICMP 依赖系统 ping 能力，可能因权限或网络限制不可用；可改用 TCP 或 HTTP 类型继续测试。'
@@ -883,6 +933,9 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
     void startPing()
   }
 
+  const errorMsg = error ? t(error) : null
+  const errorHintMsg = errorHint ? t(errorHint) : undefined
+  const countN = Number(count) || 4
   const stats = result?.stats
   const probes = result?.probes ?? []
   const received = stats?.received ?? 0
@@ -912,21 +965,21 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
 
   const activeType = result?.type ?? type
   const activeTypeLabel = PING_TYPES.find((item) => item.value === activeType)?.label || activeType
-  const targetHost = result?.host || host.trim() || '未设置目标'
+  const targetHost = result?.host || host.trim() || t('未设置目标')
   const portSuffix = activeType !== 'icmp' ? `:${result?.port ?? (port || '443')}` : ''
   const heroReading = result && stats?.avg != null ? stats.avg.toFixed(1) : null
-  const readingLabel = result ? '平均 RTT' : loading ? '实时 RTT' : '实时 RTT'
+  const readingLabel = result ? t('平均 RTT') : t('实时 RTT')
   const statusLabel = loading
-    ? '探测中'
+    ? t('探测中')
     : result
       ? allFailed
-        ? '探测失败'
+        ? t('探测失败')
         : partial
-          ? '部分丢包'
-          : '探测完成'
+          ? t('部分丢包')
+          : t('探测完成')
       : error
-        ? '探测失败'
-        : '待探测'
+        ? t('探测失败')
+        : t('待探测')
   const statusTone: 'quiet' | 'good' | 'warn' | 'bad' = loading
     ? 'warn'
     : result
@@ -940,26 +993,40 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
         : 'quiet'
 
   const resultDesc = result
-    ? `${result.host || targetHost} · ${activeTypeLabel} 探测${result.port && result.type !== 'icmp' ? ` · 端口 ${result.port}` : ''}${result.resolved_ip ? ` · 解析到 ${result.resolved_ip}` : ''}${result.elapsed_ms !== undefined ? ` · 总耗时 ${formatElapsed(result.elapsed_ms)}` : ''}`
+    ? [
+        result.host || targetHost,
+        t('{type} 探测', { type: activeTypeLabel }),
+        result.port && result.type !== 'icmp' ? t('端口 {port}', { port: result.port }) : '',
+        result.resolved_ip ? t('解析到 {ip}', { ip: result.resolved_ip }) : '',
+        result.elapsed_ms !== undefined ? t('总耗时 {elapsed}', { elapsed: formatElapsed(result.elapsed_ms) }) : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
     : loading
-      ? `正在探测 ${targetHost} · ${activeTypeLabel} · ${count || '4'} 次探测`
+      ? t('正在探测 {host} · {type} · {count} 次探测', {
+          host: targetHost,
+          type: activeTypeLabel,
+          count: countN,
+        })
       : error
-        ? '本次探测未返回响应数据'
-        : '逐次响应、延迟与丢包统计会在这里汇总。'
+        ? t('本次探测未返回响应数据')
+        : t('逐次响应、延迟与丢包统计会在这里汇总。')
 
   return (
     <div className="pb-tools-tab pb-tools-tab-ping pb-probe-tab">
       <TechStage
         icon="activity"
         kicker="REALTIME LATENCY PROBE"
-        title="实时延迟探测"
-        description="从本机直连探测目标主机的可达性与响应时间；逐次记录 RTT、丢包与响应地址，支持 TCP、ICMP 与 HTTP。"
+        title={t('实时延迟探测')}
+        description={t(
+          '从本机直连探测目标主机的可达性与响应时间；逐次记录 RTT、丢包与响应地址，支持 TCP、ICMP 与 HTTP。',
+        )}
         tone={heroTone}
         badges={
           <>
             <StagePill tone={statusTone}>{statusLabel}</StagePill>
             <StagePill tone="quiet">{activeTypeLabel}</StagePill>
-            <StagePill tone="quiet">本机直连</StagePill>
+            <StagePill tone="quiet">{t('本机直连')}</StagePill>
           </>
         }
       >
@@ -983,45 +1050,47 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
             </span>
             {result && lastSuccess?.time != null ? (
               <span className="pb-ping-latest">
-                最新 <b>{Number(lastSuccess.time).toFixed(1)}</b> ms
+                {t('最新')} <b>{Number(lastSuccess.time).toFixed(1)}</b> ms
               </span>
             ) : (
-              <span className="pb-ping-latest is-quiet">{loading ? '采集中…' : '等待探测'}</span>
+              <span className="pb-ping-latest is-quiet">{loading ? t('采集中…') : t('等待探测')}</span>
             )}
           </div>
           <div className="pb-ping-hero-tags">
             <span className="pb-tools-stage-tag">
               <Icon name="layers" size={11} />
-              {result ? `${sent} 次探测` : `${count || '4'} 次探测`}
+              {t('{n} 次探测', { n: result ? sent : countN })}
             </span>
             <span className="pb-tools-stage-tag">
               <Icon name="clock-3" size={11} />
-              {result?.type === 'icmp' ? 'ICMP 不使用端口' : `端口 ${result?.port ?? (port || '443')}`}
+              {result?.type === 'icmp'
+                ? t('ICMP 不使用端口')
+                : t('端口 {port}', { port: result?.port ?? (port || '443') })}
             </span>
             <span className="pb-tools-stage-tag">
               <Icon name="shield-check" size={11} />
-              不经过代理
+              {t('不经过代理')}
             </span>
           </div>
           <div className="pb-tools-stage-metrics pb-ping-metrics">
             <div className="pb-tools-stage-metric" data-metric="sent">
               <small>
-                <Icon name="upload" size={10} /> 已发送
+                <Icon name="upload" size={10} /> {t('已发送')}
               </small>
               <strong>
                 {result ? stats?.sent ?? 0 : 0}
-                <em> 个</em>
+                <em> {t('个', { n: result ? stats?.sent ?? 0 : 0 })}</em>
               </strong>
             </div>
             <div className="pb-tools-stage-metric" data-metric="loss">
               <small>
-                <Icon name="circle-alert" size={10} /> 丢包率
+                <Icon name="circle-alert" size={10} /> {t('丢包率')}
               </small>
               <strong>{result ? percentText(lossRate) : '—'}</strong>
             </div>
             <div className="pb-tools-stage-metric" data-metric="avg">
               <small>
-                <Icon name="activity" size={10} /> 平均延迟
+                <Icon name="activity" size={10} /> {t('平均延迟')}
               </small>
               <strong className={result ? 'is-accent' : undefined}>
                 {result && stats?.avg != null ? stats.avg.toFixed(1) : '—'}
@@ -1038,11 +1107,11 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
         <ProbeCardHead
           icon="sliders-horizontal"
           eyebrow="PROBE PARAMETERS"
-          title="探测参数"
-          desc="选择探测协议并配置目标、端口与采样节奏；参数在启动时校验。"
+          title={t('探测参数')}
+          desc={t('选择探测协议并配置目标、端口与采样节奏；参数在启动时校验。')}
           aside={
             <Badge tone="neutral" dot>
-              本机直连
+              {t('本机直连')}
             </Badge>
           }
         />
@@ -1050,7 +1119,7 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
           <div className="pb-ping-grid">
             <div className="pb-tools-field pb-tools-field-type pb-ping-type-field">
               <span className="pb-tools-label" id="pb-tools-ping-type-label">
-                探测协议
+                {t('探测协议')}
               </span>
               <div className="pb-tools-seg pb-ping-seg" role="group" aria-labelledby="pb-tools-ping-type-label">
                 {PING_TYPES.map((item) => (
@@ -1068,20 +1137,20 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
                   </button>
                 ))}
               </div>
-              <small className="pb-tools-field-hint">{currentType.hint}</small>
+              <small className="pb-tools-field-hint">{t(currentType.hint)}</small>
             </div>
 
             <ToolsField
               htmlFor="pb-tools-ping-host"
-              label="目标主机"
+              label={t('目标主机')}
               className="pb-ping-host-field"
-              hint="支持域名与 IPv4 地址，例如 www.baidu.com 或 127.0.0.1"
+              hint={t('支持域名与 IPv4 地址，例如 www.baidu.com 或 127.0.0.1')}
             >
               <input
                 id="pb-tools-ping-host"
                 className="pb-tools-input"
                 type="text"
-                placeholder="例如 www.baidu.com 或 127.0.0.1"
+                placeholder={t('例如 www.baidu.com 或 127.0.0.1')}
                 autoComplete="off"
                 spellCheck={false}
                 value={host}
@@ -1095,9 +1164,9 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
 
             <ToolsField
               htmlFor="pb-tools-ping-port"
-              label="端口"
+              label={t('端口')}
               className="pb-ping-port-field"
-              hint="TCP / HTTP 默认 443"
+              hint={t('TCP / HTTP 默认 443')}
             >
               <input
                 id="pb-tools-ping-port"
@@ -1111,11 +1180,16 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
                 onChange={(event) => setPort(event.target.value)}
                 disabled={loading || type === 'icmp'}
                 aria-describedby="pb-tools-ping-port-note"
-                title={type === 'icmp' ? 'ICMP 不使用端口' : 'TCP / HTTP 探测端口'}
+                title={type === 'icmp' ? t('ICMP 不使用端口') : t('TCP / HTTP 探测端口')}
               />
             </ToolsField>
 
-            <ToolsField htmlFor="pb-tools-ping-count" label="次数" className="pb-ping-count-field" hint="1–10 次">
+            <ToolsField
+              htmlFor="pb-tools-ping-count"
+              label={t('次数')}
+              className="pb-ping-count-field"
+              hint={t('1–10 次')}
+            >
               <input
                 id="pb-tools-ping-count"
                 className="pb-tools-input pb-tools-mono-input"
@@ -1130,7 +1204,12 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
               />
             </ToolsField>
 
-            <ToolsField htmlFor="pb-tools-ping-timeout" label="超时" className="pb-ping-timeout-field" hint="1–10 秒">
+            <ToolsField
+              htmlFor="pb-tools-ping-timeout"
+              label={t('超时')}
+              className="pb-ping-timeout-field"
+              hint={t('1–10 秒')}
+            >
               <div className="pb-tools-input-unit">
                 <input
                   id="pb-tools-ping-timeout"
@@ -1144,11 +1223,16 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
                   onChange={(event) => setTimeoutSec(event.target.value)}
                   disabled={loading}
                 />
-                <span aria-hidden="true">秒</span>
+                <span aria-hidden="true">{t('秒')}</span>
               </div>
             </ToolsField>
 
-            <ToolsField htmlFor="pb-tools-ping-interval" label="间隔" className="pb-ping-interval-field" hint="0–2 秒">
+            <ToolsField
+              htmlFor="pb-tools-ping-interval"
+              label={t('间隔')}
+              className="pb-ping-interval-field"
+              hint={t('0–2 秒')}
+            >
               <div className="pb-tools-input-unit">
                 <input
                   id="pb-tools-ping-interval"
@@ -1162,7 +1246,7 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
                   onChange={(event) => setIntervalSec(event.target.value)}
                   disabled={loading}
                 />
-                <span aria-hidden="true">秒</span>
+                <span aria-hidden="true">{t('秒')}</span>
               </div>
             </ToolsField>
           </div>
@@ -1177,17 +1261,19 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
                 aria-busy={loading}
               >
                 {loading ? <ToolsSpinner small /> : <Icon name="play" size={15} />}
-                {loading ? 'Ping 中…' : '开始 Ping'}
+                {loading ? t('Ping 中…') : t('开始 Ping')}
               </button>
             </div>
             <span className="pb-tools-actions-hint" id="pb-tools-ping-port-note">
-              {type === 'icmp' ? 'ICMP 不使用端口，忽略端口设置。' : 'TCP / HTTP 默认 443；HTTP 走 HTTPS。'}
-              {` 次数 1–10，超时 1–10 秒，间隔 0–2 秒。`}
+              {type === 'icmp'
+                ? t('ICMP 不使用端口，忽略端口设置。')
+                : t('TCP / HTTP 默认 443；HTTP 走 HTTPS。')}
+              {` ${t('次数 1–10，超时 1–10 秒，间隔 0–2 秒。')}`}
             </span>
           </div>
         </form>
 
-        {error ? <ToolsError message={error} hint={errorHint || undefined} /> : null}
+        {error ? <ToolsError message={errorMsg || ''} hint={errorHintMsg} /> : null}
       </section>
 
       {/* ── 响应详情卡 ─────────────────────────────────────────────────── */}
@@ -1202,13 +1288,17 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
         <ProbeCardHead
           icon="audio-lines"
           eyebrow="TELEMETRY"
-          title="响应详情"
+          title={t('响应详情')}
           desc={resultDesc}
           aside={
             result && stats ? (
               <div className="pb-probe-card-badges">
                 <Badge tone={received > 0 ? (received === sent ? 'good' : 'warn') : 'bad'} dot>
-                  {received > 0 ? (received === sent ? '全部响应' : '部分响应') : '无响应'}
+                  {received > 0
+                    ? received === sent
+                      ? t('全部响应')
+                      : t('部分响应')
+                    : t('无响应')}
                 </Badge>
                 <Badge tone="neutral" dot>
                   {activeTypeLabel}
@@ -1216,7 +1306,7 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
               </div>
             ) : loading ? (
               <Badge tone="warn" dot>
-                采集中
+                {t('采集中')}
               </Badge>
             ) : null
           }
@@ -1226,17 +1316,17 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
           <>
             <div className="pb-probe-metrics pb-ping-metrics-grid">
               <div className="pb-tools-metric pb-probe-metric" data-metric="sent">
-                <small>发送</small>
+                <small>{t('发送')}</small>
                 <strong>
                   {stats.sent}
-                  <em> 个</em>
+                  <em> {t('个', { n: stats.sent })}</em>
                 </strong>
               </div>
               <div className="pb-tools-metric pb-probe-metric" data-metric="received">
-                <small>接收</small>
+                <small>{t('接收')}</small>
                 <strong>
                   {stats.received}
-                  <em> 个</em>
+                  <em> {t('个', { n: stats.received })}</em>
                 </strong>
               </div>
               <div
@@ -1246,19 +1336,19 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
                 )}
                 data-metric="loss"
               >
-                <small>丢包率</small>
+                <small>{t('丢包率')}</small>
                 <strong>{percentText(lossRate)}</strong>
               </div>
               <div className="pb-tools-metric pb-probe-metric" data-metric="min">
-                <small>最小延迟</small>
+                <small>{t('最小延迟')}</small>
                 <strong>{formatMs(stats.min)}</strong>
               </div>
               <div className="pb-tools-metric pb-probe-metric is-accent" data-metric="avg">
-                <small>平均延迟</small>
+                <small>{t('平均延迟')}</small>
                 <strong>{formatMs(stats.avg)}</strong>
               </div>
               <div className="pb-tools-metric pb-probe-metric" data-metric="max">
-                <small>最大延迟</small>
+                <small>{t('最大延迟')}</small>
                 <strong>{formatMs(stats.max)}</strong>
               </div>
             </div>
@@ -1266,8 +1356,10 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
             {allFailed ? (
               <ToolsNote tone="warn" icon="circle-alert" className="pb-tools-result-note">
                 {result?.type === 'icmp'
-                  ? 'ICMP 未收到响应：可能被系统权限或网络策略限制，也可能是目标不可达。可改用 TCP 或 HTTP 重试。'
-                  : '目标没有响应：请确认主机可达、端口已开放，或适当调大超时时间。'}
+                  ? t(
+                      'ICMP 未收到响应：可能被系统权限或网络策略限制，也可能是目标不可达。可改用 TCP 或 HTTP 重试。',
+                    )
+                  : t('目标没有响应：请确认主机可达、端口已开放，或适当调大超时时间。')}
               </ToolsNote>
             ) : null}
 
@@ -1282,22 +1374,22 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
                 <thead>
                   <tr>
                     <th scope="col" className="pb-tools-col-seq">
-                      序号
+                      {t('序号')}
                     </th>
                     <th scope="col" className="pb-tools-col-status">
-                      状态
+                      {t('状态')}
                     </th>
                     <th scope="col" className="pb-tools-col-time">
-                      耗时
+                      {t('耗时')}
                     </th>
-                    <th scope="col">地址 / TTL 或错误</th>
+                    <th scope="col">{t('地址 / TTL 或错误')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {probes.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="pb-tools-table-empty">
-                        没有返回探测记录。
+                        {t('没有返回探测记录。')}
                       </td>
                     </tr>
                   ) : null}
@@ -1316,7 +1408,7 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
                         </td>
                         <td className="pb-tools-col-status">
                           <Badge tone={status.tone} dot>
-                            {status.label}
+                            {t(status.label)}
                           </Badge>
                         </td>
                         <td className="pb-tools-col-time">
@@ -1328,7 +1420,7 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
                         </td>
                         <td>
                           {hasError ? (
-                            <span className="pb-tools-probe-error">{probe.error}</span>
+                            <span className="pb-tools-probe-error">{t(probe.error || '')}</span>
                           ) : probe.ip ? (
                             <span className="pb-tools-probe-addr">
                               <code>{probe.ip}</code>
@@ -1337,7 +1429,7 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
                               ) : null}
                             </span>
                           ) : (
-                            <span className="pb-tools-muted">{probe.status === 'timeout' ? '无响应' : '—'}</span>
+                            <span className="pb-tools-muted">{probe.status === 'timeout' ? t('无响应') : '—'}</span>
                           )}
                         </td>
                       </tr>
@@ -1356,9 +1448,13 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
                 <ToolsSpinner />
               </span>
               <div>
-                <strong>正在采集响应…</strong>
+                <strong>{t('正在采集响应…')}</strong>
                 <small>
-                  {targetHost} · {activeTypeLabel} · {count || '4'} 次探测，结果会逐次填入下方详情
+                  {t('{host} · {type} · {count} 次探测，结果会逐次填入下方详情', {
+                    host: targetHost,
+                    type: activeTypeLabel,
+                    count: countN,
+                  })}
                 </small>
               </div>
             </div>
@@ -1379,8 +1475,8 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
               </svg>
             </span>
             <div className="pb-probe-empty-copy">
-              <strong>等待探测</strong>
-              <small>设置目标主机与探测参数后开始 Ping，响应波形与逐次结果会显示在这里。</small>
+              <strong>{t('等待探测')}</strong>
+              <small>{t('设置目标主机与探测参数后开始 Ping，响应波形与逐次结果会显示在这里。')}</small>
             </div>
           </div>
         ) : null}
@@ -1391,8 +1487,8 @@ export function PingTab({ meta }: { meta: ToolsMeta }) {
               <Icon name="circle-alert" size={20} />
             </span>
             <div className="pb-probe-empty-copy">
-              <strong>本次探测未返回结果</strong>
-              <small>请查看上方错误提示，调整主机、端口或超时设置后重试。</small>
+              <strong>{t('本次探测未返回结果')}</strong>
+              <small>{t('请查看上方错误提示，调整主机、端口或超时设置后重试。')}</small>
             </div>
           </div>
         ) : null}
@@ -1437,6 +1533,7 @@ function PortRadar({
   hits: number
   targets: number
 }) {
+  const { t } = useI18n('tools-probes')
   const running = state === 'loading'
   const done = state === 'done'
   return (
@@ -1477,10 +1574,10 @@ function PortRadar({
       </div>
       <div className="pb-port-radar-foot">
         <span>
-          <b>{targets}</b> 目标
+          <b>{targets}</b> {t('个目标', { n: targets })}
         </span>
         <span>
-          <b>{hits}</b> 命中
+          <b>{hits}</b> {t('个命中', { n: hits })}
         </span>
       </div>
     </div>
@@ -1488,6 +1585,7 @@ function PortRadar({
 }
 
 export function PortScanTab({ meta }: { meta: ToolsMeta }) {
+  const { t } = useI18n('tools-probes')
   const metaPorts = joinPorts(meta.common_ports.map((item) => item.port)) || DEFAULT_COMMON_PORTS
   const [hosts, setHosts] = useState('')
   const [ports, setPorts] = useState(metaPorts)
@@ -1495,6 +1593,7 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<ToolsPortScanResult | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [errorKind, setErrorKind] = useState<'hosts' | 'ports' | 'timeout' | 'request' | null>(null)
   const portsDirty = useRef(false)
 
   useEffect(() => {
@@ -1545,28 +1644,33 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
   const fillCommonPorts = () => {
     setPortsInput(metaPorts)
     setError(null)
+    setErrorKind(null)
   }
 
   const startScan = async () => {
     if (loading) return
     const hostList = splitHosts(hosts)
     if (!hostList.length) {
+      setErrorKind('hosts')
       setError('请输入要扫描的主机，例如 example.com 或 127.0.0.1，可逗号或换行分隔多个。')
       return
     }
     const parsed = parsePortsInput(ports)
     if (parsed.error) {
+      setErrorKind('ports')
       setError(parsed.error)
       return
     }
     const timeoutNumber = Number(timeoutSec)
     if (!Number.isFinite(timeoutNumber) || timeoutNumber < 1 || timeoutNumber > 10) {
+      setErrorKind('timeout')
       setError('超时时间需为 1–10 秒。')
       return
     }
 
     setLoading(true)
     setError(null)
+    setErrorKind(null)
     setResult(null)
     try {
       const data = await api.toolsPortScan({
@@ -1576,7 +1680,8 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
       })
       setResult(data)
     } catch (err) {
-      setError(errorText(err, '端口扫描失败，请稍后重试。'))
+      setErrorKind('request')
+      setError(probeErrorSource(err, '端口扫描失败，请稍后重试。'))
     } finally {
       setLoading(false)
     }
@@ -1605,6 +1710,10 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
     : null
   const hostCount = result ? result.host_count ?? hostEntries.length : 0
   const portCount = result ? result.port_count ?? stats?.scanned ?? 0 : 0
+  // `parsePortsInput` localises at call time; re-read it in render so the port
+  // validation message follows live language switches as well.
+  const errorSourceText = errorKind === 'ports' ? parsePortsInput(ports).error || error : error
+  const errorMsg = errorSourceText ? t(errorSourceText) : null
 
   const scanState: 'idle' | 'loading' | 'done' | 'error' = loading ? 'loading' : result ? 'done' : error ? 'error' : 'idle'
   const heroTone: TechStageTone = loading
@@ -1618,14 +1727,14 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
         : 'cyan'
   const openCount = stats?.open ?? 0
   const statusLabel = loading
-    ? '扫描中'
+    ? t('扫描中')
     : result
       ? stats && stats.open > 0
-        ? '发现开放端口'
-        : '未发现开放'
+        ? t('发现开放端口')
+        : t('未发现开放')
       : error
-        ? '扫描失败'
-        : '待扫描'
+        ? t('扫描失败')
+        : t('待扫描')
   const statusTone: 'quiet' | 'good' | 'warn' | 'bad' = loading
     ? 'warn'
     : result
@@ -1638,94 +1747,107 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
 
   const scanHostsPreview = previewHosts.length
     ? previewHosts.slice(0, 2).join(' · ') + (previewHosts.length > 2 ? ` +${previewHosts.length - 2}` : '')
-    : '等待输入目标主机'
+    : t('等待输入目标主机')
   const resultDesc = result
-    ? `${hostCount} 个主机 · ${portCount} 个端口 · 耗时 ${formatElapsed(result.elapsed_ms)}`
+    ? t('{summary} · 耗时 {elapsed}', {
+        summary: hostPortSummary(hostCount, portCount, t),
+        elapsed: formatElapsed(result.elapsed_ms),
+      })
     : loading
-      ? `正在扫描 ${previewHosts.length || 1} 个主机 · ${previewPortCount || 0} 个端口 · 超时 ${timeoutSec || '3'} 秒`
+      ? t('正在扫描 {hosts} · {ports} · 超时 {timeout} 秒', {
+          hosts: t('{n} 个主机', { n: previewHosts.length || 1 }),
+          ports: t('{n} 个端口', { n: previewPortCount || 0 }),
+          timeout: timeoutSec || '3',
+        })
       : error
-        ? '本次扫描未返回端口结果'
-        : '按主机分组的端口状态、服务与耗时明细会在这里展示。'
+        ? t('本次扫描未返回端口结果')
+        : t('按主机分组的端口状态、服务与耗时明细会在这里展示。')
 
   return (
     <div className="pb-tools-tab pb-tools-tab-portscan pb-probe-tab">
       <TechStage
         icon="radar"
         kicker="PORT RECON RADAR"
-        title="端口侦察雷达"
-        description="对自有或已获授权的目标主机发起 TCP 端口侦察，识别开放、关闭与过滤状态，并匹配常见服务。"
+        title={t('端口侦察雷达')}
+        description={t('对自有或已获授权的目标主机发起 TCP 端口侦察，识别开放、关闭与过滤状态，并匹配常见服务。')}
         tone={heroTone}
         badges={
           <>
             <StagePill tone={statusTone}>{statusLabel}</StagePill>
             <StagePill tone="quiet">TCP Connect</StagePill>
-            <StagePill tone="quiet">本机直连</StagePill>
+            <StagePill tone="quiet">{t('本机直连')}</StagePill>
           </>
         }
       >
         <div className="pb-port-hero-copy">
           <span className="pb-tools-stage-kicker-label">
             <i aria-hidden="true" />
-            开放端口数
+            {t('开放端口数')}
           </span>
           <div className="pb-tools-stage-readout pb-port-readout">
             <b>{openCount}</b>
-            <em>个开放</em>
+            <em>{t('个开放')}</em>
           </div>
           <div className="pb-ping-target-row pb-port-target-row">
             <span className="pb-ping-target">
               <Icon name="server" size={13} />
-              <strong>{result ? (hostCount > 1 ? `${hostCount} 个主机` : hostEntries[0]?.[0] || `${hostCount} 个主机`) : scanHostsPreview}</strong>
+              <strong>
+                {result
+                  ? hostCount > 1
+                    ? t('{n} 个主机', { n: hostCount })
+                    : hostEntries[0]?.[0] || t('{n} 个主机', { n: hostCount })
+                  : scanHostsPreview}
+              </strong>
               <span>
                 {result
-                  ? `已扫 ${portCount} 个端口`
-                  : `${previewHosts.length || 0} 主机 · ${previewPortCount || 0} 端口`}
+                  ? t('已扫 {n} 个端口', { n: portCount })
+                  : hostPortSummary(previewHosts.length || 0, previewPortCount, t)}
               </span>
             </span>
             {result ? (
               <span className="pb-ping-latest">
-                耗时 <b>{formatElapsed(result.elapsed_ms)}</b>
+                {t('耗时')} <b>{formatElapsed(result.elapsed_ms)}</b>
               </span>
             ) : (
-              <span className="pb-ping-latest is-quiet">{loading ? '扫描中…' : '等待扫描'}</span>
+              <span className="pb-ping-latest is-quiet">{loading ? t('扫描中…') : t('等待扫描')}</span>
             )}
           </div>
           <div className="pb-ping-hero-tags">
             <span className="pb-tools-stage-tag">
               <Icon name="globe" size={11} />
-              {result ? `${hostCount} 个主机` : `${previewHosts.length || 0} 个主机`}
+              {t('{n} 个主机', { n: result ? hostCount : previewHosts.length || 0 })}
             </span>
             <span className="pb-tools-stage-tag">
               <Icon name="clock-3" size={11} />
-              超时 {result ? `${timeoutSec || '3'} 秒` : `${timeoutSec || '3'} 秒`}
+              {t('超时 {sec} 秒', { sec: timeoutSec || '3' })}
             </span>
             <span className="pb-tools-stage-tag">
               <Icon name="shield-check" size={11} />
-              仅限授权目标
+              {t('仅限授权目标')}
             </span>
           </div>
           <div className="pb-tools-stage-metrics pb-port-metrics">
             <div className="pb-tools-stage-metric" data-metric="scanned">
               <small>
-                <Icon name="layers" size={10} /> 已扫端口
+                <Icon name="layers" size={10} /> {t('已扫端口')}
               </small>
               <strong>{stats ? stats.scanned : 0}</strong>
             </div>
             <div className="pb-tools-stage-metric" data-metric="hosts">
               <small>
-                <Icon name="server" size={10} /> 主机数
+                <Icon name="server" size={10} /> {t('主机数')}
               </small>
               <strong>{stats ? hostCount : 0}</strong>
             </div>
             <div className="pb-tools-stage-metric" data-metric="filtered">
               <small>
-                <Icon name="funnel" size={10} /> 过滤数
+                <Icon name="funnel" size={10} /> {t('过滤数')}
               </small>
               <strong className={stats && stats.filtered > 0 ? 'is-accent' : undefined}>{stats ? stats.filtered : 0}</strong>
             </div>
             <div className="pb-tools-stage-metric" data-metric="elapsed">
               <small>
-                <Icon name="clock-3" size={10} /> 耗时
+                <Icon name="clock-3" size={10} /> {t('耗时')}
               </small>
               <strong>{result ? formatElapsed(result.elapsed_ms) : '—'}</strong>
             </div>
@@ -1739,11 +1861,11 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
         <ProbeCardHead
           icon="sliders-horizontal"
           eyebrow="SCAN PARAMETERS"
-          title="扫描参数"
-          desc="指定目标主机、端口清单与连接超时；多个目标用换行或逗号分隔，端口支持区间。"
+          title={t('扫描参数')}
+          desc={t('指定目标主机、端口清单与连接超时；多个目标用换行或逗号分隔，端口支持区间。')}
           aside={
             <Badge tone="neutral" dot>
-              仅限自有 / 授权目标
+              {t('仅限自有 / 授权目标')}
             </Badge>
           }
         />
@@ -1757,16 +1879,16 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
           <div className="pb-port-fields">
             <ToolsField
               htmlFor="pb-tools-portscan-hosts"
-              label="目标主机"
+              label={t('目标主机')}
               className="pb-port-hosts-field"
-              aside="逗号 / 换行分隔多个"
-              hint="支持域名与 IP，例如 example.com 或 127.0.0.1"
+              aside={t('逗号 / 换行分隔多个')}
+              hint={t('支持域名与 IP，例如 example.com 或 127.0.0.1')}
             >
               <textarea
                 id="pb-tools-portscan-hosts"
                 className="pb-tools-input pb-tools-textarea pb-tools-hosts-area"
                 rows={3}
-                placeholder="example.com 或 127.0.0.1，可逗号/换行分隔多个"
+                placeholder={t('example.com 或 127.0.0.1，可逗号/换行分隔多个')}
                 autoComplete="off"
                 spellCheck={false}
                 value={hosts}
@@ -1778,17 +1900,17 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
             <div className="pb-port-side">
               <ToolsField
                 htmlFor="pb-tools-portscan-ports"
-                label="端口"
+                label={t('端口')}
                 className="pb-port-ports-field"
-                aside="单个端口或范围"
-                hint="例如 80,443,8000-8100"
+                aside={t('单个端口或范围')}
+                hint={t('例如 80,443,8000-8100')}
               >
                 <input
                   id="pb-tools-portscan-ports"
                   className="pb-tools-input pb-tools-mono-input"
                   type="text"
                   inputMode="numeric"
-                  placeholder="80,443 或 1-1024"
+                  placeholder={t('80,443 或 1-1024')}
                   autoComplete="off"
                   spellCheck={false}
                   value={ports}
@@ -1797,7 +1919,12 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
                 />
               </ToolsField>
 
-              <ToolsField htmlFor="pb-tools-portscan-timeout" label="超时" className="pb-port-timeout-field" hint="1–10 秒">
+              <ToolsField
+                htmlFor="pb-tools-portscan-timeout"
+                label={t('超时')}
+                className="pb-port-timeout-field"
+                hint={t('1–10 秒')}
+              >
                 <div className="pb-tools-input-unit">
                   <input
                     id="pb-tools-portscan-timeout"
@@ -1811,21 +1938,21 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
                     onChange={(event) => setTimeoutSec(event.target.value)}
                     disabled={loading}
                   />
-                  <span aria-hidden="true">秒</span>
+                  <span aria-hidden="true">{t('秒')}</span>
                 </div>
               </ToolsField>
 
               <div className="pb-tools-field pb-port-range-field">
-                <span className="pb-tools-label">本次范围</span>
+                <span className="pb-tools-label">{t('本次范围')}</span>
                 <div className="pb-port-range-tile" aria-live="polite">
                   <Icon name="layers" size={14} />
                   <strong>{previewHosts.length || 0}</strong>
-                  <span>主机</span>
+                  <span>{t('个主机', { n: previewHosts.length || 0 })}</span>
                   <i aria-hidden="true">×</i>
                   <strong>{previewPortCount}</strong>
-                  <span>端口</span>
+                  <span>{t('个端口', { n: previewPortCount })}</span>
                 </div>
-                <small className="pb-tools-field-hint">启动前会校验主机与端口格式</small>
+                <small className="pb-tools-field-hint">{t('启动前会校验主机与端口格式')}</small>
               </div>
             </div>
           </div>
@@ -1833,8 +1960,10 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
           <div className="pb-tools-port-presets pb-port-presets">
             <div className="pb-tools-port-presets-head">
               <span className="pb-tools-label">
-                常用端口
-                <em className="pb-tools-label-em">点击添加或移除 · 已选 {selectedPorts.size}</em>
+                {t('常用端口')}
+                <em className="pb-tools-label-em">
+                  {t('点击添加或移除 · 已选 {n}', { n: selectedPorts.size })}
+                </em>
               </span>
               <button
                 id="pb-tools-portscan-common"
@@ -1843,10 +1972,14 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
                 onClick={fillCommonPorts}
                 disabled={loading}
               >
-                <Icon name="list" size={13} /> 填入常用端口
+                <Icon name="list" size={13} /> {t('填入常用端口')}
               </button>
             </div>
-            <div className="pb-tools-chips pb-port-chips" role="group" aria-label="常用端口快捷选择">
+            <div
+              className="pb-tools-chips pb-port-chips"
+              role="group"
+              aria-label={t('常用端口快捷选择')}
+            >
               {meta.common_ports.map((item) => {
                 const pressed = selectedPorts.has(Number(item.port))
                 return (
@@ -1878,16 +2011,16 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
                 aria-busy={loading}
               >
                 {loading ? <ToolsSpinner small /> : <Icon name="radar" size={15} />}
-                {loading ? '扫描中…' : '开始扫描'}
+                {loading ? t('扫描中…') : t('开始扫描')}
               </button>
             </div>
             <span className="pb-tools-actions-hint">
-              仅用于扫描你自己拥有或已获得授权的目标。扫描从本机网络直连发起。
+              {t('仅用于扫描你自己拥有或已获得授权的目标。扫描从本机网络直连发起。')}
             </span>
           </div>
         </form>
 
-        {error ? <ToolsError message={error} /> : null}
+        {error ? <ToolsError message={errorMsg || ''} /> : null}
       </section>
 
       {/* ── 扫描结果卡 ─────────────────────────────────────────────────── */}
@@ -1902,21 +2035,23 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
         <ProbeCardHead
           icon="radar"
           eyebrow="RECON REPORT"
-          title="扫描结果"
+          title={t('扫描结果')}
           desc={resultDesc}
           aside={
             result && stats ? (
               <div className="pb-probe-card-badges">
                 <Badge tone={stats.open > 0 ? 'good' : 'neutral'} dot>
-                  {stats.open > 0 ? `发现 ${stats.open} 个开放端口` : '未发现开放端口'}
+                  {stats.open > 0
+                    ? t('发现 {n} 个开放端口', { n: stats.open })
+                    : t('未发现开放端口')}
                 </Badge>
                 <Badge tone="neutral" dot>
-                  {hostCount} 主机
+                  {t('{n} 个主机', { n: hostCount })}
                 </Badge>
               </div>
             ) : loading ? (
               <Badge tone="warn" dot>
-                扫描中
+                {t('扫描中')}
               </Badge>
             ) : null
           }
@@ -1926,27 +2061,27 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
           <>
             <div className="pb-probe-stats pb-tools-portstat-strip">
               <div className="pb-tools-portstat pb-probe-stat">
-                <small>主机数</small>
+                <small>{t('主机数')}</small>
                 <strong>{hostCount}</strong>
               </div>
               <div className="pb-tools-portstat pb-probe-stat">
-                <small>端口数</small>
+                <small>{t('端口数')}</small>
                 <strong>{portCount}</strong>
               </div>
               <div className="pb-tools-portstat pb-probe-stat is-good">
-                <small>开放</small>
+                <small>{t('开放')}</small>
                 <strong>{stats.open}</strong>
               </div>
               <div className="pb-tools-portstat pb-probe-stat is-neutral">
-                <small>关闭</small>
+                <small>{t('关闭')}</small>
                 <strong>{stats.closed}</strong>
               </div>
               <div className="pb-tools-portstat pb-probe-stat is-warn">
-                <small>超时 / 过滤</small>
+                <small>{t('超时 / 过滤')}</small>
                 <strong>{stats.filtered}</strong>
               </div>
               <div className="pb-tools-portstat pb-probe-stat">
-                <small>耗时</small>
+                <small>{t('耗时')}</small>
                 <strong className="is-text">{formatElapsed(result?.elapsed_ms)}</strong>
               </div>
             </div>
@@ -1954,8 +2089,8 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
             {hostEntries.length === 0 ? (
               <ToolsIdle
                 icon="server"
-                title="没有返回主机结果"
-                text="请确认目标主机可解析，或调大超时时间后重试。"
+                title={t('没有返回主机结果')}
+                text={t('请确认目标主机可解析，或调大超时时间后重试。')}
                 className="pb-tools-result-idle"
               />
             ) : null}
@@ -1973,19 +2108,23 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
                           <Icon name="server" size={15} />
                         </span>
                         <strong>{host}</strong>
-                        <span className="pb-tools-port-host-count">{rows.length} 个端口</span>
+                        <span className="pb-tools-port-host-count">
+                          {t('{n} 个端口', { n: rows.length })}
+                        </span>
                       </div>
                       <div className="pb-tools-port-host-badges">
                         <Badge tone="good" dot>
-                          开放 {openCountForHost}
+                          {t('开放 {n}', { n: openCountForHost })}
                         </Badge>
-                        <Badge tone="neutral">关闭 {closedCount}</Badge>
-                        <Badge tone="warn">过滤 {filteredCount}</Badge>
+                        <Badge tone="neutral">{t('关闭 {n}', { n: closedCount })}</Badge>
+                        <Badge tone="warn">{t('过滤 {n}', { n: filteredCount })}</Badge>
                       </div>
                     </div>
 
                     {rows.length === 0 ? (
-                      <p className="pb-tools-muted pb-tools-port-empty">该主机没有返回端口结果。</p>
+                      <p className="pb-tools-muted pb-tools-port-empty">
+                        {t('该主机没有返回端口结果。')}
+                      </p>
                     ) : (
                       <div className="pb-tools-table-wrap pb-probe-table-wrap">
                         <table className="pb-tools-table pb-tools-port-table">
@@ -1997,10 +2136,10 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
                           </colgroup>
                           <thead>
                             <tr>
-                              <th scope="col">端口</th>
-                              <th scope="col">服务</th>
-                              <th scope="col">状态</th>
-                              <th scope="col">耗时</th>
+                              <th scope="col">{t('端口')}</th>
+                              <th scope="col">{t('服务')}</th>
+                              <th scope="col">{t('状态')}</th>
+                              <th scope="col">{t('耗时')}</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -2025,7 +2164,7 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
                                   </td>
                                   <td>
                                     <Badge tone={status.tone} dot>
-                                      {status.label}
+                                      {t(status.label)}
                                     </Badge>
                                   </td>
                                   <td className="pb-tools-port-time-cell">
@@ -2035,8 +2174,8 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
                                         : '—'}
                                     </span>
                                     {row.error ? (
-                                      <span className="pb-tools-port-row-error" title={row.error}>
-                                        {row.error}
+                                      <span className="pb-tools-port-row-error" title={t(row.error)}>
+                                        {t(row.error)}
                                       </span>
                                     ) : null}
                                   </td>
@@ -2061,9 +2200,13 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
                 <ToolsSpinner />
               </span>
               <div>
-                <strong>正在扫描端口…</strong>
+                <strong>{t('正在扫描端口…')}</strong>
                 <small>
-                  {previewHosts.length || 1} 个主机 · {previewPortCount || 0} 个端口 · 超时 {timeoutSec || '3'} 秒
+                  {t('正在扫描 {hosts} · {ports} · 超时 {timeout} 秒', {
+                    hosts: t('{n} 个主机', { n: previewHosts.length || 1 }),
+                    ports: t('{n} 个端口', { n: previewPortCount || 0 }),
+                    timeout: timeoutSec || '3',
+                  })}
                 </small>
               </div>
             </div>
@@ -2081,8 +2224,8 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
               <Icon name="radar" size={22} />
             </span>
             <div className="pb-probe-empty-copy">
-              <strong>等待扫描</strong>
-              <small>填写目标主机与端口后开始扫描，各主机的开放、关闭与过滤端口会在这里分组展示。</small>
+              <strong>{t('等待扫描')}</strong>
+              <small>{t('填写目标主机与端口后开始扫描，各主机的开放、关闭与过滤端口会在这里分组展示。')}</small>
             </div>
           </div>
         ) : null}
@@ -2093,8 +2236,8 @@ export function PortScanTab({ meta }: { meta: ToolsMeta }) {
               <Icon name="circle-alert" size={20} />
             </span>
             <div className="pb-probe-empty-copy">
-              <strong>本次扫描未返回结果</strong>
-              <small>请查看上方错误提示，确认目标主机可解析并适当调大超时时间后重试。</small>
+              <strong>{t('本次扫描未返回结果')}</strong>
+              <small>{t('请查看上方错误提示，确认目标主机可解析并适当调大超时时间后重试。')}</small>
             </div>
           </div>
         ) : null}

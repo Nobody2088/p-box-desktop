@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
+import {setLanguage} from '../i18n'
 import {usePbox} from './usePbox'
 import type {RegionCode} from './regions'
 import type {RouteId} from './types'
@@ -17,6 +18,8 @@ type Command={action:string;value?:string;id:number}
 declare global {
   interface Window {
     quickPanel?:{
+      language:()=> 'zh'|'en'
+      onLanguage:(fn:(lang:'zh'|'en')=>void)=>()=>void
       action:(name:string,value?:string)=>Promise<boolean>
       onState:(fn:(state:PanelState|null)=>void)=>()=>void
     }
@@ -42,6 +45,7 @@ export function useQuickBridge(go:(route:RouteId)=>void){
   const bridge=window.pbox?.quick
   if(!bridge)return
   const end=bridge.command(async ({action,value,id})=>{
+   if(action==='language'&&(value==='en'||value==='zh')){setLanguage(value);return}
    if(action==='route'){go(value as RouteId);return}
    const b=current.current
    let ok=false

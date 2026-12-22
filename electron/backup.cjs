@@ -3,6 +3,7 @@ const fs=require('node:fs/promises')
 const path=require('node:path')
 const crypto=require('node:crypto')
 const scrypt=require('node:util').promisify(crypto.scrypt)
+const { tr } = require('./native-i18n.cjs')
 const header=Buffer.from('PBOX-BACKUP-01\n')
 const allowed=['state.json','traffic.json','rulesets.json','tool-sites.json','speedtest-history.json','services.json','observations.json']
 const limit=64*1024*1024
@@ -15,7 +16,7 @@ async function read(file) {
 }
 function prefs(v) {
  const x=v||{}
- return {skin:['a','b','c'].includes(x.skin)?x.skin:'a',sidebar:{a:x.sidebar?.a!==false,b:!!x.sidebar?.b,c:!!x.sidebar?.c},
+ return {...(x.language==='zh'||x.language==='en'?{language:x.language}:{}),skin:['a','b','c'].includes(x.skin)?x.skin:'a',sidebar:{a:x.sidebar?.a!==false,b:!!x.sidebar?.b,c:!!x.sidebar?.c},
   reduceMotion:!!x.reduceMotion, favorites:Array.isArray(x.favorites)?x.favorites.filter(n=>typeof n==='string'):[],
   onboarded:true,autoConnect:false,systemProxy:false,tun:false,
   delayTestUrl:typeof x.delayTestUrl==='string'&&/^https?:\/\//.test(x.delayTestUrl)?x.delayTestUrl:undefined,
@@ -123,11 +124,12 @@ function controller({app,state,dialog}){
  const root=app.getPath('userData')
  return async(action,payload={})=>{
   const engine=state.engine,win=state.mainWindow
+  const L=(key,vars)=>tr(state.language,key,vars)
   if(!engine||!state.engineReady||busy)throw Error('引擎或数据任务正忙')
   busy=true
   const idle=()=>ensure(!engine.running&&!engine.child&&!engine._starting&&!engine._stopping&&!engine.state.systemProxy.enabled&&!engine._speedTesting,'请先断开连接并停止测速')
   try{
-   const filters=[{name:'P-BOX 加密备份',extensions:['pbox']}]
+   const filters=[{name:L('backupFilter'),extensions:['pbox']}]
    if(action==='export'){
     const {canceled,filePath}=await dialog.showSaveDialog(win,{filters,defaultPath:'P-BOX-'+new Date().toISOString().slice(0,10)+'.pbox'})
     if(canceled||!filePath)return '已取消'
@@ -151,8 +153,8 @@ function controller({app,state,dialog}){
    }else throw Error('未知数据操作')
    await validate(engine,data)
    const s=data.files['state.json']
-   const result=await dialog.showMessageBox(win,{type:'warning',buttons:['取消','恢复并重启'],cancelId:0,defaultId:0,
-    message:'确认替换本机数据？',detail:`节点 ${s.nodes.length} 个，订阅 ${s.subscriptions.length} 个，规则 ${s.customRules.length} 条。仅恢复可信来源。重启后自动连接、系统代理、TUN 和局域网共享保持关闭。保留上一份以供回滚。`})
+   const result=await dialog.showMessageBox(win,{type:'warning',buttons:[L('cancel'),L('restoreRestart')],cancelId:0,defaultId:0,
+    message:L('confirmReplaceTitle'),detail:L('confirmReplaceDetail',{nodes:s.nodes.length,subs:s.subscriptions.length,rules:s.customRules.length})})
    if(result.response!==1)return '已取消'
    await engine._exclusive(async()=>{
     idle()

@@ -2,7 +2,7 @@
 
 A local Electron desktop client for macOS arm64 and Windows x64. MIT licensed application code. The separately built [P-BOX Core](https://github.com/Nobody2088/p-box-core) is a GPL-licensed independent fork with upstream attribution in its repository. No affiliation with upstream projects is implied. The proxy core, rule databases and third-party assets retain their own licenses.
 
-## Install 0.0.1
+## Install 0.0.2
 
 Open [Releases](https://github.com/Nobody2088/p-box-desktop/releases/latest) and select the **mac-arm64.dmg** (Apple silicon) or **win-x64-setup.exe** (64-bit Windows). The application-layer ZIP files are for the built-in updater, not first installs. Existing local prototype builds labelled 1.0.0 require a one-time manual replacement. The public release series starts at **0.0.1**. macOS builds use ad hoc signing only. Windows installers have no Authenticode signature. Verify published file hashes before opening installers.
 
@@ -10,7 +10,9 @@ Installers contain an empty profile and a verified copy of [P-BOX Core v1.14.10 
 
 ### Desktop preview
 
-Actual Electron rendering with synthetic local samples, a simulated origin and an English preview dictionary. The released app currently uses Chinese.
+English and Simplified Chinese are built in. Change language in the sidebar, Settings, or the tray quick panel. Both windows follow the saved language. User-supplied names and raw diagnostic logs retain their original text.
+
+These previews use actual Electron rendering, synthetic local samples, a simulated origin and the earlier English preview dictionary. Some labels differ from the shipped interface.
 
 | Snowfall | Orbit |
 |---|---|

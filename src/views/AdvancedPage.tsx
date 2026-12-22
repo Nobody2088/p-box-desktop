@@ -6,7 +6,9 @@ import { DnsTab } from '../components/advanced/DnsTab'
 import { CoreTab } from '../components/advanced/CoreTab'
 import { ConnectionsTab } from '../components/advanced/ConnectionsTab'
 import { ProxySettingsTab } from '../components/advanced/ProxySettingsTab'
+import { useI18n } from '../i18n'
 import '../styles/pages-advanced.css'
+import '../styles/i18n-advanced.css'
 
 type AdvancedTabId = 'dns' | 'core' | 'connections' | 'proxy'
 
@@ -21,6 +23,7 @@ const PAGE_DESCRIPTION =
   '管理本机 DNS、代理核心、活动连接和运行参数。'
 
 export function AdvancedPage({ onOpenSettings }: { onOpenSettings?: () => void }) {
+  const { t } = useI18n('advanced')
   const [tab, setTab] = useState<AdvancedTabId>('dns')
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
 
@@ -44,12 +47,12 @@ export function AdvancedPage({ onOpenSettings }: { onOpenSettings?: () => void }
       <PageHeader
         eyebrow="ADVANCED"
         icon="sliders"
-        title="高级代理"
-        description={PAGE_DESCRIPTION}
+        title={t('高级代理')}
+        description={t(PAGE_DESCRIPTION)}
       />
 
       <div className="pb-adv-tabbar">
-        <div className="pb-adv-tabs" role="tablist" aria-label="高级代理功能">
+        <div className="pb-adv-tabs" role="tablist" aria-label={t('高级代理功能')}>
           {TABS.map((item, index) => {
             const active = tab === item.id
             return (
@@ -67,17 +70,17 @@ export function AdvancedPage({ onOpenSettings }: { onOpenSettings?: () => void }
                 className={cn('pb-adv-tab-btn', active && 'is-active')}
                 onClick={() => setTab(item.id)}
                 onKeyDown={(event) => onTabKeyDown(event, index)}
-                title={item.hint}
+                title={t(item.hint)}
               >
                 <Icon name={item.icon} size={15} />
-                <span>{item.label}</span>
+                <span>{t(item.label)}</span>
               </button>
             )
           })}
         </div>
         <span className="pb-adv-tabbar-meta">
           <Icon name="shield-check" size={13} />
-          本机执行 · 仅 127.0.0.1 回环 API
+          {t('本机执行 · 仅 127.0.0.1 回环 API')}
         </span>
       </div>
 
@@ -97,9 +100,10 @@ export function AdvancedPage({ onOpenSettings }: { onOpenSettings?: () => void }
       <div className="pb-footnote">
         <Icon name="shield-check" size={14} />
         <span>
-          高级代理功能全部由随包的 P-BOX 魔改 sing-box 本机核心执行：DNS 修改会写入本机配置，核心随 P-BOX
-          桌面端应用内置发布，连接列表来自本机核心的 <code>/connections</code> 接口。数据与设置只保存在这台电脑上，不会上传到远程服务器。
-          当前标签：{current.label} — {current.hint}。
+          {t('高级代理功能全部由随包的 P-BOX 魔改 sing-box 本机核心执行：DNS 修改会写入本机配置，核心随 P-BOX 桌面端应用内置发布，连接列表来自本机核心的')}{' '}
+          <code>/connections</code>{' '}
+          {t('接口。数据与设置只保存在这台电脑上，不会上传到远程服务器。')}{' '}
+          {t('当前标签：{label} — {hint}。', { label: t(current.label), hint: t(current.hint) })}
         </span>
       </div>
     </div>

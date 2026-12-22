@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from '../../art'
 import { ActionButton, Badge, Section } from '../Page'
 import { Segmented } from '../controls'
@@ -7,13 +7,16 @@ import { PBOX_CORE_NAME } from '../../lib/core'
 import { cn, formatClock } from '../../lib/format'
 import type { DesktopSettingsResponse } from '../../lib/types'
 import { usePbox } from '../../lib/usePbox'
+import { useI18n } from '../../i18n'
 import {
   AdvBanner,
   CopyButton,
   ErrorBanner,
   LoadingBlock,
   StateCard,
+  errorClause,
   errorText,
+  translateAdvancedError,
 } from './shared'
 
 type LogLevel = 'debug' | 'info' | 'warn' | 'error'
@@ -76,6 +79,7 @@ function firstValidPort(...candidates: unknown[]): number | null {
 /* ───────────────────────────── component ───────────────────────────── */
 
 export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => void }) {
+  const { t, lang } = useI18n('advanced')
   const {
     status,
     core,
@@ -164,14 +168,18 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
       setSavedAt(Date.now())
       setSaveError(null)
       const parts: string[] = []
-      if (logDirty) parts.push('日志级别')
-      if (stackDirty) parts.push('TUN 协议栈')
+      if (logDirty) parts.push(t('日志级别'))
+      if (stackDirty) parts.push(t('TUN 协议栈'))
+      const when = running
+        ? t('核心会自动重载以应用新设置，连接可能短暂中断')
+        : t('下次连接时生效')
+      const detail = parts.length
+        ? t('{parts}已更新；{when}', { parts: parts.join(lang === 'en' ? ', ' : '、'), when })
+        : t('设置已更新；{when}', { when })
       notify(
         'success',
-        '代理设置已保存',
-        `${parts.length ? `${parts.join('、')}已更新` : '设置已更新'}；${
-          running ? '核心会自动重载以应用新设置，连接可能短暂中断' : '下次连接时生效'
-        }`,
+        t('代理设置已保存'),
+        detail,
       )
       try {
         await refresh()
@@ -182,7 +190,7 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
       if (!aliveRef.current) return
       const message = errorText(err)
       setSaveError(message)
-      notify('error', '保存代理设置失败', message)
+      notify('error', t('保存代理设置失败'), translateAdvancedError(t, message))
     } finally {
       if (aliveRef.current) setSaving(false)
     }
@@ -209,8 +217,9 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
       }
     } catch (err) {
       if (aliveRef.current) {
-        setLoadError(errorText(err))
-        notify('error', '刷新代理设置失败', errorText(err))
+        const message = errorText(err)
+        setLoadError(message)
+        notify('error', t('刷新代理设置失败'), translateAdvancedError(t, message))
       }
     } finally {
       if (aliveRef.current) setRefreshing(false)
@@ -230,21 +239,25 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
   const mixedPort = effectiveStatus?.mixedPort ?? remote?.settings?.mixedPort ?? null
   const allowLan = remote?.settings?.allowLan ?? effectiveStatus?.allowLan ?? false
   const modeRaw = effectiveStatus?.mode || remote?.settings?.mode || 'rule'
-  const modeText = MODE_TEXT[modeRaw] || modeRaw || '—'
+  const modeText = MODE_TEXT[modeRaw] ? t(MODE_TEXT[modeRaw]) : modeRaw || '—'
   const coreRaw = effectiveStatus?.coreType || remote?.settings?.coreType || core?.currentCore || ''
-  const coreText = coreRaw ? PBOX_CORE_NAME : '—'
+  const coreText = coreRaw ? t(PBOX_CORE_NAME) : '—'
   const coreVersion = effectiveStatus?.coreVersion || ''
-  const systemProxyText = systemProxyOn ? '已开启' : '未开启'
+  const coreVersionText = coreVersion
+    ? t('版本 {version}', { version: coreVersion.startsWith('v') ? coreVersion : `v${coreVersion}` })
+    : t('版本读取中')
+  const runStateText = running ? t('运行中') : t('已停止')
+  const systemProxyText = systemProxyOn ? t('已开启') : t('未开启')
   const systemProxyHint =
     systemProxyOn && systemProxy?.host
       ? `${systemProxy.host}:${systemProxy.port || mixedPort || '—'}`
       : systemProxyOn
-        ? '由系统代理接管流量'
-        : '连接时由「设置」页决定是否启用'
-  const tunText = tunOn ? '已开启' : '未开启'
+        ? t('由系统代理接管流量')
+        : t('连接时由「设置」页决定是否启用')
+  const tunText = tunOn ? t('已开启') : t('未开启')
   const tunHint = tunOn
-    ? '流量由 TUN 接管 · 需要管理员权限'
-    : '可在「设置」页切换；TUN 需要管理员 / root 权限'
+    ? t('流量由 TUN 接管 · 需要管理员权限')
+    : t('可在「设置」页切换；TUN 需要管理员 / root 权限')
   const httpEnabled = effectiveStatus?.httpPortEnabled ?? remote?.settings?.httpPortEnabled ?? false
   const socksEnabled = effectiveStatus?.socksPortEnabled ?? remote?.settings?.socksPortEnabled ?? false
   const httpPort = firstValidPort(effectiveStatus?.httpPort, remote?.settings?.httpPort) ?? DEFAULT_HTTP_PORT
@@ -254,13 +267,11 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
   const socksAddress = `socks5://127.0.0.1:${socksPort}`
   const localEnabledCount = (httpEnabled ? 1 : 0) + (socksEnabled ? 1 : 0)
 
-  const effectiveNow = useMemo(() => formatClock(Date.now()), [savedAt, remote, refreshing]) // eslint-disable-line react-hooks/exhaustive-deps
-
   if (loading && !remote) {
     return (
       <div className="pb-adv-tab pb-adv-tab-proxy">
         <StateCard>
-          <LoadingBlock label="正在读取本机代理设置…" />
+          <LoadingBlock label={t('正在读取本机代理设置…')} />
         </StateCard>
       </div>
     )
@@ -271,8 +282,10 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
       <div className="pb-adv-tab pb-adv-tab-proxy">
         <StateCard>
           <ErrorBanner
-            title="无法读取代理设置"
-            message={`${loadError}。请确认本机引擎正在运行后重试。`}
+            title={t('无法读取代理设置')}
+            message={t('{error}。请确认本机引擎正在运行后重试。', {
+              error: errorClause(t, loadError),
+            })}
             onRetry={() => setRetryTick((value) => value + 1)}
             retryDisabled={loading}
           />
@@ -285,8 +298,10 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
     <div className="pb-adv-tab pb-adv-tab-proxy">
       {loadError && (
         <ErrorBanner
-          title="刷新代理设置失败"
-          message={`${loadError}。当前显示的是上次读取的设置。`}
+          title={t('刷新代理设置失败')}
+          message={t('{error}。当前显示的是上次读取的设置。', {
+            error: errorClause(t, loadError),
+          })}
           onRetry={() => void refreshPage()}
           retryDisabled={refreshing || loading}
         />
@@ -294,29 +309,29 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
 
       <Section
         icon="gauge"
-        title="当前代理配置"
-        description="只读展示本机引擎当前生效的代理参数。端口、局域网、系统代理、TUN、自动连接、延迟测试地址与本地 HTTP / SOCKS5 服务器在「设置」页修改。"
+        title={t('当前代理配置')}
+        description={t('只读展示本机引擎当前生效的代理参数。端口、局域网、系统代理、TUN、自动连接、延迟测试地址与本地 HTTP / SOCKS5 服务器在「设置」页修改。')}
         actions={
           <>
             <Badge tone={isConnected ? 'good' : 'neutral'} dot>
-              {isConnected ? '代理已连接' : '代理未连接'}
+              {isConnected ? t('代理已连接') : t('代理未连接')}
             </Badge>
             <ActionButton
               icon="refresh-cw"
               onClick={() => void refreshPage()}
               disabled={refreshing || loading || saving}
-              title="重新读取本机当前代理设置与状态"
+              title={t('重新读取本机当前代理设置与状态')}
             >
-              {refreshing ? '刷新中…' : '刷新'}
+              {refreshing ? t('刷新中…') : t('刷新')}
             </ActionButton>
             {onOpenSettings && (
               <ActionButton
                 icon="settings"
                 variant="primary"
                 onClick={onOpenSettings}
-                title="前往「设置」页修改端口、局域网、本地 HTTP / SOCKS5 服务器、系统代理、TUN 与延迟测试地址"
+                title={t('前往「设置」页修改端口、局域网、本地 HTTP / SOCKS5 服务器、系统代理、TUN 与延迟测试地址')}
               >
-                打开设置
+                {t('打开设置')}
               </ActionButton>
             )}
           </>
@@ -328,9 +343,9 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
               <Icon name="network" size={16} />
             </span>
             <div>
-              <small>混合端口</small>
+              <small>{t('混合端口')}</small>
               <strong>{mixedPort ?? '—'}</strong>
-              <span>{allowLan ? '局域网可访问' : '仅 127.0.0.1'}</span>
+              <span>{allowLan ? t('局域网可访问') : t('仅 127.0.0.1')}</span>
             </div>
           </div>
           <div className="pb-adv-overview-cell">
@@ -338,9 +353,9 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
               <Icon name="wifi" size={16} />
             </span>
             <div>
-              <small>允许局域网</small>
-              <strong>{allowLan ? '已允许' : '仅本机'}</strong>
-              <span>{allowLan ? '同一局域网设备可连接' : '不向局域网开放代理端口'}</span>
+              <small>{t('允许局域网')}</small>
+              <strong>{allowLan ? t('已允许') : t('仅本机')}</strong>
+              <span>{allowLan ? t('同一局域网设备可连接') : t('不向局域网开放代理端口')}</span>
             </div>
           </div>
           <div className="pb-adv-overview-cell">
@@ -348,9 +363,9 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
               <Icon name="route" size={16} />
             </span>
             <div>
-              <small>当前模式</small>
+              <small>{t('当前模式')}</small>
               <strong>{modeText}</strong>
-              <span>{modeRaw === 'rule' ? '按分流规则选择出口' : modeRaw === 'global' ? '全部走当前节点' : '全部直连'}</span>
+              <span>{modeRaw === 'rule' ? t('按分流规则选择出口') : modeRaw === 'global' ? t('全部走当前节点') : t('全部直连')}</span>
             </div>
           </div>
           <div className="pb-adv-overview-cell">
@@ -358,9 +373,9 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
               <Icon name="cpu" size={16} />
             </span>
             <div>
-              <small>当前核心</small>
+              <small>{t('当前核心')}</small>
               <strong>{coreText}</strong>
-              <span>{coreVersion ? `版本 ${coreVersion.startsWith('v') ? coreVersion : `v${coreVersion}`}` : '版本读取中'} · {running ? '运行中' : '已停止'}</span>
+              <span>{coreVersionText} · {runStateText}</span>
             </div>
           </div>
           <div className="pb-adv-overview-cell">
@@ -368,7 +383,7 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
               <Icon name="globe" size={16} />
             </span>
             <div>
-              <small>系统代理</small>
+              <small>{t('系统代理')}</small>
               <strong>{systemProxyText}</strong>
               <span>{systemProxyHint}</span>
             </div>
@@ -378,43 +393,43 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
               <Icon name="shield" size={16} />
             </span>
             <div>
-              <small>TUN 模式</small>
+              <small>{t('TUN 模式')}</small>
               <strong>{tunText}</strong>
               <span>{tunHint}</span>
             </div>
           </div>
         </div>
 
-        <div className="pb-adv-local-proxy" aria-label="本地 HTTP 与 SOCKS5 代理服务器概览">
+        <div className="pb-adv-local-proxy" aria-label={t('本地 HTTP 与 SOCKS5 代理服务器概览')}>
           <div className="pb-adv-local-head">
             <div className="pb-adv-local-heading">
               <Icon name="server" size={15} />
-              <strong>本地 HTTP / SOCKS5 代理服务器</strong>
+              <strong>{t('本地 HTTP / SOCKS5 代理服务器')}</strong>
               <Badge tone={localEnabledCount > 0 ? 'good' : 'neutral'} dot>
-                {localEnabledCount > 0 ? `已启用 ${localEnabledCount} / 2` : '默认关闭'}
+                {localEnabledCount > 0 ? t('已启用 {count} / 2', { count: localEnabledCount }) : t('默认关闭')}
               </Badge>
             </div>
             <p>
-              本地 HTTP / SOCKS5 需在「设置」页启用并自定义端口（位于「本机端口与测速」）；系统代理仍指向混合端口；修改请前往设置页。
+              {t('本地 HTTP / SOCKS5 需在「设置」页启用并自定义端口（位于「本机端口与测速」）；系统代理仍指向混合端口；修改请前往设置页。')}
             </p>
           </div>
           <div className="pb-adv-local-grid">
             <div
               className={cn('pb-adv-local-card', httpEnabled && 'is-enabled')}
               role="group"
-              aria-label="本地 HTTP 代理状态"
+              aria-label={t('本地 HTTP 代理状态')}
             >
               <div className="pb-adv-local-card-head">
                 <span className="pb-adv-local-icon" aria-hidden="true">
                   <Icon name="globe" size={15} />
                 </span>
-                <strong className="pb-adv-local-name">本地 HTTP 代理</strong>
+                <strong className="pb-adv-local-name">{t('本地 HTTP 代理')}</strong>
                 <Badge tone={httpEnabled ? 'good' : 'neutral'} dot>
-                  {httpEnabled ? '已启用' : '未启用'}
+                  {httpEnabled ? t('已启用') : t('未启用')}
                 </Badge>
                 <CopyButton
                   text={httpAddress}
-                  label="本地 HTTP 代理地址"
+                  label={t('本地 HTTP 代理地址')}
                   notify={notify}
                 />
               </div>
@@ -423,26 +438,28 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
               </code>
               <span className="pb-adv-local-hint">
                 {httpEnabled
-                  ? `${allowLan ? '已启用 · 局域网已开放' : '已启用 · 仅本机 127.0.0.1 可访问'} · 与混合端口共用节点、模式与分流规则`
-                  : '默认关闭 · 启用后与混合端口共用节点、模式与分流规则'}
+                  ? t('{state} · 与混合端口共用节点、模式与分流规则', {
+                      state: allowLan ? t('已启用 · 局域网已开放') : t('已启用 · 仅本机 127.0.0.1 可访问'),
+                    })
+                  : t('默认关闭 · 启用后与混合端口共用节点、模式与分流规则')}
               </span>
             </div>
             <div
               className={cn('pb-adv-local-card', socksEnabled && 'is-enabled')}
               role="group"
-              aria-label="本地 SOCKS5 代理状态"
+              aria-label={t('本地 SOCKS5 代理状态')}
             >
               <div className="pb-adv-local-card-head">
                 <span className="pb-adv-local-icon" aria-hidden="true">
                   <Icon name="network" size={15} />
                 </span>
-                <strong className="pb-adv-local-name">本地 SOCKS5 代理</strong>
+                <strong className="pb-adv-local-name">{t('本地 SOCKS5 代理')}</strong>
                 <Badge tone={socksEnabled ? 'good' : 'neutral'} dot>
-                  {socksEnabled ? '已启用' : '未启用'}
+                  {socksEnabled ? t('已启用') : t('未启用')}
                 </Badge>
                 <CopyButton
                   text={socksAddress}
-                  label="本地 SOCKS5 代理地址"
+                  label={t('本地 SOCKS5 代理地址')}
                   notify={notify}
                 />
               </div>
@@ -451,8 +468,10 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
               </code>
               <span className="pb-adv-local-hint">
                 {socksEnabled
-                  ? `${allowLan ? '已启用 · 局域网已开放' : '已启用 · 仅本机 127.0.0.1 可访问'} · 与混合端口共用节点、模式与分流规则`
-                  : '默认关闭 · 启用后与混合端口共用节点、模式与分流规则'}
+                  ? t('{state} · 与混合端口共用节点、模式与分流规则', {
+                      state: allowLan ? t('已启用 · 局域网已开放') : t('已启用 · 仅本机 127.0.0.1 可访问'),
+                    })
+                  : t('默认关闭 · 启用后与混合端口共用节点、模式与分流规则')}
               </span>
             </div>
           </div>
@@ -461,8 +480,9 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
         <div className="pb-adv-note">
           <Icon name="info" size={14} />
           <span>
-            以上为只读概览，修改端口、允许局域网、本地 HTTP / SOCKS5 服务器、系统代理、TUN 模式、自动连接与延迟测试地址请点击
-            {onOpenSettings ? '「打开设置」' : '「设置」页'}。切换代理模式或 TUN 时会立即应用到本机引擎，在线操作可能让连接短暂中断。
+            {t('以上为只读概览，修改端口、允许局域网、本地 HTTP / SOCKS5 服务器、系统代理、TUN 模式、自动连接与延迟测试地址请点击')}
+            {onOpenSettings ? t('「打开设置」') : t('「设置」页')}
+            {t('。切换代理模式或 TUN 时会立即应用到本机引擎，在线操作可能让连接短暂中断。')}
           </span>
         </div>
       </Section>
@@ -470,12 +490,12 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
       <div className="pb-adv-grid-2">
         <Section
           icon="file-text"
-          title="日志级别"
-          description="控制本机核心日志的详细程度，影响日志文件大小与排查问题时可获得的信息。"
+          title={t('日志级别')}
+          description={t('控制本机核心日志的详细程度，影响日志文件大小与排查问题时可获得的信息。')}
           actions={
             logDirty ? (
               <Badge tone="warn" dot>
-                未保存
+                {t('未保存')}
               </Badge>
             ) : undefined
           }
@@ -483,35 +503,35 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
           <div className="pb-adv-row pb-adv-row-stack">
             <div className="pb-adv-row-text">
               <strong>
-                当前级别
-                <Badge tone="neutral">{LOG_LEVELS.find((item) => item.value === logLevel)?.label || '信息'}</Badge>
+                {t('当前级别')}
+                <Badge tone="neutral">{t(LOG_LEVELS.find((item) => item.value === logLevel)?.label || '信息')}</Badge>
               </strong>
-              <small>{LOG_NOTES[logLevel]}</small>
+              <small>{t(LOG_NOTES[logLevel])}</small>
             </div>
             <Segmented
-              options={LOG_LEVELS}
+              options={LOG_LEVELS.map((item) => ({ value: item.value, label: t(item.label) }))}
               value={logLevel}
               onChange={(value) => setLogLevel(value)}
-              ariaLabel="核心日志级别"
+              ariaLabel={t('核心日志级别')}
               disabled={controlsDisabled}
             />
           </div>
           <div className="pb-adv-note">
             <Icon name="info" size={14} />
             <span>
-              调试（debug）便于排查连接与规则问题，但日志量会明显增加；日常使用建议保持「信息」。保存后若核心正在运行，会自动重载以应用新级别。
+              {t('调试（debug）便于排查连接与规则问题，但日志量会明显增加；日常使用建议保持「信息」。保存后若核心正在运行，会自动重载以应用新级别。')}
             </span>
           </div>
         </Section>
 
         <Section
           icon="layers"
-          title="TUN 协议栈"
-          description="仅在 TUN 模式下生效，决定核心如何接管系统流量。修改并保存后，运行中的核心会自动重载。"
+          title={t('TUN 协议栈')}
+          description={t('仅在 TUN 模式下生效，决定核心如何接管系统流量。修改并保存后，运行中的核心会自动重载。')}
           actions={
             stackDirty ? (
               <Badge tone="warn" dot>
-                未保存
+                {t('未保存')}
               </Badge>
             ) : undefined
           }
@@ -519,24 +539,25 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
           <div className="pb-adv-row pb-adv-row-stack">
             <div className="pb-adv-row-text">
               <strong>
-                TUN 栈
-                <Badge tone={tunOn ? 'accent' : 'neutral'}>{tunOn ? 'TUN 已开启' : 'TUN 未开启'}</Badge>
+                {t('TUN 栈')}
+                <Badge tone={tunOn ? 'accent' : 'neutral'}>{tunOn ? t('TUN 已开启') : t('TUN 未开启')}</Badge>
               </strong>
-              <small>{TUN_STACK_NOTES[tunStack]}</small>
+              <small>{t(TUN_STACK_NOTES[tunStack])}</small>
             </div>
             <Segmented
-              options={TUN_STACKS}
+              options={TUN_STACKS.map((item) => ({ value: item.value, label: t(item.label) }))}
               value={tunStack}
               onChange={(value) => setTunStack(value)}
-              ariaLabel="TUN 协议栈"
+              ariaLabel={t('TUN 协议栈')}
               disabled={controlsDisabled}
             />
           </div>
           <div className="pb-adv-note">
             <Icon name="shield" size={14} />
             <span>
-              gVisor 更稳、System 性能更好、Mixed 混合两者；不确定时保持 gVisor。TUN 需要管理员 / root 权限，且需要配合「DNS
-              设置」中的 DNS 劫持才能完整接管 DNS；当前 TUN {tunOn ? '已开启' : '未开启'}。
+              {t('gVisor 更稳、System 性能更好、Mixed 混合两者；不确定时保持 gVisor。TUN 需要管理员 / root 权限，且需要配合「DNS 设置」中的 DNS 劫持才能完整接管 DNS；当前 TUN {state}。', {
+                state: tunOn ? t('已开启') : t('未开启'),
+              })}
             </span>
           </div>
         </Section>
@@ -545,41 +566,47 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
       <div className="pb-adv-note pb-adv-footnote-card">
         <Icon name="info" size={14} />
         <span>
-          本页只管理核心日志级别与 TUN 协议栈。节点在「节点」页管理，分流规则在「分流规则」页，DNS 解析在「DNS 设置」标签；其它代理参数在「设置」页。
-          这些设置都保存在本机引擎中，不会上传到任何服务器。
+          {t('本页只管理核心日志级别与 TUN 协议栈。节点在「节点」页管理，分流规则在「分流规则」页，DNS 解析在「DNS 设置」标签；其它代理参数在「设置」页。这些设置都保存在本机引擎中，不会上传到任何服务器。')}
         </span>
       </div>
 
       {saveError && (
-        <AdvBanner tone="error" title="代理设置尚未保存" className="pb-adv-save-error">
-          <p>{saveError}</p>
-          <p className="pb-adv-banner-sub">修改仍保留在页面中，请修正后重试；如问题持续，可查看设置页的本机引擎诊断信息。</p>
+        <AdvBanner tone="error" title={t('代理设置尚未保存')} className="pb-adv-save-error">
+          <p>{translateAdvancedError(t, saveError)}</p>
+          <p className="pb-adv-banner-sub">{t('修改仍保留在页面中，请修正后重试；如问题持续，可查看设置页的本机引擎诊断信息。')}</p>
         </AdvBanner>
       )}
 
-      <div className="pb-adv-savebar" role="group" aria-label="代理设置操作">
+      <div className="pb-adv-savebar" role="group" aria-label={t('代理设置操作')}>
         <div className="pb-adv-savebar-info">
           {dirty ? (
             <span className="pb-adv-savebar-msg is-dirty">
               <i aria-hidden="true" />
-              有未保存的修改
-              {logDirty && stackDirty ? '（日志级别、TUN 协议栈）' : logDirty ? '（日志级别）' : '（TUN 协议栈）'}
+              {t('有未保存的修改（{parts}）', {
+                parts: [logDirty && t('日志级别'), stackDirty && t('TUN 协议栈')]
+                  .filter(Boolean)
+                  .join(lang === 'en' ? ', ' : '、'),
+              })}
             </span>
           ) : savedAt ? (
             <span className="pb-adv-savebar-msg is-saved">
               <Icon name="circle-check" size={13} />
-              已保存并生效 · {formatClock(savedAt)}
+              {t('已保存并生效 · {time}', { time: formatClock(savedAt) })}
             </span>
           ) : (
             <span className="pb-adv-savebar-msg">
               <Icon name="info" size={13} />
-              修改保存在本机引擎；核心运行时保存会自动重载
+              {t('修改保存在本机引擎；核心运行时保存会自动重载')}
             </span>
           )}
           <span className="pb-adv-savebar-hint">
             {engineBusy
-              ? '引擎正在处理其它操作，请稍候再保存。'
-              : `保存后写入本机设置${running ? '；代理正在运行，核心会短暂重启以应用日志级别 / TUN 栈' : '；下次连接时生效'}。${effectiveNow ? '' : ''}`}
+              ? t('引擎正在处理其它操作，请稍候再保存。')
+              : t('保存后写入本机设置{tail}。', {
+                  tail: running
+                    ? t('；代理正在运行，核心会短暂重启以应用日志级别 / TUN 栈')
+                    : t('；下次连接时生效'),
+                })}
           </span>
         </div>
         <div className="pb-adv-savebar-actions no-drag">
@@ -587,9 +614,9 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
             icon="rotate-ccw"
             onClick={discard}
             disabled={!dirty || saving}
-            title="放弃未保存的修改，恢复为已保存的值"
+            title={t('放弃未保存的修改，恢复为已保存的值')}
           >
-            还原
+            {t('还原')}
           </ActionButton>
           <ActionButton
             icon={saving ? 'refresh-cw' : 'check'}
@@ -598,15 +625,15 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
             disabled={saveDisabled}
             title={
               engineBusy
-                ? '引擎正在处理其它操作，请稍候'
+                ? t('引擎正在处理其它操作，请稍候')
                 : !dirty
-                  ? '没有需要保存的修改'
+                  ? t('没有需要保存的修改')
                   : saving
-                    ? '正在保存…'
-                    : '保存日志级别与 TUN 协议栈'
+                    ? t('正在保存…')
+                    : t('保存日志级别与 TUN 协议栈')
             }
           >
-            {saving ? '保存中…' : '保存代理设置'}
+            {saving ? t('保存中…') : t('保存代理设置')}
           </ActionButton>
         </div>
       </div>

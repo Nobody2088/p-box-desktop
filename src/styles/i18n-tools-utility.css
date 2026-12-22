@@ -1,0 +1,47 @@
+/* English layout adjustments for Network Tools → DNS Leak Test / TLS Certificate. */
+
+/* Keep the count and its unit visually separated in stage metrics ("4 resolvers"). */
+html[lang='en'] .pb-tools-page .pb-dns-metrics .pb-tools-stage-metric > strong > em {
+  margin-left: 4px;
+}
+
+/* Narrow viewports (compact windows and the squeezed 430 shell): long English
+   readouts and resolver cards wrap instead of clipping at the card edge. */
+@media (max-width: 560px) {
+  .pb-tools-page .pb-dns-hero-readout,
+  .pb-tools-page .pb-cert-hero-readout {
+    max-width: 100%;
+  }
+  .pb-tools-page .pb-dns-readout.is-word > b,
+  .pb-tools-page .pb-cert-readout.is-word > b {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: clamp(22px, 5.6vw, 30px);
+    line-height: 1.16;
+    letter-spacing: -0.7px;
+  }
+  .pb-tools-page .pb-cert-readout.is-word > b {
+    font-size: clamp(20px, 5vw, 27px);
+  }
+  .pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-server {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-server-main {
+    flex: 1 1 120px;
+    min-width: 0;
+  }
+  .pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-server > .pb-badge {
+    margin-left: auto;
+  }
+  .pb-tools-page .pb-cert-hero-tags,
+  .pb-tools-page .pb-tools-stage-badges {
+    min-width: 0;
+  }
+}
+
+html[data-lang="en"] .pb-tools-page .pb-dns-node :is(strong, small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}

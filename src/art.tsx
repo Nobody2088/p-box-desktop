@@ -1,5 +1,6 @@
 import GlobeWorker from './lib/globe.worker?worker&inline'
 import { GLOBE_R, GLOBE_W, GLOBE_H, GLOBE_X, GLOBE_Y, GLOBE_DEG, paintGlobe, projectGlobe } from './lib/globe'
+import { useI18n } from './i18n'
 export {projectGlobe}
 /**
  * PBox · concept art port (`src/art.tsx`)
@@ -732,6 +733,7 @@ export interface GlobeSceneProps {
 let globeFrame: { key: string; bitmap: ImageData } | null = null
 
 export function GlobeScene({origin,destination,className}:GlobeSceneProps) {
+  const { t } = useI18n('overview')
   const rootRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const dotRef = useRef<SVGGElement>(null)
@@ -844,7 +846,7 @@ export function GlobeScene({origin,destination,className}:GlobeSceneProps) {
   const originDx=ox<=tx || ox>728 ? -20 : 20
   const destDx=tx<ox?-20:20
   const shorten=(name:string)=>Array.from(name).length>9?Array.from(name).slice(0,8).join('')+'…':name
-  const caption=(origin?.city ?? '本机未定位')+' → '+(destination?.city ?? '节点位置未知')
+  const caption=(origin?.city ?? t('本机未定位'))+' → '+(destination?.city ?? t('节点位置未知'))
   return (
     <div ref={rootRef} className={className} data-globe-scene="" style={SCENE_FILL_STYLE}>
       <svg viewBox={`0 0 ${GLOBE_W} ${GLOBE_H}`} aria-hidden="true" style={SCENE_CANVAS_STYLE}>
@@ -877,7 +879,7 @@ export function GlobeScene({origin,destination,className}:GlobeSceneProps) {
           <circle r={4} fill="#fff" style={{ filter: 'drop-shadow(0 0 6px #9ffcff)' }} />
         </g>
         </>}
-        {origin && <GlobeMarker x={ox} y={oy} tone="#5addd5" variant="origin" text={shorten(origin.city)+(near?' · 同区域':'')} dx={originDx} dy={ox>728?-24:6} />}
+        {origin && <GlobeMarker x={ox} y={oy} tone="#5addd5" variant="origin" text={shorten(origin.city)+(near?' · '+t('同区域'):'')} dx={originDx} dy={ox>728?-24:6} />}
         {destination && !near && <GlobeMarker x={tx} y={ty} tone="#bba2ff" variant="destination" text={shorten(destination.city)} dx={destDx} dy={5} />}
       </svg>
     </div>

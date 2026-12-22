@@ -6,6 +6,7 @@ import { IpLookupTab, PingTab, PortScanTab } from '../components/networktools/Pr
 import { SiteCheckTab } from '../components/networktools/SiteCheckTab'
 import { CertTab, DnsLeakTab, SpeedTestTab } from '../components/networktools/UtilityTabs'
 import { FALLBACK_META, ToolsSpinner, normalizeToolsMeta } from '../components/networktools/shared'
+import { useI18n, useT } from '../i18n'
 import { api } from '../lib/api'
 import { cn } from '../lib/format'
 import type { ToolsMeta } from '../lib/types'
@@ -13,6 +14,7 @@ import { usePbox } from '../lib/usePbox'
 import '../styles/pages-tools.css'
 import '../styles/tools-tech.css'
 import '../styles/tools-tech-guide.css'
+import '../styles/i18n-tools-guide.css'
 
 type ToolsTabId =
   | 'guide'
@@ -122,6 +124,7 @@ function GuideTab({
   isConnected: boolean
   nodeLabel: string
 }) {
+  const t = useT('tools-guide')
   return (
     <div className="pb-tools-tab pb-tools-tab-guide">
       <section
@@ -152,25 +155,26 @@ function GuideTab({
                 LOCAL NETWORK TOOLKIT
               </span>
               <h2 id="pb-tools-guide-title">
-                把本机网络，
+                {t('把本机网络，')}
                 <br />
-                <em>看清楚。</em>
+                <em>{t('看清楚。')}</em>
               </h2>
             </div>
           </div>
           <p className="pb-tools-guide-lead">
-            网络工具把常用的本机网络诊断集中在一个工作台：查询出口与 IP 归属、测试延迟和端口、检查站点连通、DNS
-            泄漏与 TLS 证书，也提供不上传数据的本地加解密工具。
+            {t(
+              '网络工具把常用的本机网络诊断集中在一个工作台：查询出口与 IP 归属、测试延迟和端口、检查站点连通、DNS 泄漏与 TLS 证书，也提供不上传数据的本地加解密工具。',
+            )}
           </p>
           <div className="pb-tools-guide-pills">
             <span>
-              <Icon name="laptop" size={13} /> 本机直连探测
+              <Icon name="laptop" size={13} /> {t('本机直连探测')}
             </span>
             <span>
-              <Icon name="route" size={13} /> 经当前节点探测
+              <Icon name="route" size={13} /> {t('经当前节点探测')}
             </span>
             <span>
-              <Icon name="shield-check" size={13} /> 数据只留在本机
+              <Icon name="shield-check" size={13} /> {t('数据只留在本机')}
             </span>
           </div>
           <div className="pb-tools-guide-hero-actions pb-tools-stage-actions">
@@ -180,7 +184,7 @@ function GuideTab({
               className="pb-btn pb-btn-primary pb-tools-btn"
               onClick={() => setTab('iplookup')}
             >
-              <Icon name="map-pin" size={15} /> 查询当前出口
+              <Icon name="map-pin" size={15} /> {t('查询当前出口')}
             </button>
             <button
               type="button"
@@ -188,18 +192,20 @@ function GuideTab({
               className="pb-btn pb-btn-ghost pb-tools-btn"
               onClick={() => setTab('ping')}
             >
-              <Icon name="activity" size={15} /> 开始 Ping
+              <Icon name="activity" size={15} /> {t('开始 Ping')}
             </button>
           </div>
           <div className={cn('pb-tools-guide-conn', isConnected ? 'is-on' : 'is-off')} role="status">
             <span className="pb-tools-guide-conn-dot" aria-hidden="true" />
             {isConnected ? (
               <span>
-                当前已连接{nodeLabel ? ` · ${nodeLabel}` : ''}：查询当前出口、DNS 泄漏检测与代理测速将经当前 P-BOX 节点。
+                {t('当前已连接{node}：查询当前出口、DNS 泄漏检测与代理测速将经当前 P-BOX 节点。', {
+                  node: nodeLabel ? ` · ${nodeLabel}` : '',
+                })}
               </span>
             ) : (
               <span>
-                当前未连接：IP 查询返回本机公网出口；DNS 泄漏检测与代理测速需先连接节点。
+                {t('当前未连接：IP 查询返回本机公网出口；DNS 泄漏检测与代理测速需先连接节点。')}
               </span>
             )}
           </div>
@@ -240,9 +246,9 @@ function GuideTab({
           <span className="pb-tools-radar-core">
             <Icon name="radar" size={30} />
           </span>
-          <span className="pb-tools-radar-tag is-origin">本机</span>
-          <span className="pb-tools-radar-tag is-proxy">当前节点</span>
-          <span className="pb-tools-radar-tag is-target">目标</span>
+          <span className="pb-tools-radar-tag is-origin">{t('本机')}</span>
+          <span className="pb-tools-radar-tag is-proxy">{t('当前节点')}</span>
+          <span className="pb-tools-radar-tag is-target">{t('目标')}</span>
           <span className="pb-tools-radar-readout">NETWORK · DIAGNOSTICS</span>
           <span className="pb-tools-radar-meta">
             <b>08</b> TOOLS · <b>01</b> LOCAL
@@ -262,11 +268,11 @@ function GuideTab({
               <i aria-hidden="true" />
               TOOLBOX
             </span>
-            <h3>工具速览</h3>
+            <h3>{t('工具速览')}</h3>
           </div>
           <span className="pb-tools-guide-section-meta">
             <span className="pb-tools-guide-section-count">08</span>
-            个工具 · 点击卡片直接打开
+            {t('个工具 · 点击卡片直接打开')}
           </span>
         </div>
         <div className="pb-tools-guide-grid">
@@ -284,17 +290,17 @@ function GuideTab({
                 </span>
                 <span className="pb-tools-guide-card-body">
                   <span className="pb-tools-guide-card-top">
-                    <strong>{item.label}</strong>
+                    <strong>{t(item.label)}</strong>
                     <span
                       className={cn(
                         'pb-tools-guide-card-tag',
                         (item.route === '经当前代理' || item.route === '直连 / 代理') && 'is-proxy',
                       )}
                     >
-                      {item.route}
+                      {t(item.route)}
                     </span>
                   </span>
-                  <span className="pb-tools-guide-card-desc">{item.description}</span>
+                  <span className="pb-tools-guide-card-desc">{t(item.description)}</span>
                 </span>
                 <span className="pb-tools-guide-card-arrow" aria-hidden="true">
                   <Icon name="arrow-right" size={15} />
@@ -319,9 +325,9 @@ function GuideTab({
               <i aria-hidden="true" />
               ROUTING &amp; NOTES
             </span>
-            <h3>探测方式</h3>
+            <h3>{t('探测方式')}</h3>
           </div>
-          <span className="pb-tools-guide-section-meta">请求从哪里发出，一目了然</span>
+          <span className="pb-tools-guide-section-meta">{t('请求从哪里发出，一目了然')}</span>
         </div>
         <div className="pb-tools-guide-notes-grid">
           <div className="pb-tools-guide-routes">
@@ -336,12 +342,13 @@ function GuideTab({
               <div className="pb-tools-guide-route-body">
                 <span className="pb-tools-guide-route-kicker">DIRECT · LOCAL EGRESS</span>
                 <div className="pb-tools-guide-route-title">
-                  <strong>本机网络直连</strong>
-                  <span className="pb-tools-guide-route-chip">不经代理</span>
+                  <strong>{t('本机网络直连')}</strong>
+                  <span className="pb-tools-guide-route-chip">{t('不经代理')}</span>
                 </div>
                 <p>
-                  Ping 测试、端口扫描、站点连通与证书检测从本机网络直连发起；未连接节点时，IP
-                  查询也直接使用本机公网出口。查询任意 IP 的归属信息始终从本机直连发起。
+                  {t(
+                    'Ping 测试、端口扫描、站点连通与证书检测从本机网络直连发起；未连接节点时，IP 查询也直接使用本机公网出口。查询任意 IP 的归属信息始终从本机直连发起。',
+                  )}
                 </p>
               </div>
             </div>
@@ -356,12 +363,13 @@ function GuideTab({
               <div className="pb-tools-guide-route-body">
                 <span className="pb-tools-guide-route-kicker">PROXY · VIA PBOX CORE</span>
                 <div className="pb-tools-guide-route-title">
-                  <strong>经当前 P-BOX 代理 / 核心</strong>
-                  <span className="pb-tools-guide-route-chip is-proxy">需先连接节点</span>
+                  <strong>{t('经当前 P-BOX 代理 / 核心')}</strong>
+                  <span className="pb-tools-guide-route-chip is-proxy">{t('需先连接节点')}</span>
                 </div>
                 <p>
-                  已连接时，「查询当前出口」走当前节点；DNS 泄漏检测通过运行中的 P-BOX 核心 DNS
-                  发起查询；代理测速经当前节点多线程下载与上传、测量延迟 / 抖动。未连接时，DNS 泄漏检测与代理测速会返回明确错误（可切换直连测速）。
+                  {t(
+                    '已连接时，「查询当前出口」走当前节点；DNS 泄漏检测通过运行中的 P-BOX 核心 DNS 发起查询；代理测速经当前节点多线程下载与上传、测量延迟 / 抖动。未连接时，DNS 泄漏检测与代理测速会返回明确错误（可切换直连测速）。',
+                  )}
                 </p>
               </div>
             </div>
@@ -374,9 +382,9 @@ function GuideTab({
                 </span>
                 <span className="pb-tools-guide-aside-kicker">SCOPE</span>
               </span>
-              <strong>与 Web 端的分工</strong>
+              <strong>{t('与 Web 端的分工')}</strong>
               <p>
-                DNS 提供商配置、DDNS 同步、SSL 证书签发仍由 Web 端提供；本机同步提供常用诊断与本地工具。
+                {t('DNS 提供商配置、DDNS 同步、SSL 证书签发仍由 Web 端提供；本机同步提供常用诊断与本地工具。')}
               </p>
             </div>
             <div className="pb-tools-guide-aside-card is-warn">
@@ -386,9 +394,9 @@ function GuideTab({
                 </span>
                 <span className="pb-tools-guide-aside-kicker">NOTICE</span>
               </span>
-              <strong>使用须知</strong>
+              <strong>{t('使用须知')}</strong>
               <p>
-                仅扫描或探测您拥有、或已获得明确授权的目标；加密工具只做本地数据处理，请妥善保管密钥与明文，不要在不可信设备上保留敏感内容。
+                {t('仅扫描或探测您拥有、或已获得明确授权的目标；加密工具只做本地数据处理，请妥善保管密钥与明文，不要在不可信设备上保留敏感内容。')}
               </p>
             </div>
           </div>
@@ -403,6 +411,7 @@ type MetaState = 'loading' | 'ready' | 'fallback'
 // Local built-in metadata only. Never cache diagnostic results, errors or user input.
 let toolsMeta: { value: ToolsMeta; until: number } | undefined
 export function NetworkToolsPage() {
+  const { t } = useI18n('tools-guide')
   const { isConnected, currentNodeName, status } = usePbox()
   const [tab, setTab] = useState<ToolsTabId>('guide')
   const [visited, setVisited] = useState(() => new Set<ToolsTabId>(['guide']))
@@ -482,26 +491,28 @@ export function NetworkToolsPage() {
       <PageHeader
         eyebrow="NETWORK TOOLS"
         icon="radar"
-        title="网络工具"
-        description="本机网络诊断、IP 归属、Ping、端口扫描、站点连通、DNS 泄漏、网络测速、证书检测与加密工具。所有输入与结果只保存在这台电脑上。"
+        title={t('网络工具')}
+        description={t(
+          '本机网络诊断、IP 归属、Ping、端口扫描、站点连通、DNS 泄漏、网络测速、证书检测与加密工具。所有输入与结果只保存在这台电脑上。',
+        )}
         actions={
           <div
             className={cn('pb-tools-head-status', isConnected ? 'is-on' : 'is-off')}
             role="status"
             aria-live="polite"
-            title="连接状态来自本机 P-BOX 核心"
+            title={t('连接状态来自本机 P-BOX 核心')}
           >
             <span className="pb-tools-head-status-dot" aria-hidden="true" />
             <span className="pb-tools-head-status-main">
-              <strong>{isConnected ? '已连接' : '未连接'}</strong>
-              <small>{isConnected ? nodeLabel || '当前节点' : '本机直连 · 代理功能未启用'}</small>
+              <strong>{isConnected ? t('已连接') : t('未连接')}</strong>
+              <small>{isConnected ? nodeLabel || t('当前节点') : t('本机直连 · 代理功能未启用')}</small>
             </span>
           </div>
         }
       />
 
       <div className="pb-tools-tabbar">
-        <div className="pb-tools-tabs" role="tablist" aria-label="网络工具功能">
+        <div className="pb-tools-tabs" role="tablist" aria-label={t('网络工具功能')}>
           {TABS.map((item, index) => {
             const active = tab === item.id
             return (
@@ -519,34 +530,34 @@ export function NetworkToolsPage() {
                 className={cn('pb-tools-tab-btn', active && 'is-active')}
                 onClick={() => switchTab(item.id)}
                 onKeyDown={(event) => onTabKeyDown(event, index)}
-                title={item.hint}
+                title={t(item.hint)}
               >
                 <Icon name={item.icon} size={15} />
-                <span>{item.label}</span>
+                <span>{t(item.label)}</span>
               </button>
             )
           })}
         </div>
         <span className="pb-tools-tabbar-meta">
           <Icon name="shield-check" size={13} />
-          本机处理 · 数据不上传
+          {t('本机处理 · 数据不上传')}
         </span>
       </div>
 
       {metaState === 'loading' && (
         <div className="pb-tools-meta-strip" role="status" aria-live="polite">
           <ToolsSpinner small />
-          <span>正在加载常用端口与站点清单…</span>
+          <span>{t('正在加载常用端口与站点清单…')}</span>
         </div>
       )}
       {metaState === 'fallback' && (
         <div className="pb-tools-alert pb-tools-meta-alert" role="alert">
           <Icon name="circle-alert" size={16} />
           <div className="pb-tools-alert-body">
-            <span>工具配置加载失败，已使用内置默认配置。常用端口与站点清单可能与本机引擎不一致。</span>
+            <span>{t('工具配置加载失败，已使用内置默认配置。常用端口与站点清单可能与本机引擎不一致。')}</span>
           </div>
           <button type="button" className="pb-tools-inline-btn" onClick={() => void loadMeta()}>
-            <Icon name="refresh-cw" size={13} /> 重新加载
+            <Icon name="refresh-cw" size={13} /> {t('重新加载')}
           </button>
         </div>
       )}
@@ -582,8 +593,9 @@ export function NetworkToolsPage() {
       <div className="pb-footnote">
         <Icon name="shield-check" size={14} />
         <span>
-          网络工具的诊断请求由本机 P-BOX 引擎发起或转发；工具输入与结果只保存在当前页面内存中，不会上传到远程服务器。
-          仅对您拥有或已获授权的目标进行探测。
+          {t(
+            '网络工具的诊断请求由本机 P-BOX 引擎发起或转发；工具输入与结果只保存在当前页面内存中，不会上传到远程服务器。仅对您拥有或已获授权的目标进行探测。',
+          )}
         </span>
       </div>
     </div>

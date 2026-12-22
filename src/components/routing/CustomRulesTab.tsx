@@ -3,6 +3,7 @@ import { Icon } from '../../art'
 import { api } from '../../lib/api'
 import type { CustomRuleView, NodeItem, RouteGroupView, RouteGroupsResponse, RouteRuleType } from '../../lib/types'
 import { usePbox } from '../../lib/usePbox'
+import { useI18n } from '../../i18n'
 import { Toggle, RULE_TYPES, RULE_TYPE_LABEL, targetLabel } from './shared'
 
 interface CustomRulesTabProps {
@@ -25,6 +26,7 @@ function targetGroupOf(target: string, groups: RouteGroupView[]): RouteGroupView
 
 export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: CustomRulesTabProps) {
   const { notify } = usePbox()
+  const { t } = useI18n('rules-tabs')
   const rules: CustomRuleView[] = data.customRules || []
   const valueRef = useRef<HTMLInputElement>(null)
 
@@ -45,20 +47,20 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
     if (!targetValues.includes(ruleTarget)) setRuleTarget('proxy')
   }, [targetValues, ruleTarget])
 
-  const typeHint = RULE_TYPES.find((t) => t.value === ruleType)?.hint || '输入规则内容'
+  const typeHint = RULE_TYPES.find((item) => item.value === ruleType)?.hint || '输入规则内容'
   const locked = adding || pendingId !== null
   const enabledCount = rules.filter((r) => r.enabled).length
 
   const addRule = async () => {
     const value = ruleValue.trim()
     if (!value) {
-      setError('请输入规则内容，例如 example.com 或 10.0.0.0/8')
+      setError(t('请输入规则内容，例如 example.com 或 10.0.0.0/8'))
       valueRef.current?.focus()
       return
     }
     if (locked) return
     if (!targetValues.includes(ruleTarget)) {
-      setError('目标分组已不存在，请重新选择目标')
+      setError(t('目标分组已不存在，请重新选择目标'))
       return
     }
     setAdding(true)
@@ -69,14 +71,14 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
       setRuleValue('')
       notify(
         'success',
-        '自定义规则已添加',
-        `${RULE_TYPE_LABEL[ruleType] || ruleType} · ${value} → ${targetLabel(ruleTarget, res.groups || groups, nodes)}`,
+        t('自定义规则已添加'),
+        `${t(RULE_TYPE_LABEL[ruleType] || ruleType)} · ${value} → ${t(targetLabel(ruleTarget, res.groups || groups, nodes))}`,
       )
       valueRef.current?.focus()
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       setError(msg)
-      notify('error', '添加自定义规则失败', msg)
+      notify('error', t('添加自定义规则失败'), t(msg))
     } finally {
       setAdding(false)
     }
@@ -89,11 +91,11 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
     try {
       const res = await api.toggleCustomRule(rule.id, !rule.enabled)
       onDataChange(res)
-      notify('success', rule.enabled ? '自定义规则已停用' : '自定义规则已启用', rule.value)
+      notify('success', rule.enabled ? t('自定义规则已停用') : t('自定义规则已启用'), rule.value)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       setError(msg)
-      notify('error', '更新自定义规则失败', msg)
+      notify('error', t('更新自定义规则失败'), t(msg))
       onResync()
     } finally {
       setPendingId(null)
@@ -107,11 +109,11 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
     try {
       const res = await api.deleteCustomRule(rule.id)
       onDataChange(res)
-      notify('success', '自定义规则已删除', rule.value)
+      notify('success', t('自定义规则已删除'), rule.value)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       setError(msg)
-      notify('error', '删除自定义规则失败', msg)
+      notify('error', t('删除自定义规则失败'), t(msg))
       onResync()
     } finally {
       setPendingId(null)
@@ -127,20 +129,20 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
               <Icon name="circle-plus" size={18} />
             </span>
             <div>
-              <h3>新增自定义规则</h3>
+              <h3>{t('新增自定义规则')}</h3>
               <p>
-                自定义规则<strong>先于分组规则</strong>匹配；命中后可以发往主代理、直连、拦截，或交给任意分流分组决定出口。
+                {t('自定义规则')}<strong>{t('先于分组规则')}</strong>{t('匹配；命中后可以发往主代理、直连、拦截，或交给任意分流分组决定出口。')}
               </p>
             </div>
           </div>
           <span className="pb-custom-precedence">
-            <Icon name="zap" size={13} /> 最高优先级
+            <Icon name="zap" size={13} /> {t('最高优先级')}
           </span>
         </div>
 
         <div className="pb-cf-grid">
           <div className="pb-cf-field pb-cf-type">
-            <label htmlFor="pb-custom-rule-type">规则类型</label>
+            <label htmlFor="pb-custom-rule-type">{t('规则类型')}</label>
             <select
               id="pb-custom-rule-type"
               className="pb-rge-select"
@@ -151,15 +153,15 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
               }}
               disabled={adding}
             >
-              {RULE_TYPES.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
+              {RULE_TYPES.map((ruleTypeItem) => (
+                <option key={ruleTypeItem.value} value={ruleTypeItem.value}>
+                  {t(ruleTypeItem.label)}
                 </option>
               ))}
             </select>
           </div>
           <div className="pb-cf-field pb-cf-value">
-            <label htmlFor="pb-custom-rule-value">匹配内容</label>
+            <label htmlFor="pb-custom-rule-value">{t('匹配内容')}</label>
             <input
               ref={valueRef}
               id="pb-custom-rule-value"
@@ -175,15 +177,15 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
                   void addRule()
                 }
               }}
-              placeholder={`例如 ${typeHint}`}
-              aria-label="规则内容"
+              placeholder={t('例如 {hint}', { hint: t(typeHint) })}
+              aria-label={t('规则内容')}
               spellCheck={false}
               autoComplete="off"
               disabled={adding}
             />
           </div>
           <div className="pb-cf-field pb-cf-target">
-            <label htmlFor="pb-custom-rule-target">规则目标</label>
+            <label htmlFor="pb-custom-rule-target">{t('规则目标')}</label>
             <select
               id="pb-custom-rule-target"
               className="pb-rge-select"
@@ -194,17 +196,17 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
               }}
               disabled={adding}
             >
-              <optgroup label="内置出口">
-                <option value="proxy">主代理</option>
-                <option value="direct">直连</option>
-                <option value="reject">拦截</option>
+              <optgroup label={t('内置出口')}>
+                <option value="proxy">{t('主代理')}</option>
+                <option value="direct">{t('直连')}</option>
+                <option value="reject">{t('拦截')}</option>
               </optgroup>
               {targetGroups.length > 0 && (
-                <optgroup label="分流分组（按分组出口转发）">
+                <optgroup label={t('分流分组（按分组出口转发）')}>
                   {targetGroups.map((g) => (
                     <option key={g.tag} value={g.tag}>
-                      {g.name}
-                      {g.enabled ? '' : '（已停用）'}
+                      {t(g.name)}
+                      {g.enabled ? '' : t('（已停用）')}
                     </option>
                   ))}
                 </optgroup>
@@ -223,7 +225,7 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
             ) : (
               <Icon name="plus" size={15} />
             )}
-            {adding ? '添加中…' : '添加规则'}
+            {adding ? t('添加中…') : t('添加规则')}
           </button>
         </div>
 
@@ -231,12 +233,12 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
           <p className="pb-custom-hint">
             <Icon name="info" size={13} />
             <span>
-              仅规则模式生效。进程规则须能识别本机连接，使用准确的进程名或绝对路径。域名正则采用 RE2，每条一式。域名后缀 <code>example.com</code> 匹配所有子域名；IP 网段用 CIDR（如 <code>10.0.0.0/8</code>）。目标选分组时，流量会按该分组的节点绑定 / 故障转移 / 负载均衡设置转发。
+              {t('仅规则模式生效。进程规则须能识别本机连接，使用准确的进程名或绝对路径。域名正则采用 RE2，每条一式。域名后缀')} <code>example.com</code> {t('匹配所有子域名；IP 网段用 CIDR（如')} <code>10.0.0.0/8</code>{t('）。目标选分组时，流量会按该分组的节点绑定 / 故障转移 / 负载均衡设置转发。')}
             </span>
           </p>
           {error && (
             <div id="pb-custom-error" className="pb-rg-ruleerror pb-custom-error" role="alert">
-              <Icon name="circle-alert" size={14} /> {error}
+              <Icon name="circle-alert" size={14} /> {t(error)}
             </div>
           )}
         </div>
@@ -250,12 +252,16 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
             </span>
             <div>
               <h3>
-                已保存的自定义规则 <span className="pb-custom-countpill">{rules.length}</span>
+                {t('已保存的自定义规则')} <span className="pb-custom-countpill">{rules.length}</span>
               </h3>
               <p>
                 {rules.length === 0
-                  ? '还没有自定义规则；命中规则集的流量会继续按下方分组顺序匹配。'
-                  : `共 ${rules.length} 条 · 已启用 ${enabledCount} 条 · 未启用 ${rules.length - enabledCount} 条。停用后规则保留但不参与匹配。`}
+                  ? t('还没有自定义规则；命中规则集的流量会继续按下方分组顺序匹配。')
+                  : t('共 {total} 条 · 已启用 {on} 条 · 未启用 {off} 条。停用后规则保留但不参与匹配。', {
+                      total: rules.length,
+                      on: enabledCount,
+                      off: rules.length - enabledCount,
+                    })}
               </p>
             </div>
           </div>
@@ -266,8 +272,8 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
             <span className="pb-custom-emptyicon" aria-hidden="true">
               <Icon name="route" size={24} />
             </span>
-            <strong>还没有自定义规则</strong>
-            <p>在上方填写内容即可把指定域名、进程或 IP 段交给主代理、直连、拦截或某个分流分组，优先级高于下方的规则集。</p>
+            <strong>{t('还没有自定义规则')}</strong>
+            <p>{t('在上方填写内容即可把指定域名、进程或 IP 段交给主代理、直连、拦截或某个分流分组，优先级高于下方的规则集。')}</p>
           </div>
         ) : (
           <div className="pb-custom-list">
@@ -285,7 +291,7 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
                   data-target={rule.target}
                   aria-busy={working || undefined}
                 >
-                  <span className={`pb-cr-type pb-cr-type-${rule.type}`}>{RULE_TYPE_LABEL[rule.type] || rule.type}</span>
+                  <span className={`pb-cr-type pb-cr-type-${rule.type}`}>{t(RULE_TYPE_LABEL[rule.type] || rule.type)}</span>
                   <code className="pb-custom-value" title={rule.value}>
                     {rule.value}
                   </code>
@@ -294,25 +300,25 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
                   </span>
                   <span
                     className={`pb-cr-target${group ? ' is-group' : ''}${rule.target === 'reject' ? ' is-reject' : ''}${rule.target === 'direct' ? ' is-direct' : ''}`}
-                    title={group?.tag ? `${group.name} · ${group.tag}` : targetLabel(rule.target, groups, nodes, true)}
+                    title={group?.tag ? `${t(group.name)} · ${group.tag}` : t(targetLabel(rule.target, groups, nodes, true))}
                   >
                     <Icon name={icon} size={12} />
-                    <span>{targetLabel(rule.target, groups, nodes)}</span>
-                    {group && <em>分组</em>}
+                    <span>{t(targetLabel(rule.target, groups, nodes))}</span>
+                    {group && <em>{t('分组')}</em>}
                   </span>
                   <span className="pb-custom-rowswitch">
                     <Toggle
                       checked={rule.enabled}
                       onChange={() => void toggleRule(rule)}
-                      label={`${rule.enabled ? '停用' : '启用'}规则 ${rule.value}`}
+                      label={rule.enabled ? t('停用规则 {value}', { value: rule.value }) : t('启用规则 {value}', { value: rule.value })}
                       disabled={locked}
                     />
                   </span>
                   <button
                     type="button"
                     className="pb-icon-link pb-custom-del"
-                    aria-label={`删除规则 ${rule.value}`}
-                    title={`删除规则 ${rule.value}`}
+                    aria-label={t('删除规则 {value}', { value: rule.value })}
+                    title={t('删除规则 {value}', { value: rule.value })}
                     disabled={locked}
                     onClick={() => void removeRule(rule)}
                   >
@@ -328,7 +334,7 @@ export function CustomRulesTab({ data, groups, nodes, onDataChange, onResync }: 
       <div className="pb-footnote">
         <Icon name="shield-check" size={14} />
         <span>
-          自定义规则与分组配置保存在本机数据目录，随核心配置生成。未连接时修改会先校验并保存，下次连接时生效；已连接时保存会自动重载核心（可能需要几秒）。
+          {t('自定义规则与分组配置保存在本机数据目录，随核心配置生成。未连接时修改会先校验并保存，下次连接时生效；已连接时保存会自动重载核心（可能需要几秒）。')}
         </span>
       </div>
     </div>

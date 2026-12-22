@@ -5,7 +5,9 @@ import { usePbox } from '../lib/usePbox'
 import type { ActivityEntry } from '../lib/types'
 import { Icon } from '../art'
 import { ActionButton, Badge, EmptyBlock, MiniStat, PageHeader, Section } from '../components/Page'
+import { localizeBackendText, translate, useI18n, type TFunction } from '../i18n'
 import '../styles/pages-traffic.css'
+import '../styles/i18n-traffic-logs.css'
 
 const LOG_LIMIT = 500
 const REFRESH_MS = 3000
@@ -50,6 +52,29 @@ const ACTIVITY_TONES: Record<ActivityEntry['kind'], BadgeTone> = {
   settings: 'neutral',
   info: 'neutral',
   error: 'bad',
+}
+
+const HAN = /[\u3400-\u9fff]/
+
+/**
+ * Recent-activity text comes from `usePbox` (and, for errors, the engine) and
+ * is stored verbatim. Localise it at render time so switching language updates
+ * the panel: static entries use the logs dictionary, dynamic ones are matched
+ * here, and any already-English text from future hook-side i18n passes through.
+ */
+function activityText(raw: string, t: TFunction): string {
+  if (!raw || !HAN.test(raw)) return raw
+  let match = raw.match(/^已完成 (\d+) 个节点的延迟测速$/)
+  if (match) return t('已完成 {n} 个节点的延迟测速', { n: Number(match[1]) })
+  match = raw.match(/^已切换到 (.+)$/)
+  if (match) return t('已切换到 {name}', { name: match[1] })
+  match = raw.match(/^代理模式已切换为(.+)$/)
+  if (match) return t('代理模式已切换为{mode}', { mode: t(match[1]) })
+  // Errors are recorded as `title：message`; translate the title and hand the
+  // engine message to the shared backend localiser.
+  match = raw.match(/^(.+?)：(.+)$/)
+  if (match) return `${t(match[1])}: ${localizeBackendText(match[2])}`
+  return t(raw)
 }
 
 /**
@@ -129,6 +154,7 @@ function highlightMatch(text: string, query: string): ReactNode {
  */
 export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
   const { activities, isConnected, notify, refresh } = usePbox()
+  const { t, isEn } = useI18n('logs')
 
   const [logs, setLogs] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
@@ -165,7 +191,7 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
         const message = err instanceof Error ? err.message : String(err)
         const text = message || '读取本机日志失败'
         setError(text)
-        if (manual) notify('error', '读取连接日志失败', text)
+        if (manual) notify('error', translate('logs', '读取连接日志失败'), translate('logs', text))
       } finally {
         inFlightRef.current = false
         if (mountedRef.current) setLoading(false)
@@ -295,14 +321,18 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
 
   const copyAll = useCallback(async () => {
     if (logs.length === 0) {
-      notify('info', '暂无可复制的日志', '等待本机核心输出日志后再试')
+      notify('info', translate('logs', '暂无可复制的日志'), translate('logs', '等待本机核心输出日志后再试'))
       return
     }
     try {
       await navigator.clipboard.writeText(logs.join('\n'))
-      notify('success', '已复制全部日志', `共 ${logs.length} 行，已写入系统剪贴板`)
+      notify(
+        'success',
+        translate('logs', '已复制全部日志'),
+        translate('logs', '共 {n} 行，已写入系统剪贴板', { n: logs.length }),
+      )
     } catch {
-      notify('error', '复制失败', '当前系统不允许访问剪贴板')
+      notify('error', translate('logs', '复制失败'), translate('logs', '当前系统不允许访问剪贴板'))
     }
   }, [logs, notify])
 
@@ -310,9 +340,13 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
     if (filtered.length === 0) return
     try {
       await navigator.clipboard.writeText(filtered.map((entry) => entry.line).join('\n'))
-      notify('success', '已复制筛选结果', `共 ${filtered.length} 行，已写入系统剪贴板`)
+      notify(
+        'success',
+        translate('logs', '已复制筛选结果'),
+        translate('logs', '共 {n} 行，已写入系统剪贴板', { n: filtered.length }),
+      )
     } catch {
-      notify('error', '复制失败', '当前系统不允许访问剪贴板')
+      notify('error', translate('logs', '复制失败'), translate('logs', '当前系统不允许访问剪贴板'))
     }
   }, [filtered, notify])
 
@@ -325,16 +359,20 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
   const hasFilter = query.trim().length > 0 || levelFilter !== 'all'
   // Keep the header badge width stable: the refresh button carries the
   // “刷新中…” state while the countdown keeps ticking down to the next poll.
-  const refreshBadge = live ? `自动刷新 · ${countdown}s` : '自动刷新已暂停'
-  const errorHint = error ? '读取失败，请看下方提示' : counts.error > 0 ? '红色行需要优先关注' : '没有错误日志'
+  const refreshBadge = live ? t('自动刷新 · {s}s', { s: countdown }) : t('自动刷新已暂停')
+  const errorHint = error
+    ? t('读取失败，请看下方提示')
+    : counts.error > 0
+      ? t('红色行需要优先关注')
+      : t('没有错误日志')
 
   return (
     <div className="pb-page pb-page-logs">
       <PageHeader
         eyebrow="LOGS"
-        title="连接日志"
+        title={t('连接日志')}
         icon="file-text"
-        description="查看代理核心与桌面引擎的实时日志。记录仅保存在本机内存中。"
+        description={t('查看代理核心与桌面引擎的实时日志。记录仅保存在本机内存中。')}
         actions={
           <>
             <Badge tone={live ? 'good' : 'neutral'} dot>
@@ -344,33 +382,37 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
               icon="refresh-cw"
               onClick={() => void load(true)}
               disabled={loading}
-              title="立即读取最新日志"
+              title={t('立即读取最新日志')}
             >
-              {loading ? '刷新中…' : '刷新'}
+              {loading ? t('刷新中…') : t('刷新')}
             </ActionButton>
             <ActionButton
               icon={live ? 'pause' : 'play'}
               onClick={() => setLive((value) => !value)}
-              title={live ? '暂停自动刷新（当前日志保留在屏幕上）' : '继续每 3 秒自动刷新'}
+              title={live ? t('暂停自动刷新（当前日志保留在屏幕上）') : t('继续每 3 秒自动刷新')}
             >
-              {live ? '暂停刷新' : '继续刷新'}
+              {live ? t('暂停刷新') : t('继续刷新')}
             </ActionButton>
             <ActionButton
               icon="copy"
               onClick={() => void copyAll()}
               disabled={!hasLogs}
-              title={hasLogs ? `复制全部 ${logs.length} 行日志（不含行号）` : '暂无日志可复制'}
+              title={
+                hasLogs
+                  ? t('复制全部 {n} 行日志（不含行号）', { n: logs.length })
+                  : t('暂无日志可复制')
+              }
             >
-              复制全部
+              {t('复制全部')}
             </ActionButton>
             {onOpenTraffic && (
               <ActionButton
                 icon="chart-no-axes-combined"
                 variant="primary"
                 onClick={onOpenTraffic}
-                title="前往查看实时吞吐与按日流量历史"
+                title={t('前往查看实时吞吐与按日流量历史')}
               >
-                查看流量统计
+                {t('查看流量统计')}
               </ActionButton>
             )}
           </>
@@ -380,33 +422,36 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
       <div className="pb-stat-row">
         <MiniStat
           icon="terminal"
-          label="日志行数"
+          label={t('日志行数')}
           value={logs.length}
-          hint={`环形缓冲 · 最多 ${LOG_LIMIT} 行`}
+          hint={t('环形缓冲 · 最多 {n} 行', { n: LOG_LIMIT })}
         />
         <MiniStat
           icon="circle-alert"
-          label="错误"
+          label={t('错误')}
           value={counts.error}
           hint={errorHint}
           tone={counts.error > 0 || error ? 'warn' : 'good'}
         />
         <MiniStat
           icon="activity"
-          label="警告 / 信息"
+          label={t('警告 / 信息')}
           value={`${counts.warn} / ${counts.info}`}
-          hint={`调试 ${counts.debug} 行 · 筛选后 ${filtered.length} 行`}
+          hint={t('调试 {debug} 行 · 筛选后 {shown} 行', {
+            debug: counts.debug,
+            shown: filtered.length,
+          })}
         />
         <MiniStat
           icon="refresh-cw"
-          label="自动刷新"
-          value={live ? '每 3 秒' : '已暂停'}
+          label={t('自动刷新')}
+          value={live ? t('每 3 秒') : t('已暂停')}
           hint={
             live
               ? loading
-                ? `正在拉取最新日志 · 已刷新 ${fetchCount} 次`
-                : `${countdown}s 后拉取 · 已刷新 ${fetchCount} 次`
-              : `已刷新 ${fetchCount} 次 · 点击继续恢复`
+                ? `${t('正在拉取最新日志')} · ${t('已刷新 {n} 次', { n: fetchCount })}`
+                : `${t('{s}s 后拉取', { s: countdown })} · ${t('已刷新 {n} 次', { n: fetchCount })}`
+              : `${t('已刷新 {n} 次', { n: fetchCount })} · ${t('点击继续恢复')}`
           }
           tone="accent"
         />
@@ -416,8 +461,8 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
         <Section
           className="pb-logs-main"
           icon="terminal"
-          title="核心日志"
-          description={`本机核心与桌面引擎的 stdout / stderr · 内存环形缓冲约 ${LOG_LIMIT} 行`}
+          title={t('核心日志')}
+          description={t('本机核心与桌面引擎的 stdout / stderr · 内存环形缓冲约 {n} 行', { n: LOG_LIMIT })}
         >
           {hasLogs && (
             <div className="pb-log-toolbar">
@@ -433,16 +478,21 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
                       updateQuery('')
                     }
                   }}
-                  placeholder="搜索日志关键词…"
-                  aria-label="搜索日志"
+                  placeholder={t('搜索日志关键词…')}
+                  aria-label={t('搜索日志')}
                 />
                 {query && (
-                  <button type="button" onClick={() => updateQuery('')} title="清空搜索" aria-label="清空搜索">
+                  <button
+                    type="button"
+                    onClick={() => updateQuery('')}
+                    title={t('清空搜索')}
+                    aria-label={t('清空搜索')}
+                  >
                     <Icon name="x" size={14} />
                   </button>
                 )}
               </div>
-              <div className="pb-tabs pb-tabs-small pb-log-levels" role="tablist" aria-label="日志级别">
+              <div className="pb-tabs pb-tabs-small pb-log-levels" role="tablist" aria-label={t('日志级别')}>
                 {LEVEL_FILTERS.map((item) => (
                   <button
                     key={item.value}
@@ -452,24 +502,24 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
                     className={levelFilter === item.value ? 'is-active' : ''}
                     onClick={() => selectLevel(item.value)}
                   >
-                    {item.label}
+                    {t(item.label)}
                   </button>
                 ))}
               </div>
               <span className="pb-log-count" aria-live="polite">
                 {hasFilter ? (
                   <>
-                    显示 <b>{filtered.length}</b> / {logs.length} 行
+                    {t('显示')} <b>{filtered.length}</b> / {logs.length} {t('行')}
                   </>
                 ) : (
-                  <>共 {logs.length} 行</>
+                  <>{t('共 {n} 行', { n: logs.length })}</>
                 )}
               </span>
             </div>
           )}
 
           {loading && !hasLogs && !error ? (
-            <div className="pb-log-box pb-log-skeleton" role="status" aria-label="正在读取本机日志">
+            <div className="pb-log-box pb-log-skeleton" role="status" aria-label={t('正在读取本机日志')}>
               {Array.from({ length: 7 }, (_, index) => (
                 <i key={index} className="pb-log-skel-line" style={{ width: `${[86, 62, 93, 48, 74, 58, 81][index]}%` }} />
               ))}
@@ -477,27 +527,27 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
           ) : error && !hasLogs ? (
             <EmptyBlock
               icon="circle-alert"
-              title="读取连接日志失败"
-              description={error}
+              title={t('读取连接日志失败')}
+              description={t(error)}
               action={
                 <ActionButton icon="refresh-cw" onClick={() => void load(true)} disabled={loading}>
-                  {loading ? '重试中…' : '重试'}
+                  {loading ? t('重试中…') : t('重试')}
                 </ActionButton>
               }
             />
           ) : !hasLogs ? (
             <EmptyBlock
               icon="terminal"
-              title="暂无日志"
+              title={t('暂无日志')}
               description={
                 isConnected
-                  ? '本机核心已连接，暂时还没有日志输出；有新输出时会自动显示在这里。'
-                  : '连接后核心日志会显示在这里。'
+                  ? t('本机核心已连接，暂时还没有日志输出；有新输出时会自动显示在这里。')
+                  : t('连接后核心日志会显示在这里。')
               }
               action={
                 !isConnected ? (
                   <ActionButton icon="refresh-cw" onClick={refreshConnection}>
-                    刷新连接状态
+                    {t('刷新连接状态')}
                   </ActionButton>
                 ) : undefined
               }
@@ -508,11 +558,12 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
                 <div className="pb-log-error-banner" role="alert">
                   <Icon name="circle-alert" size={15} />
                   <span>
-                    <strong>刷新失败，当前显示的是上次读取的日志。</strong>
-                    {error}
+                    <strong>{t('刷新失败，当前显示的是上次读取的日志。')}</strong>
+                    {isEn ? ' ' : ''}
+                    {t(error)}
                   </span>
                   <button type="button" className="pb-log-retry" onClick={() => void load(true)} disabled={loading}>
-                    {loading ? '重试中…' : '重试'}
+                    {loading ? t('重试中…') : t('重试')}
                   </button>
                 </div>
               )}
@@ -522,10 +573,10 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
                   <span className="pb-log-nomatch-icon">
                     <Icon name="list-filter" size={22} />
                   </span>
-                  <strong>没有匹配的日志</strong>
-                  <p>当前关键词或级别下没有结果，换个关键词或放宽级别再试试。</p>
+                  <strong>{t('没有匹配的日志')}</strong>
+                  <p>{t('当前关键词或级别下没有结果，换个关键词或放宽级别再试试。')}</p>
                   <button type="button" className="pb-log-clear" onClick={clearFilters}>
-                    <Icon name="rotate-ccw" size={13} /> 清空筛选
+                    <Icon name="rotate-ccw" size={13} /> {t('清空筛选')}
                   </button>
                 </div>
               ) : (
@@ -537,7 +588,7 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
                     tabIndex={0}
                     role="log"
                     aria-live="off"
-                    aria-label="本机核心日志"
+                    aria-label={t('本机核心日志')}
                   >
                     {filtered.map((entry) => (
                       <div
@@ -552,23 +603,28 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
                     ))}
                   </div>
                   {!atBottom && (
-                    <button type="button" className="pb-log-jump" onClick={jumpToLatest} title="滚动到最新日志">
-                      <Icon name="arrow-down" size={13} /> 跳到最新
+                    <button
+                      type="button"
+                      className="pb-log-jump"
+                      onClick={jumpToLatest}
+                      title={t('滚动到最新日志')}
+                    >
+                      <Icon name="arrow-down" size={13} /> {t('跳到最新')}
                     </button>
                   )}
                 </div>
               )}
 
               <div className="pb-log-foot">
-                <span>上次刷新 {lastUpdated ? formatClock(lastUpdated) : '—'}</span>
+                <span>{t('上次刷新 {time}', { time: lastUpdated ? formatClock(lastUpdated) : '—' })}</span>
                 <span className="pb-log-foot-sep" aria-hidden="true">
                   ·
                 </span>
-                <span>已刷新 {fetchCount} 次</span>
+                <span>{t('已刷新 {n} 次', { n: fetchCount })}</span>
                 {hasFilter && (
                   <span className="pb-log-foot-actions">
                     <button type="button" className="pb-inline-link" onClick={clearFilters}>
-                      清空筛选
+                      {t('清空筛选')}
                     </button>
                     <button
                       type="button"
@@ -576,7 +632,7 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
                       onClick={() => void copyVisible()}
                       disabled={filtered.length === 0}
                     >
-                      复制筛选结果
+                      {t('复制筛选结果')}
                     </button>
                   </span>
                 )}
@@ -588,33 +644,38 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
         <Section
           className="pb-logs-side"
           icon="clock-3"
-          title="最近操作"
-          description="本机桌面端里最近发生的连接、切换与设置操作。"
-          actions={<Badge tone="neutral">最近 {recentActivities.length} 条</Badge>}
+          title={t('最近操作')}
+          description={t('本机桌面端里最近发生的连接、切换与设置操作。')}
+          actions={<Badge tone="neutral">{t('最近 {n} 条', { n: recentActivities.length })}</Badge>}
         >
           {recentActivities.length === 0 ? (
             <EmptyBlock
               icon="clock-3"
-              title="暂无操作记录"
-              description="连接、断开、切换节点或修改设置后，这里会记下刚才做了什么。"
+              title={t('暂无操作记录')}
+              description={t('连接、断开、切换节点或修改设置后，这里会记下刚才做了什么。')}
             />
           ) : (
-            <div className="pb-activity-list" role="list" aria-label="最近操作">
+            <div className="pb-activity-list" role="list" aria-label={t('最近操作')}>
               {recentActivities.map((item) => (
                 <div key={item.id} className={cn('pb-activity-row', `pb-activity-${item.kind}`)} role="listitem">
                   <span className="pb-activity-dot" aria-hidden="true" />
-                  <span className="pb-activity-time" title={new Date(item.at).toLocaleString('zh-CN')}>
+                  <span
+                    className="pb-activity-time"
+                    title={new Date(item.at).toLocaleString(isEn ? 'en-US' : 'zh-CN')}
+                  >
                     {formatClock(item.at)}
                   </span>
-                  <Badge tone={ACTIVITY_TONES[item.kind] ?? 'neutral'}>{ACTIVITY_LABELS[item.kind] ?? '信息'}</Badge>
-                  <span className="pb-activity-text">{item.text}</span>
+                  <Badge tone={ACTIVITY_TONES[item.kind] ?? 'neutral'}>
+                    {t(ACTIVITY_LABELS[item.kind] ?? '信息')}
+                  </Badge>
+                  <span className="pb-activity-text">{activityText(item.text, t)}</span>
                 </div>
               ))}
             </div>
           )}
           <p className="pb-logs-side-note">
             <Icon name="shield-check" size={13} />
-            <span>仅记录本次运行的本机操作，不会发送到网络；重启应用后清空。</span>
+            <span>{t('仅记录本次运行的本机操作，不会发送到网络；重启应用后清空。')}</span>
           </p>
         </Section>
       </div>
@@ -622,7 +683,10 @@ export function LogsPage({ onOpenTraffic }: { onOpenTraffic?: () => void }) {
       <div className="pb-footnote">
         <Icon name="info" size={14} />
         <span>
-          日志由本机核心与桌面引擎写入内存环形缓冲（约最近 {LOG_LIMIT} 行），不落盘、不做文件管理，重启应用后清空；内容可能包含节点地址与连接信息，分享或反馈前请留意脱敏。
+          {t(
+            '日志由本机核心与桌面引擎写入内存环形缓冲（约最近 {n} 行），不落盘、不做文件管理，重启应用后清空；内容可能包含节点地址与连接信息，分享或反馈前请留意脱敏。',
+            { n: LOG_LIMIT },
+          )}
         </span>
       </div>
     </div>

@@ -3,6 +3,7 @@ const path=require('node:path')
 const routes=new Set(['nodes','tools','logs','rules','traffic','advanced','settings','overview'])
 const actions=new Set(['follow','system','tun','refresh','testAll','open','hide','address','terminal'])
 function valid(action,value){
+ if(action==='language')return value==='zh'||value==='en'
  if(actions.has(action))return value==null
  if(action==='power')return value==='connect'||value==='disconnect'
  if(action==='mode')return ['rule','global','direct'].includes(value)
@@ -49,6 +50,7 @@ function createQuick({state,showMainWindow,baseWebPreferences,logWarn}){
   if(!w||w.isDestroyed()||w.webContents.isDestroyed()||w.webContents.getURL().split('#')[0]!==state.rendererUrl?.split('#')[0])return false
   w.webContents.send(key,data);return true
  }
+ function setLanguage(lang){send(win,'quick:language',lang==='en'?'en':'zh')}
  function inform(visible){send(state.mainWindow,'quick:visible',visible)}
  function hide(){
   wanted=false;inform(false)
@@ -65,8 +67,8 @@ function createQuick({state,showMainWindow,baseWebPreferences,logWarn}){
  function setup(){
   const panel=new BrowserWindow({roundedCorners:true,visualEffectState:'active',width:PANEL_WIDTH,height:PANEL_HEIGHT,show:false,frame:false,resizable:false,transparent:true,
     minimizable:false,maximizable:false,fullscreenable:false,alwaysOnTop:true,skipTaskbar:true,hasShadow:true,
-    backgroundColor:'#00000000',title:'P-BOX 快捷面板',webPreferences:baseWebPreferences({
-      partition:'pbox-quick',preload:path.join(__dirname,'quick-preload.cjs'),devTools:false})})
+    backgroundColor:'#00000000',title:state.language==='en'?'P-BOX Quick Panel':'P-BOX 快捷面板',webPreferences:baseWebPreferences({
+      partition:'pbox-quick',additionalArguments:['--pbox-panel-lang='+(state.language==='en'?'en':'zh')],preload:path.join(__dirname,'quick-preload.cjs'),devTools:false})})
   win=panel;loading=true
   panel.setMenu(null)
   let material=applyMaterial(panel,nativeTheme)
@@ -88,7 +90,7 @@ function createQuick({state,showMainWindow,baseWebPreferences,logWarn}){
   panel.on('close',e=>{if(!state.isQuitting){e.preventDefault();hide()}})
   panel.on('closed',()=>{if(win===panel){win=null;loading=false;wanted=false;inform(false)}})
   wc.on('render-process-gone',()=>{if(!panel.isDestroyed())panel.destroy()})
-  wc.on('did-finish-load',()=>{loading=false;if(wanted&&panel===win)show()})
+  wc.on('did-finish-load',()=>{loading=false;setLanguage(state.language);if(wanted&&panel===win)show()})
   panel.loadURL(state.rendererUrl).catch(()=>{if(!panel.isDestroyed())panel.destroy();showMainWindow()})
  }
  function show(){
@@ -126,6 +128,7 @@ function createQuick({state,showMainWindow,baseWebPreferences,logWarn}){
  ipcMain.on('quick:done',(e,id,result)=>{if(trusted(e,state.mainWindow)&&request?.id===id)finish(result===true)})
  ipcMain.handle('quick:action',(e,action,value)=>{
   if(!trusted(e,win)||!wanted||!valid(action,value))return false
+  if(action==='language')return send(state.mainWindow,'quick:command',{action,value})
   if(action==='hide'){hide();return true}
   if(action==='open'){hide();showMainWindow();return true}
   if(action==='address'||action==='terminal'){
@@ -143,6 +146,6 @@ function createQuick({state,showMainWindow,baseWebPreferences,logWarn}){
  })
  const reposition=()=>{if(wanted)place()}
  screen.on('display-metrics-changed',reposition);screen.on('display-removed',reposition)
- return {toggle,hide,destroy(){finish(false);if(win&&!win.isDestroyed())win.destroy()}}
+ return {toggle,hide,setLanguage,destroy(){finish(false);if(win&&!win.isDestroyed())win.destroy()}}
 }
 module.exports={createQuick,applyMaterial,valid,placement,proxyText}

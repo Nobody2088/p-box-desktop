@@ -4,6 +4,7 @@ import { Icon } from '../art'
 import { api } from '../lib/api'
 import type { RouteGroupView, RouteGroupsResponse, RulesetStatus } from '../lib/types'
 import { usePbox } from '../lib/usePbox'
+import { useI18n } from '../i18n'
 import { EmptyBlock, PageHeader } from '../components/Page'
 import { Segmented } from '../components/controls'
 import { GroupCard } from '../components/routing/GroupCard'
@@ -20,6 +21,7 @@ import {
   type RulesTab,
 } from '../components/routing/shared'
 import '../styles/pages-rules.css'
+import '../styles/i18n-rules-tabs.css'
 
 type GroupFilter = 'all' | 'enabled' | 'disabled' | 'proxy' | 'direct' | 'block'
 
@@ -55,6 +57,7 @@ function errMsg(err: unknown): string {
 
 export function RulesPage() {
   const { status, busy, nodes, notify, setMode, isConnected, currentNodeName } = usePbox()
+  const { t, isEn } = useI18n('rules-tabs')
 
   /* ── data ────────────────────────────────────────────────────────────── */
   const [data, setData] = useState<RouteGroupsResponse | null>(null)
@@ -121,12 +124,12 @@ export function RulesPage() {
       } catch (err) {
         const msg = errMsg(err)
         setGroupsError(msg)
-        if (quiet && !opts.silentError) notify('error', '刷新分流分组失败', msg)
+        if (quiet && !opts.silentError) notify('error', t('刷新分流分组失败'), t(msg))
       } finally {
         if (!quiet) setGroupsLoading(false)
       }
     },
-    [notify],
+    [notify, t],
   )
 
   const loadRulesets = useCallback(
@@ -145,12 +148,12 @@ export function RulesPage() {
       } catch (err) {
         const msg = errMsg(err)
         setRulesetsError(msg)
-        if (quiet) notify('error', '刷新规则集状态失败', msg)
+        if (quiet) notify('error', t('刷新规则集状态失败'), t(msg))
       } finally {
         if (!quiet) setRulesetsLoading(false)
       }
     },
-    [notify],
+    [notify, t],
   )
 
   useEffect(() => {
@@ -164,14 +167,22 @@ export function RulesPage() {
     (s: RulesetStatus) => {
       const failed = s.lastResult?.failed?.length ?? 0
       if (failed > 0) {
-        notify('info', '规则集更新完成，部分失败', `${failed} 个规则集更新失败，可在结果摘要中重试`)
+        notify(
+          'info',
+          t('规则集更新完成，部分失败'),
+          t('{n} 个规则集更新失败，可在结果摘要中重试', { n: failed }),
+        )
       } else if (s.lastResult) {
-        notify('success', '规则集更新完成', `本次 ${s.lastResult.success}/${s.lastResult.total} 成功`)
+        notify(
+          'success',
+          t('规则集更新完成'),
+          t('本次 {ok}/{total} 成功', { ok: s.lastResult.success, total: s.lastResult.total }),
+        )
       }
       // Rule-set contents might have changed what groups reference; refresh quietly.
       void loadGroups({ quiet: true, silentError: true })
     },
-    [notify, loadGroups],
+    [notify, loadGroups, t],
   )
   const announceRef = useRef(announceRulesetDone)
   announceRef.current = announceRulesetDone
@@ -250,7 +261,7 @@ export function RulesPage() {
       if (!s.updating) announceRef.current(s)
     } catch (err) {
       const msg = errMsg(err)
-      notify('error', '启动规则集更新失败', msg)
+      notify('error', t('启动规则集更新失败'), t(msg))
     } finally {
       setRulesetAction(null)
     }
@@ -268,7 +279,7 @@ export function RulesPage() {
       if (!s.updating) announceRef.current(s)
     } catch (err) {
       const msg = errMsg(err)
-      notify('error', '启动规则集更新失败', msg)
+      notify('error', t('启动规则集更新失败'), t(msg))
       // A 404 (missing tag) means our list is stale; quietly re-sync.
       void loadRulesets({ quiet: true })
     } finally {
@@ -289,9 +300,15 @@ export function RulesPage() {
     try {
       const res = await api.updateRouteGroup(group.id, { enabled: !group.enabled })
       setData(res)
-      notify('success', group.enabled ? '分组已停用' : '分组已启用', group.enabled ? `「${group.name}」不再参与匹配` : `「${group.name}」已参与匹配`)
+      notify(
+        'success',
+        group.enabled ? t('分组已停用') : t('分组已启用'),
+        group.enabled
+          ? t('「{name}」不再参与匹配', { name: t(group.name) })
+          : t('「{name}」已参与匹配', { name: t(group.name) }),
+      )
     } catch (err) {
-      notify('error', '更新分组状态失败', errMsg(err))
+      notify('error', t('更新分组状态失败'), t(errMsg(err)))
       void loadGroups({ quiet: true, silentError: true })
     } finally {
       setGroupPending(null)
@@ -305,7 +322,7 @@ export function RulesPage() {
       setData(res)
     } catch (err) {
       setData((prev) => (prev ? { ...prev, groups: previous } : prev))
-      notify('error', '调整分组顺序失败', errMsg(err))
+      notify('error', t('调整分组顺序失败'), t(errMsg(err)))
       void loadGroups({ quiet: true, silentError: true })
     } finally {
       setGroupPending(null)
@@ -396,11 +413,11 @@ export function RulesPage() {
       setData(res)
       setDeleteTarget(null)
       if (highlightId === target.id) setHighlightId(null)
-      notify('success', '分组已删除', `「${target.name}」已从分流列表移除`)
+      notify('success', t('分组已删除'), t('「{name}」已从分流列表移除', { name: t(target.name) }))
     } catch (err) {
       const msg = errMsg(err)
       setDeleteError(msg)
-      notify('error', '删除分组失败', msg)
+      notify('error', t('删除分组失败'), t(msg))
     } finally {
       setGroupPending(null)
     }
@@ -424,11 +441,11 @@ export function RulesPage() {
       setSearch('')
       setFilter('all')
       setHighlightId(null)
-      notify('success', '已恢复默认分组', '内置分流分组与顺序已重新载入')
+      notify('success', t('已恢复默认分组'), t('内置分流分组与顺序已重新载入'))
     } catch (err) {
       const msg = errMsg(err)
       setResetError(msg)
-      notify('error', '恢复默认分组失败', msg)
+      notify('error', t('恢复默认分组失败'), t(msg))
     } finally {
       setGroupPending(null)
     }
@@ -492,11 +509,11 @@ export function RulesPage() {
 
   const modeNote =
     modeValue === 'rule'
-      ? '按「自定义规则 → 分组顺序 → 主代理」依次匹配，命中即停，未命中走主代理。'
+      ? t('按「自定义规则 → 分组顺序 → 主代理」依次匹配，命中即停，未命中走主代理。')
       : modeValue === 'global'
-        ? '全局模式：所有流量都经当前节点发出，下方分组规则不会生效。'
-        : '直连模式：不经过代理节点，分组规则与节点绑定不会生效。'
-  const modeShort = modeValue === 'rule' ? '规则' : modeValue === 'global' ? '全局' : '直连'
+        ? t('全局模式：所有流量都经当前节点发出，下方分组规则不会生效。')
+        : t('直连模式：不经过代理节点，分组规则与节点绑定不会生效。')
+  const modeShort = modeValue === 'rule' ? t('规则') : modeValue === 'global' ? t('全局') : t('直连')
 
   const lastUpdateValue = ruleset?.lastUpdate || ruleset?.lastResult?.at || null
 
@@ -544,7 +561,7 @@ export function RulesPage() {
   /* ── render helpers ──────────────────────────────────────────────────── */
   const renderGroupsSkeleton = () => (
     <div className="pb-rg-skelwrap" role="status" aria-live="polite">
-      <span className="sr-only">正在读取分流分组…</span>
+      <span className="sr-only">{t('正在读取分流分组…')}</span>
       <div className="pb-rg-skel-toolbar" aria-hidden="true">
         <span className="pb-rg-skel pb-rg-skel-search" />
         <span className="pb-rg-skel pb-rg-skel-chip" />
@@ -563,7 +580,7 @@ export function RulesPage() {
         </div>
       ))}
       <div className="pb-rg-skelhint" aria-hidden="true">
-        <span className="pb-rules-spin" /> 正在同步分组、节点绑定与规则集…
+        <span className="pb-rules-spin" /> {t('正在同步分组、节点绑定与规则集…')}
       </div>
     </div>
   )
@@ -573,10 +590,10 @@ export function RulesPage() {
       <span className="pb-rules-erroricon" aria-hidden="true">
         <Icon name="circle-alert" size={24} />
       </span>
-      <strong>读取分流分组失败</strong>
-      <p>{groupsError || '分流分组接口暂时没有返回数据，请稍后重试。'}</p>
+      <strong>{t('读取分流分组失败')}</strong>
+      <p>{t(groupsError || '分流分组接口暂时没有返回数据，请稍后重试。')}</p>
       <button id="pb-rules-groups-retry" type="button" className="pb-btn pb-btn-primary no-drag" onClick={() => void loadGroups()}>
-        <Icon name="refresh-cw" size={15} /> 重试
+        <Icon name="refresh-cw" size={15} /> {t('重试')}
       </button>
     </div>
   )
@@ -599,18 +616,18 @@ export function RulesPage() {
                 id="pb-rules-search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="搜索分组、节点或规则集…"
-                aria-label="搜索分流分组"
+                placeholder={t('搜索分组、节点或规则集…')}
+                aria-label={t('搜索分流分组')}
                 autoComplete="off"
                 spellCheck={false}
               />
               {search && (
-                <button type="button" aria-label="清空分组搜索" title="清空搜索" onClick={() => setSearch('')}>
+                <button type="button" aria-label={t('清空分组搜索')} title={t('清空搜索')} onClick={() => setSearch('')}>
                   <Icon name="x" size={13} />
                 </button>
               )}
             </div>
-            <div className="pb-rg-filters" role="group" aria-label="筛选分流分组">
+            <div className="pb-rg-filters" role="group" aria-label={t('筛选分流分组')}>
               {FILTERS.map((f) => (
                 <button
                   key={f.value}
@@ -620,22 +637,22 @@ export function RulesPage() {
                   aria-pressed={filter === f.value}
                   onClick={() => setFilter(f.value)}
                 >
-                  {f.label}
+                  {t(f.label)}
                   <span aria-hidden="true">{filterCounts[f.value]}</span>
                 </button>
               ))}
             </div>
             <span className="pb-rg-toolbarmeta" aria-live="polite">
-              显示 <b>{filteredGroups.length}</b> / {groups.length} 个分组
+              {t('显示')} <b>{filteredGroups.length}</b> / {groups.length} {t('个分组', { n: groups.length })}
             </span>
           </div>
 
           {groupsError && (
             <div className="pb-rules-inlineerror" role="alert">
               <Icon name="circle-alert" size={15} />
-              <span>刷新分流分组失败：{groupsError}</span>
+              <span>{t('刷新分流分组失败：{err}', { err: t(groupsError) })}</span>
               <button type="button" className="pb-btn pb-btn-ghost" onClick={() => void loadGroups({ quiet: true })}>
-                重试
+                {t('重试')}
               </button>
             </div>
           )}
@@ -644,8 +661,8 @@ export function RulesPage() {
             <div className="pb-rg-emptywrap pb-card">
               <EmptyBlock
                 icon="route"
-                title="还没有分流分组"
-                description="分流分组决定不同流量走哪个节点、是否直连或拦截。可以新建一个分组，或者恢复内置预设重新开始。"
+                title={t('还没有分流分组')}
+                description={t('分流分组决定不同流量走哪个节点、是否直连或拦截。可以新建一个分组，或者恢复内置预设重新开始。')}
                 action={
                   <div className="pb-rg-emptyactions">
                     <button
@@ -655,7 +672,7 @@ export function RulesPage() {
                       onClick={openCreate}
                       disabled={!!groupPending}
                     >
-                      <Icon name="plus" size={15} /> 新增分组
+                      <Icon name="plus" size={15} /> {t('新增分组')}
                     </button>
                     <button
                       type="button"
@@ -663,7 +680,7 @@ export function RulesPage() {
                       onClick={openReset}
                       disabled={!!groupPending}
                     >
-                      <Icon name="rotate-ccw" size={15} /> 恢复默认
+                      <Icon name="rotate-ccw" size={15} /> {t('恢复默认')}
                     </button>
                   </div>
                 }
@@ -673,11 +690,11 @@ export function RulesPage() {
             <div className="pb-rg-emptywrap pb-card">
               <EmptyBlock
                 icon="search"
-                title="没有匹配的分组"
+                title={t('没有匹配的分组')}
                 description={
                   search
-                    ? `没有名称、节点或规则集包含「${search}」的分组，换个关键词，或者清除筛选条件。`
-                    : '当前筛选条件下没有分组，试试切换到「全部」。'
+                    ? t('没有名称、节点或规则集包含「{query}」的分组，换个关键词，或者清除筛选条件。', { query: search })
+                    : t('当前筛选条件下没有分组，试试切换到「全部」。')
                 }
                 action={
                   <button
@@ -689,7 +706,7 @@ export function RulesPage() {
                       setFilter('all')
                     }}
                   >
-                    <Icon name="x" size={14} /> 清除筛选
+                    <Icon name="x" size={14} /> {t('清除筛选')}
                   </button>
                 }
               />
@@ -723,10 +740,10 @@ export function RulesPage() {
 
           <div className="pb-rg-listfoot">
             <span>
-              <Icon name="info" size={13} /> 分组按列表从上到下依次匹配；拖拽左侧手柄或使用 ↑ ↓ 按钮调整顺序。连接中修改会自动重载核心。
+              <Icon name="info" size={13} /> {t('分组按列表从上到下依次匹配；拖拽左侧手柄或使用 ↑ ↓ 按钮调整顺序。连接中修改会自动重载核心。')}
             </span>
             <span className="pb-rg-listfoot-count">
-              {enabledCount} 个启用 · {groups.length - enabledCount} 个停用
+              {t('{on} 个启用 · {off} 个停用', { on: enabledCount, off: groups.length - enabledCount })}
             </span>
           </div>
         </>
@@ -739,8 +756,8 @@ export function RulesPage() {
       <PageHeader
         eyebrow="ROUTING"
         icon="route"
-        title="分流规则"
-        description="先匹配自定义规则，再按分组顺序匹配，最后使用主代理默认出口。连接中修改会自动重载核心；分组可绑定节点并组合故障转移、自动测速与负载均衡。"
+        title={t('分流规则')}
+        description={t('先匹配自定义规则，再按分组顺序匹配，最后使用主代理默认出口。连接中修改会自动重载核心；分组可绑定节点并组合故障转移、自动测速与负载均衡。')}
         actions={
           <>
             <button
@@ -748,17 +765,17 @@ export function RulesPage() {
               type="button"
               className="pb-btn pb-btn-ghost pb-rules-resetbtn no-drag"
               onClick={openReset}
-              title="恢复默认分流分组"
+              title={t('恢复默认分流分组')}
               disabled={!data || groupsLoading || groupPending !== null}
             >
-              <Icon name="rotate-ccw" size={15} /> 恢复默认
+              <Icon name="rotate-ccw" size={15} /> {t('恢复默认')}
             </button>
             <button
               id="pb-rules-refresh"
               type="button"
               className="pb-btn pb-btn-ghost no-drag"
               onClick={() => void refreshAll()}
-              title="刷新分组与规则集状态"
+              title={t('刷新分组与规则集状态')}
               disabled={refreshing || (groupsLoading && !data) || (rulesetsLoading && !ruleset) || groupPending !== null}
             >
               {refreshing || (groupsLoading && !data) ? (
@@ -766,7 +783,7 @@ export function RulesPage() {
               ) : (
                 <Icon name="refresh-cw" size={15} />
               )}
-              刷新
+              {t('刷新')}
             </button>
             <button
               id="pb-rules-add-group"
@@ -775,28 +792,28 @@ export function RulesPage() {
               onClick={openCreate}
               disabled={groupPending !== null}
             >
-              <Icon name="plus" size={15} /> 新增分组
+              <Icon name="plus" size={15} /> {t('新增分组')}
             </button>
           </>
         }
       />
 
       {/* ── orchestration hero ─────────────────────────────────────────── */}
-      <section className="pb-rules-hero" aria-label="分流编排概览">
+      <section className="pb-rules-hero" aria-label={t('分流编排概览')}>
         <div className="pb-rh-head">
           <div className="pb-rh-modeblock">
             <span className="pb-rh-kicker">
-              <Icon name="shuffle" size={13} /> 匹配模式
+              <Icon name="shuffle" size={13} /> {t('匹配模式')}
             </span>
             <Segmented
               options={[
-                { value: 'rule', label: '规则' },
-                { value: 'global', label: '全局' },
-                { value: 'direct', label: '直连' },
+                { value: 'rule', label: t('规则') },
+                { value: 'global', label: t('全局') },
+                { value: 'direct', label: t('直连') },
               ]}
               value={modeValue}
               onChange={(v) => changeMode(v)}
-              ariaLabel="代理模式"
+              ariaLabel={t('代理模式')}
               disabled={!!busy}
             />
             <p className="pb-rh-modenote">{modeNote}</p>
@@ -805,23 +822,23 @@ export function RulesPage() {
             <div className="pb-rh-connrow">
               <span className={`pb-rh-conn${isConnected ? ' is-on' : ' is-off'}`}>
                 <i aria-hidden="true" />
-                {isConnected ? '已连接' : '未连接'}
+                {isConnected ? t('已连接') : t('未连接')}
               </span>
               <span className="pb-rh-conntext">
-                {isConnected ? '保存后自动重载核心' : '修改会先保存，连接后生效'}
+                {isConnected ? t('保存后自动重载核心') : t('修改会先保存，连接后生效')}
               </span>
             </div>
             <div className="pb-rh-rulesetline">
               <Icon name="download" size={13} />
               <span>
-                规则集：
+                {t('规则集：')}
                 {ruleset
                   ? lastUpdateValue
-                    ? `${fmtDateTime(lastUpdateValue)} 更新`
-                    : '尚未更新'
+                    ? t('{time} 更新', { time: fmtDateTime(lastUpdateValue) })
+                    : t('尚未更新')
                   : rulesetsError
-                    ? '状态不可用'
-                    : '读取中…'}
+                    ? t('状态不可用')
+                    : t('读取中…')}
               </span>
               {ruleset && (
                 <>
@@ -830,12 +847,12 @@ export function RulesPage() {
                   </span>
                   <span>
                     {ruleset.settings.autoUpdateDays > 0
-                      ? `自动更新 每 ${ruleset.settings.autoUpdateDays} 天`
-                      : '自动更新已关闭'}
+                      ? t('自动更新 每 {n} 天', { n: ruleset.settings.autoUpdateDays })
+                      : t('自动更新已关闭')}
                   </span>
                   {ruleset.updating && (
                     <span className="pb-rh-updating">
-                      <span className="pb-rules-spin" aria-hidden="true" /> 更新中
+                      <span className="pb-rules-spin" aria-hidden="true" /> {t('更新中')}
                     </span>
                   )}
                 </>
@@ -844,21 +861,21 @@ export function RulesPage() {
           </div>
         </div>
 
-        <div className={`pb-rh-flow${modeValue !== 'rule' ? ' is-paused' : ''}`} aria-label="匹配流程">
+        <div className={`pb-rh-flow${modeValue !== 'rule' ? ' is-paused' : ''}`} aria-label={t('匹配流程')}>
           <button
             type="button"
             className="pb-rh-step pb-rh-step-custom"
             onClick={() => setTab('custom')}
-            title="查看自定义规则"
+            title={t('查看自定义规则')}
           >
             <span className="pb-rh-stepicon" aria-hidden="true">
               <Icon name="list-filter" size={15} />
             </span>
             <span className="pb-rh-steptext">
-              <small>先匹配</small>
-              <strong>自定义规则</strong>
+              <small>{t('先匹配')}</small>
+              <strong>{t('自定义规则')}</strong>
             </span>
-            <span className="pb-rh-steptally" aria-label={`${enabledCustomCount} 条启用，共 ${customRules.length} 条`}>
+            <span className="pb-rh-steptally" aria-label={t('{on} 条启用，共 {total} 条', { on: enabledCustomCount, total: customRules.length })}>
               {enabledCustomCount}
               <em>/{customRules.length}</em>
             </span>
@@ -873,20 +890,20 @@ export function RulesPage() {
               <Icon name="layers" size={15} />
             </span>
             <span className="pb-rh-steptext">
-              <small>按顺序匹配</small>
-              <strong>分流分组</strong>
+              <small>{t('按顺序匹配')}</small>
+              <strong>{t('分流分组')}</strong>
             </span>
             <span className="pb-rh-pills">
               {enabledGroups.length === 0 && (
-                <span className="pb-rh-pill is-empty">{groups.length === 0 ? '暂无分组' : '暂无启用分组'}</span>
+                <span className="pb-rh-pill is-empty">{groups.length === 0 ? t('暂无分组') : t('暂无启用分组')}</span>
               )}
               {enabledGroups.slice(0, 3).map((g) => (
-                <span key={g.id} className="pb-rh-pill" title={`${g.name} · 启用`}>
-                  {g.name}
+                <span key={g.id} className="pb-rh-pill" title={t('{name} · 已启用', { name: t(g.name) })}>
+                  {t(g.name)}
                 </span>
               ))}
               {enabledGroups.length > 3 && (
-                <span className="pb-rh-pill is-more" title={enabledGroups.slice(3).map((g) => g.name).join('、')}>
+                <span className="pb-rh-pill is-more" title={enabledGroups.slice(3).map((g) => t(g.name)).join(isEn ? ', ' : '、')}>
                   +{enabledGroups.length - 3}
                 </span>
               )}
@@ -902,37 +919,45 @@ export function RulesPage() {
               <Icon name="arrow-up-right" size={15} />
             </span>
             <span className="pb-rh-steptext">
-              <small>未命中时</small>
-              <strong>主代理</strong>
+              <small>{t('未命中时')}</small>
+              <strong>{t('主代理')}</strong>
             </span>
-            <span className="pb-rh-defaultnode" title={currentNodeName || '尚未选择节点'}>
-              {currentNodeName || '未选择节点'}
+            <span className="pb-rh-defaultnode" title={currentNodeName || t('尚未选择节点')}>
+              {currentNodeName || t('未选择节点')}
             </span>
           </div>
         </div>
 
         {modeValue !== 'rule' && (
           <p className="pb-rh-pausednote">
-            <Icon name="info" size={13} /> 当前为{modeShort}模式，以上分组规则不会生效；切回「规则」模式后按此流程匹配。
+            <Icon name="info" size={13} /> {t('当前为 {mode} 模式，以上分组规则不会生效；切回「规则」模式后按此流程匹配。', { mode: modeShort })}
           </p>
         )}
 
         <div className="pb-rh-meta">
           <div className="pb-rh-counts">
             <span>
-              <b>{enabledCount}</b> 个分组启用
+              <b>{enabledCount}</b> {t('个分组启用', { n: enabledCount })}
             </span>
             <i aria-hidden="true" />
             <span>
-              绑定 <b>{boundNodeCount}</b> 个节点
+              {t('绑定')} <b>{boundNodeCount}</b> {t('个节点', { n: boundNodeCount })}
             </span>
             <i aria-hidden="true" />
             <span>
-              引用 <b>{referencedRulesetCount}</b> 个规则集
+              {t('引用')} <b>{referencedRulesetCount}</b> {t('个规则集', { n: referencedRulesetCount })}
             </span>
             <i aria-hidden="true" />
             <span>
-              自定义规则 <b>{customRules.length}</b> 条
+              {isEn ? (
+                <>
+                  <b>{customRules.length}</b> {t('条自定义规则', { n: customRules.length })}
+                </>
+              ) : (
+                <>
+                  {t('自定义规则')} <b>{customRules.length}</b> 条
+                </>
+              )}
             </span>
           </div>
           <div className="pb-rh-metaright">
@@ -940,26 +965,26 @@ export function RulesPage() {
             {ruleset
               ? ruleset.settings.autoUpdateDays > 0
                 ? ruleset.nextUpdateAt
-                  ? `下次自动检查 ${fmtDateTime(ruleset.nextUpdateAt)}`
-                  : '自动更新已开启 · 等待排期'
-                : '自动更新已关闭 · 仅手动更新'
+                  ? t('下次自动检查 {time}', { time: fmtDateTime(ruleset.nextUpdateAt) })
+                  : t('自动更新已开启 · 等待排期')
+                : t('自动更新已关闭 · 仅手动更新')
               : rulesetsError
-                ? '规则集状态暂不可用'
-                : '正在读取规则集状态…'}
+                ? t('规则集状态暂不可用')
+                : t('正在读取规则集状态…')}
           </div>
         </div>
       </section>
 
       {/* ── tabs ───────────────────────────────────────────────────────── */}
-      <div className="pb-rules-tabs" role="tablist" aria-label="分流规则视图">
-        {TABS.map((t, index) => {
-          const active = tab === t.key
+      <div className="pb-rules-tabs" role="tablist" aria-label={t('分流规则视图')}>
+        {TABS.map((tabDef, index) => {
+          const active = tab === tabDef.key
           const count =
-            t.key === 'groups'
+            tabDef.key === 'groups'
               ? data
                 ? groups.length
                 : '…'
-              : t.key === 'rulesets'
+              : tabDef.key === 'rulesets'
                 ? ruleset
                   ? ruleset.total
                   : rulesetsError
@@ -970,15 +995,15 @@ export function RulesPage() {
                   : '…'
           return (
             <button
-              key={t.key}
-              id={t.id}
+              key={tabDef.key}
+              id={tabDef.id}
               type="button"
               role="tab"
               aria-selected={active}
-              aria-controls={t.panel}
+              aria-controls={tabDef.panel}
               tabIndex={active ? 0 : -1}
               className={`pb-rules-tab${active ? ' is-active' : ''}`}
-              onClick={() => setTab(t.key)}
+              onClick={() => setTab(tabDef.key)}
               onKeyDown={(event) => {
                 let nextIndex = -1
                 if (event.key === 'ArrowRight') nextIndex = (index + 1) % TABS.length
@@ -993,17 +1018,17 @@ export function RulesPage() {
                 }
               }}
             >
-              <Icon name={t.icon} size={16} />
-              <span className="pb-rules-tab-label">{t.label}</span>
+              <Icon name={tabDef.icon} size={16} />
+              <span className="pb-rules-tab-label">{t(tabDef.label)}</span>
               <span className="pb-rules-tabcount" aria-hidden="true">
                 {count}
               </span>
-              {t.key === 'rulesets' && ruleset?.updating && <i className="pb-rules-tablive" aria-hidden="true" />}
+              {tabDef.key === 'rulesets' && ruleset?.updating && <i className="pb-rules-tablive" aria-hidden="true" />}
             </button>
           )
         })}
         <span className="pb-rules-tabhint" aria-hidden="true">
-          <Icon name="shield-check" size={13} /> 规则按顺序命中，首个匹配生效
+          <Icon name="shield-check" size={13} /> {t('规则按顺序命中，首个匹配生效')}
         </span>
       </div>
 
@@ -1043,8 +1068,8 @@ export function RulesPage() {
               <div className="pb-rules-tabloading pb-card" role="status">
                 <span className="pb-rules-spin pb-rules-spin-lg" aria-hidden="true" />
                 <div>
-                  <strong>正在读取自定义规则…</strong>
-                  <p>同步已保存的规则与可用目标分组。</p>
+                  <strong>{t('正在读取自定义规则…')}</strong>
+                  <p>{t('同步已保存的规则与可用目标分组。')}</p>
                 </div>
               </div>
             ) : (
@@ -1052,10 +1077,10 @@ export function RulesPage() {
                 <span className="pb-rules-erroricon" aria-hidden="true">
                   <Icon name="circle-alert" size={24} />
                 </span>
-                <strong>读取自定义规则失败</strong>
-                <p>{groupsError || '分流规则接口暂时没有返回数据，请稍后重试。'}</p>
+                <strong>{t('读取自定义规则失败')}</strong>
+                <p>{t(groupsError || '分流规则接口暂时没有返回数据，请稍后重试。')}</p>
                 <button type="button" className="pb-btn pb-btn-primary no-drag" onClick={() => void loadGroups()}>
-                  <Icon name="refresh-cw" size={15} /> 重试
+                  <Icon name="refresh-cw" size={15} /> {t('重试')}
                 </button>
               </div>
             )}
@@ -1080,23 +1105,27 @@ export function RulesPage() {
 
       {deleteTarget && (
         <ConfirmDialog
-          title={`删除分组「${deleteTarget.name}」？`}
-          description="删除后该分组会立即从分流列表移除，它的规则集绑定与组内规则也会一并移除；如果核心已连接，会自动重载配置。预设分组可以通过「恢复默认」找回。"
+          title={t('删除分组「{name}」？', { name: t(deleteTarget.name) })}
+          description={t('删除后该分组会立即从分流列表移除，它的规则集绑定与组内规则也会一并移除；如果核心已连接，会自动重载配置。预设分组可以通过「恢复默认」找回。')}
           detail={
             <div className="pb-confirm-chips">
               <span className={`pb-confirm-cat pb-confirm-cat-${categoryOf(deleteTarget)}`}>
-                {categoryOf(deleteTarget) === 'proxy' ? '代理分组' : categoryOf(deleteTarget) === 'direct' ? '直连分组' : '拦截分组'}
+                {categoryOf(deleteTarget) === 'proxy'
+                  ? t('代理分组')
+                  : categoryOf(deleteTarget) === 'direct'
+                    ? t('直连分组')
+                    : t('拦截分组')}
               </span>
-              <span>规则集 {deleteTarget.srs?.length || 0} 个</span>
-              <span>组内规则 {deleteTarget.rules?.length || 0} 条</span>
+              <span>{t('规则集 {n} 个', { n: deleteTarget.srs?.length || 0 })}</span>
+              <span>{t('组内规则 {n} 条', { n: deleteTarget.rules?.length || 0 })}</span>
               {categoryOf(deleteTarget) === 'proxy' && (
-                <span>绑定节点 {boundNodeNames(deleteTarget).length} 个</span>
+                <span>{t('绑定节点 {n} 个', { n: boundNodeNames(deleteTarget).length })}</span>
               )}
             </div>
           }
           tone="danger"
-          confirmLabel="删除分组"
-          busyLabel="删除中…"
+          confirmLabel={t('删除分组')}
+          busyLabel={t('删除中…')}
           confirmId="pb-rg-delete-confirm"
           cancelId="pb-rg-delete-cancel"
           busy={deleteBusy}
@@ -1112,18 +1141,18 @@ export function RulesPage() {
 
       {resetOpen && (
         <ConfirmDialog
-          title="恢复默认分组？"
-          description="将用内置预设重置全部分组，包括自定义分组、排序、节点绑定与组内规则；当前修改会被覆盖，此操作不可撤销。"
+          title={t('恢复默认分组？')}
+          description={t('将用内置预设重置全部分组，包括自定义分组、排序、节点绑定与组内规则；当前修改会被覆盖，此操作不可撤销。')}
           detail={
             <div className="pb-confirm-chips">
-              <span>当前 {groups.length} 个分组</span>
-              <span>{groups.filter((g) => g.custom).length} 个自定义分组</span>
-              <span>{enabledCount} 个启用中</span>
+              <span>{t('当前 {n} 个分组', { n: groups.length })}</span>
+              <span>{t('{n} 个自定义分组', { n: groups.filter((g) => g.custom).length })}</span>
+              <span>{t('{n} 个启用中', { n: enabledCount })}</span>
             </div>
           }
           tone="danger"
-          confirmLabel="恢复默认"
-          busyLabel="恢复中…"
+          confirmLabel={t('恢复默认')}
+          busyLabel={t('恢复中…')}
           confirmId="pb-rules-reset-confirm"
           cancelId="pb-rules-reset-cancel"
           busy={resetBusy}

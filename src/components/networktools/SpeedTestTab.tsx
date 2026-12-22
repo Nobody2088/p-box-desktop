@@ -27,6 +27,7 @@ import {
   formatMs,
   formatStamp,
 } from './shared'
+import { localizeBackendText, translate, useI18n } from '../../i18n'
 
 /* ════════════════════════════════════════════════════════════════════════
    网络测速 — 多源双向测速仪表盘
@@ -110,11 +111,14 @@ function speedStat(mbps: unknown): string {
 const mbytesText = (mbps: unknown): string => `${(Math.max(0, num(mbps)) / 8).toFixed(2)} MB/s`
 
 function modeLabel(mode: ToolsSpeedTestMode | string): string {
-  return mode === 'proxy' ? '当前代理' : '直连'
+  return translate('tools-speedtest', mode === 'proxy' ? '当前代理' : '直连')
 }
 
 function sourceLabel(id: ToolsSpeedTestSourceId | string, fallback?: string): string {
-  return SOURCE_LABEL[id as ToolsSpeedTestSourceId] || fallback || id || '测速源'
+  const mapped = SOURCE_LABEL[id as ToolsSpeedTestSourceId]
+  if (mapped) return mapped
+  if (fallback) return translate('tools-speedtest', fallback)
+  return id || translate('tools-speedtest', '测速源')
 }
 
 function sourceIcon(id: ToolsSpeedTestSourceId | string): string {
@@ -122,8 +126,10 @@ function sourceIcon(id: ToolsSpeedTestSourceId | string): string {
 }
 
 function threadsText(result: Pick<ToolsSpeedTestResult, 'source' | 'threads'>): string {
-  if (result.source === 'ookla') return `自动 ${result.threads || 4} 连接`
-  return `${result.threads || 1} 线程`
+  if (result.source === 'ookla') {
+    return translate('tools-speedtest', '自动 {n} 连接', { n: result.threads || 4 })
+  }
+  return translate('tools-speedtest', '{n} 线程', { n: result.threads || 1 })
 }
 
 function prefersReducedMotion(): boolean {
@@ -325,6 +331,7 @@ function SpeedGauge({
   runState: RunState
   label: string
 }) {
+  const { t } = useI18n('tools-speedtest')
   const [display, setDisplay] = useState(0)
   const valueRef = useRef(0)
   const velocityRef = useRef(0)
@@ -390,7 +397,7 @@ function SpeedGauge({
       data-speed={display.toFixed(2)}
       data-status={liveStatus}
       role="img"
-      aria-label={`测速仪表：${parts.value} ${parts.unit}，${label}`}
+      aria-label={t('测速仪表：{value} {unit}，{label}', { value: parts.value, unit: parts.unit, label })}
     >
       <span className="pb-speed-gauge-aura" aria-hidden="true" />
       {live && (
@@ -510,7 +517,7 @@ function SpeedGauge({
       <div className="pb-speed-gauge-center">
         <span className="pb-speed-gauge-kicker">
           <i aria-hidden="true" />
-          实时速率
+          {t('实时速率')}
         </span>
         <div className="pb-speed-gauge-readout">
           <span className="pb-tools-speed-gauge-value">{parts.value}</span>
@@ -536,11 +543,12 @@ function PhaseStepper({
   runState: RunState
   progress: number
 }) {
+  const { t } = useI18n('tools-speedtest')
   const activeIndex = PHASE_INDEX[phase] ?? -1
   const pct = clamp(progress, 0, 100)
 
   return (
-    <ol className="pb-speed-steps" aria-label="测速阶段">
+    <ol className="pb-speed-steps" aria-label={t('测速阶段')}>
       {PHASE_STEPS.map((step, index) => {
         let state: 'done' | 'active' | 'pending' | 'stopped' | 'failed' = 'pending'
         if (runState === 'complete') state = 'done'
@@ -572,7 +580,7 @@ function PhaseStepper({
             </span>
             <span className="pb-speed-step-body">
               <span className="pb-speed-step-line">
-                <span className="pb-speed-step-title">{step.label}</span>
+                <span className="pb-speed-step-title">{t(step.label)}</span>
                 <span className="pb-speed-step-pct">{Math.round(stepProgress)}%</span>
               </span>
               <span className="pb-speed-step-bar" aria-hidden="true">
@@ -589,6 +597,7 @@ function PhaseStepper({
 /* ───────────────────────────── speed chart ───────────────────────────── */
 
 function ChartEmpty({ runState, phase }: { runState: RunState; phase: ToolsSpeedTestPhase }) {
+  const { t } = useI18n('tools-speedtest')
   let title = '速度曲线待命中'
   let hint = '点击「开始测速」，下载 / 上传的实时采样会在这里逐点绘制。'
   let tone = 'idle'
@@ -622,8 +631,8 @@ function ChartEmpty({ runState, phase }: { runState: RunState; phase: ToolsSpeed
         <b />
       </span>
       <div>
-        <strong>{title}</strong>
-        <small>{hint}</small>
+        <strong>{t(title)}</strong>
+        <small>{t(hint)}</small>
       </div>
     </div>
   )
@@ -640,6 +649,7 @@ function SpeedChart({
   phase: ToolsSpeedTestPhase
   runState: RunState
 }) {
+  const { t } = useI18n('tools-speedtest')
   const wrapRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 620, h: CHART_HEIGHT })
 
@@ -727,7 +737,10 @@ function SpeedChart({
         height={h}
         preserveAspectRatio="xMidYMid meet"
         role="img"
-        aria-label={`实时速度曲线：下载 ${download.length} 个采样点，上传 ${upload.length} 个采样点`}
+        aria-label={t('实时速度曲线：下载 {dl} 个采样点，上传 {ul} 个采样点', {
+          dl: download.length,
+          ul: upload.length,
+        })}
       >
         <defs>
           <linearGradient id="pb-speed-chart-dl-fill" x1="0" y1="0" x2="0" y2="1">
@@ -856,6 +869,7 @@ function SpeedChart({
 /* ───────────────────────────── final result ───────────────────────────── */
 
 function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elapsedMs: number | null | undefined }) {
+  const { t } = useI18n('tools-speedtest')
   const download = Math.max(0, num(result.download_mbps))
   const upload = Math.max(0, num(result.upload_mbps))
   const dlParts = speedParts(download)
@@ -863,7 +877,7 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
   const mode = result.mode === 'proxy' ? 'proxy' : 'direct'
   const serverText = result.server
     ? `${result.server}${result.server_location ? ` · ${result.server_location}` : ''}`
-    : '自动选择'
+    : t('自动选择')
   const totalBytes = Math.max(0, num(result.download_bytes)) + Math.max(0, num(result.upload_bytes))
   const elapsedText = elapsedMs !== null && elapsedMs !== undefined && Number.isFinite(Number(elapsedMs)) ? formatElapsed(elapsedMs) : '—'
 
@@ -891,7 +905,7 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
           </span>
           <div className="pb-speed-result-title-copy">
             <span className="pb-speed-result-kicker">SPEEDTEST REPORT</span>
-            <h3 id="pb-speed-result-title">测速完成</h3>
+            <h3 id="pb-speed-result-title">{t('测速完成')}</h3>
             <p>
               {sourceLabel(result.source, result.source_name)} · {modeLabel(mode)} · {formatStamp(result.timestamp)}
             </p>
@@ -899,10 +913,10 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
         </div>
         <div className="pb-speed-result-head-side">
           <Badge tone="good" dot>
-            完成
+            {t('完成')}
           </Badge>
           <span className="pb-speed-result-stamp">
-            <Icon name="shield-check" size={12} /> 已保存至本机
+            <Icon name="shield-check" size={12} /> {t('已保存至本机')}
           </span>
         </div>
       </div>
@@ -914,7 +928,7 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
               <span className="pb-speed-result-speed-ico" aria-hidden="true">
                 <Icon name="download" size={14} />
               </span>
-              下载
+              {t('下载')}
               <em>DOWNLOAD</em>
             </span>
             <div className="pb-speed-result-speed-value">
@@ -929,7 +943,7 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
             <div className="pb-speed-result-speed-foot">
               <span className="pb-speed-result-speed-mbs">≈ {mbytesText(download)}</span>
               <span className="pb-speed-result-peak">
-                峰值 {speedStat(result.peak_download_mbps)}
+                {t('峰值 {speed}', { speed: speedStat(result.peak_download_mbps) })}
               </span>
             </div>
           </div>
@@ -938,7 +952,7 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
               <span className="pb-speed-result-speed-ico" aria-hidden="true">
                 <Icon name="upload" size={14} />
               </span>
-              上传
+              {t('上传')}
               <em>UPLOAD</em>
             </span>
             <div className="pb-speed-result-speed-value">
@@ -952,7 +966,9 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
             </div>
             <div className="pb-speed-result-speed-foot">
               <span className="pb-speed-result-speed-mbs">≈ {mbytesText(upload)}</span>
-              <span className="pb-speed-result-peak">峰值 {speedStat(result.peak_upload_mbps)}</span>
+              <span className="pb-speed-result-peak">
+                {t('峰值 {speed}', { speed: speedStat(result.peak_upload_mbps) })}
+              </span>
             </div>
           </div>
         </div>
@@ -961,7 +977,7 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
           <div className="pb-speed-result-metrics">
             <div className="pb-speed-result-metric">
               <small>
-                <Icon name="clock" size={11} /> 延迟
+                <Icon name="clock" size={11} /> {t('延迟')}
               </small>
               <strong>
                 <AnimatedNumber value={num(result.ping)} startFromZero duration={620} format={(n) => n.toFixed(1)} />
@@ -970,7 +986,7 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
             </div>
             <div className="pb-speed-result-metric">
               <small>
-                <Icon name="activity" size={11} /> 抖动
+                <Icon name="activity" size={11} /> {t('抖动')}
               </small>
               <strong>
                 <AnimatedNumber value={num(result.jitter)} startFromZero duration={620} format={(n) => n.toFixed(1)} />
@@ -979,7 +995,7 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
             </div>
             <div className="pb-speed-result-metric is-download">
               <small>
-                <Icon name="zap" size={11} /> 峰值下载
+                <Icon name="zap" size={11} /> {t('峰值下载')}
               </small>
               <strong>
                 <AnimatedNumber value={num(result.peak_download_mbps)} startFromZero duration={620} format={(n) => n.toFixed(1)} />
@@ -988,7 +1004,7 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
             </div>
             <div className="pb-speed-result-metric is-upload">
               <small>
-                <Icon name="zap" size={11} /> 峰值上传
+                <Icon name="zap" size={11} /> {t('峰值上传')}
               </small>
               <strong>
                 <AnimatedNumber value={num(result.peak_upload_mbps)} startFromZero duration={620} format={(n) => n.toFixed(1)} />
@@ -1001,52 +1017,54 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
         <dl className="pb-speed-result-meta">
             <div className="is-wide">
               <dt>
-                <Icon name="server" size={12} /> 服务器
+                <Icon name="server" size={12} /> {t('服务器')}
               </dt>
               <dd>{serverText}</dd>
             </div>
             <div className="is-wide">
               <dt>
-                <Icon name="activity" size={12} /> 流量
+                <Icon name="activity" size={12} /> {t('流量')}
               </dt>
               <dd>
                 ↓ {formatDataSize(result.download_bytes)} · ↑ {formatDataSize(result.upload_bytes)}
-                <span className="pb-speed-result-meta-sub">共 {formatDataSize(totalBytes)}</span>
+                <span className="pb-speed-result-meta-sub">
+                  {t('共 {size}', { size: formatDataSize(totalBytes) })}
+                </span>
               </dd>
             </div>
             <div>
               <dt>
-                <Icon name="clock" size={12} /> 耗时
+                <Icon name="clock" size={12} /> {t('耗时')}
               </dt>
               <dd>{elapsedText}</dd>
             </div>
             <div>
               <dt>
-                <Icon name="zap" size={12} /> 线程
+                <Icon name="zap" size={12} /> {t('线程')}
               </dt>
               <dd>{threadsText(result)}</dd>
             </div>
             <div>
               <dt>
-                <Icon name="clock" size={12} /> 时长
+                <Icon name="clock" size={12} /> {t('时长')}
               </dt>
-              <dd>{num(result.duration_sec)} 秒 / 阶段</dd>
+              <dd>{t('{n} 秒 / 阶段', { n: num(result.duration_sec) })}</dd>
             </div>
             <div>
               <dt>
-                <Icon name="globe" size={12} /> 测速源
+                <Icon name="globe" size={12} /> {t('测速源')}
               </dt>
               <dd>{sourceLabel(result.source, result.source_name)}</dd>
             </div>
             <div>
               <dt>
-                <Icon name="route" size={12} /> 模式
+                <Icon name="route" size={12} /> {t('模式')}
               </dt>
               <dd>{modeLabel(mode)}</dd>
             </div>
             <div>
               <dt>
-                <Icon name="clock" size={12} /> 时间
+                <Icon name="clock" size={12} /> {t('时间')}
               </dt>
               <dd>{formatStamp(result.timestamp)}</dd>
             </div>
@@ -1054,7 +1072,7 @@ function ResultCard({ result, elapsedMs }: { result: ToolsSpeedTestResult; elaps
       </div>
 
       <div className="pb-speed-result-foot">
-        <Icon name="shield-check" size={13} /> 结果已保存在本机历史记录中
+        <Icon name="shield-check" size={13} /> {t('结果已保存在本机历史记录中')}
       </div>
     </section>
   )
@@ -1073,11 +1091,14 @@ function HistoryItem({
   deleting: boolean
   onDelete: (id: string) => void
 }) {
+  const { t } = useI18n('tools-speedtest')
   const dlParts = speedParts(item.download_mbps)
   const ulParts = speedParts(item.upload_mbps)
   const source = item.source
   const mode = item.mode === 'proxy' ? 'proxy' : 'direct'
-  const serverText = item.server ? `${item.server}${item.server_location ? ` · ${item.server_location}` : ''}` : '自动选择'
+  const serverText = item.server
+    ? `${item.server}${item.server_location ? ` · ${item.server_location}` : ''}`
+    : t('自动选择')
   return (
     <article
       className={cn('pb-tools-speed-history-item pb-speed-history-item', highlighted && 'is-new', deleting && 'is-deleting')}
@@ -1097,7 +1118,7 @@ function HistoryItem({
             <Icon name={mode === 'proxy' ? 'route' : 'zap'} size={11} />
             {modeLabel(mode)}
           </span>
-          {highlighted && <span className="pb-speed-new-badge">最新</span>}
+          {highlighted && <span className="pb-speed-new-badge">{t('最新')}</span>}
         </div>
         <div className="pb-speed-history-top-right">
           <span className="pb-speed-history-time">
@@ -1106,8 +1127,8 @@ function HistoryItem({
           <button
             type="button"
             className="pb-speed-history-del"
-            aria-label={`删除测速记录 ${item.id}`}
-            title="删除这条测速记录"
+            aria-label={t('删除测速记录 {id}', { id: item.id })}
+            title={t('删除这条测速记录')}
             disabled={deleting}
             onClick={() => onDelete(item.id)}
           >
@@ -1122,7 +1143,7 @@ function HistoryItem({
             <span className="pb-speed-history-speed-ico is-download" aria-hidden="true">
               <Icon name="download" size={11} />
             </span>
-            下载
+            {t('下载')}
           </small>
           <strong>
             {dlParts.value}
@@ -1136,7 +1157,7 @@ function HistoryItem({
             <span className="pb-speed-history-speed-ico is-upload" aria-hidden="true">
               <Icon name="upload" size={11} />
             </span>
-            上传
+            {t('上传')}
           </small>
           <strong>
             {ulParts.value}
@@ -1148,10 +1169,15 @@ function HistoryItem({
 
       <div className="pb-speed-history-meta">
         <span>
-          <Icon name="activity" size={11} /> 延迟 {formatMs(item.ping, 1)} · 抖动 {formatMs(item.jitter, 1)}
+          <Icon name="activity" size={11} />{' '}
+          {t('延迟 {ping} · 抖动 {jitter}', {
+            ping: formatMs(item.ping, 1),
+            jitter: formatMs(item.jitter, 1),
+          })}
         </span>
         <span className="is-threads">
-          <Icon name="zap" size={11} /> {threadsText(item)} · {num(item.duration_sec)} 秒 / 阶段
+          <Icon name="zap" size={11} /> {threadsText(item)} ·{' '}
+          {t('{n} 秒 / 阶段', { n: num(item.duration_sec) })}
         </span>
         <span className="is-server">
           <Icon name="server" size={11} /> {serverText}
@@ -1164,6 +1190,7 @@ function HistoryItem({
 /* ───────────────────────────── main tab ───────────────────────────── */
 
 export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: boolean }) {
+  const { t } = useI18n('tools-speedtest')
   /* options + setup */
   const [options, setOptions] = useState<ToolsSpeedTestOptions | null>(null)
   const [optionsLoading, setOptionsLoading] = useState(true)
@@ -1229,7 +1256,9 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
     try {
       const data = await api.toolsSpeedOptions()
       if (!mountedRef.current) return
-      if (!data || !Array.isArray(data.sources)) throw new Error('测速配置格式无效')
+      if (!data || !Array.isArray(data.sources)) {
+        throw new Error(translate('tools-speedtest', '测速配置格式无效'))
+      }
       setOptions({
         ...data,
         thread_options: Array.isArray(data.thread_options) ? data.thread_options : [10, 50, 100, 200],
@@ -1239,7 +1268,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
       })
     } catch (err) {
       if (!mountedRef.current) return
-      setOptionsError(errorText(err, '加载测速配置失败，请稍后重试。'))
+      setOptionsError(errorText(err, translate('tools-speedtest', '加载测速配置失败，请稍后重试。')))
     } finally {
       if (mountedRef.current) setOptionsLoading(false)
     }
@@ -1329,7 +1358,9 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
       setServerHost((prev) => (prev && list.some((s) => s.host === prev) ? prev : ''))
     } catch (err) {
       if (!mountedRef.current || req !== serverReqRef.current) return
-      setServersError(errorText(err, '无法加载 Ookla 服务器列表，请稍后重试。'))
+      setServersError(
+        errorText(err, translate('tools-speedtest', '无法加载 Ookla 服务器列表，请稍后重试。')),
+      )
     } finally {
       if (mountedRef.current && req === serverReqRef.current) setServersLoading(false)
     }
@@ -1367,7 +1398,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
       setHistoryError(null)
     } catch (err) {
       if (!mountedRef.current || req !== historyReqRef.current) return
-      setHistoryError(errorText(err, '加载历史记录失败，请稍后重试。'))
+      setHistoryError(errorText(err, translate('tools-speedtest', '加载历史记录失败，请稍后重试。')))
     } finally {
       if (mountedRef.current && req === historyReqRef.current) setHistoryLoading(false)
     }
@@ -1418,7 +1449,11 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
       setStopping(false)
       if (next) setJob(next)
       setRun('error')
-      setError(message || next?.error || '测速失败，请稍后重试。')
+      setError(
+        localizeBackendText(
+          message || next?.error || translate('tools-speedtest', '测速失败，请稍后重试。'),
+        ),
+      )
       void loadHistory('background')
     },
     [clearPollTimer, loadHistory, setRun],
@@ -1453,7 +1488,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
           return
         }
         if (next && next.status === 'error') {
-          failJob(next, next.error || '测速失败，请稍后重试。')
+          failJob(next, next.error || translate('tools-speedtest', '测速失败，请稍后重试。'))
           return
         }
         cancelJob(next)
@@ -1463,7 +1498,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
         stopRequestedRef.current = false
         setStopping(false)
         setRun('error')
-        setError(errorText(err, '停止测速失败，请稍后重试。'))
+        setError(errorText(err, translate('tools-speedtest', '停止测速失败，请稍后重试。')))
         void loadHistory('background')
       }
     },
@@ -1493,7 +1528,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
               return
             }
             if (next.status === 'error') {
-              failJob(next, next.error || '测速失败，请稍后重试。')
+              failJob(next, next.error || translate('tools-speedtest', '测速失败，请稍后重试。'))
               return
             }
             if (next.status === 'cancelled') {
@@ -1515,9 +1550,14 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
             setRun('error')
             const status = (err as { status?: number } | null)?.status
             if (status === 404) {
-              setError('测速任务已结束或不存在（404），请查看历史记录或重新测速。')
+              setError(
+                translate(
+                  'tools-speedtest',
+                  '测速任务已结束或不存在（404），请查看历史记录或重新测速。',
+                ),
+              )
             } else {
-              setError(errorText(err, '获取测速进度失败，请稍后重试。'))
+              setError(errorText(err, translate('tools-speedtest', '获取测速进度失败，请稍后重试。')))
             }
           }
         })()
@@ -1571,7 +1611,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
         return
       }
       if (next.status === 'error') {
-        failJob(next, next.error || '测速失败，请稍后重试。')
+        failJob(next, next.error || translate('tools-speedtest', '测速失败，请稍后重试。'))
         return
       }
       if (next.status === 'cancelled') {
@@ -1595,7 +1635,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
       setStopping(false)
       setJob(null)
       setRun('error')
-      setError(errorText(err, '启动测速失败，请稍后重试。'))
+      setError(errorText(err, translate('tools-speedtest', '启动测速失败，请稍后重试。')))
     }
   }
 
@@ -1670,7 +1710,11 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
       setHistory((prev) => (Array.isArray(data?.items) ? data.items : prev.filter((item) => item.id !== id)).slice(0, historyLimitRef.current || 20))
       setHighlightId((prev) => (prev === id ? null : prev))
     } catch (err) {
-      if (mountedRef.current) setHistoryActionError(errorText(err, '删除测速记录失败，请稍后重试。'))
+      if (mountedRef.current) {
+        setHistoryActionError(
+          errorText(err, translate('tools-speedtest', '删除测速记录失败，请稍后重试。')),
+        )
+      }
     } finally {
       if (mountedRef.current) setDeletingId(null)
     }
@@ -1703,7 +1747,9 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
       setClearOpen(false)
       setClearError(null)
     } catch (err) {
-      if (mountedRef.current) setClearError(errorText(err, '清空历史记录失败，请稍后重试。'))
+      if (mountedRef.current) {
+        setClearError(errorText(err, translate('tools-speedtest', '清空历史记录失败，请稍后重试。')))
+      }
     } finally {
       if (mountedRef.current) setClearing(false)
     }
@@ -1784,7 +1830,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                 ? job.phase
                 : 'ping'
 
-  const phaseText = PHASE_LABEL[effectivePhase] ?? '准备就绪'
+  const phaseText = translate('tools-speedtest', PHASE_LABEL[effectivePhase] ?? '准备就绪')
   const stepperPhase: ToolsSpeedTestPhase =
     runState === 'cancelled' || runState === 'error' ? lastPhase : effectivePhase
   const liveStatus = runState === 'starting' ? 'running' : runState
@@ -1826,7 +1872,8 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
   }
 
   const phaseTone = effectivePhase === 'complete' ? 'good' : effectivePhase === 'error' ? 'bad' : effectivePhase === 'cancelled' ? 'neutral' : effectivePhase === 'idle' ? 'neutral' : 'accent'
-  const phaseBadgeText =
+  const phaseBadgeText = translate(
+    'tools-speedtest',
     effectivePhase === 'complete'
       ? '完成'
       : effectivePhase === 'error'
@@ -1839,11 +1886,13 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
               ? '延迟'
               : effectivePhase === 'download'
                 ? '下载'
-                : '上传'
+                : '上传',
+  )
 
   /* ── hero / chart presentation helpers ───────────────────────── */
 
-  const statusTitle =
+  const statusTitle = translate(
+    'tools-speedtest',
     effectivePhase === 'idle'
       ? '准备就绪'
       : effectivePhase === 'ping'
@@ -1856,9 +1905,11 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
               ? '测速完成'
               : effectivePhase === 'error'
                 ? '测速失败'
-                : '测速已停止'
+                : '测速已停止',
+  )
 
-  const statusDesc =
+  const statusDesc = translate(
+    'tools-speedtest',
     effectivePhase === 'idle'
       ? '选择测速源与出口后开始。先测延迟与抖动，再依次采样下载与上传。'
       : effectivePhase === 'ping'
@@ -1871,24 +1922,37 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
               ? '延迟、下载与上传采样全部完成，成绩已整理到下方结果卡。'
               : effectivePhase === 'error'
                 ? '本次测速未能完成，请查看下方提示，修正后重新开始。'
-                : '本次测速已中止，不会写入历史记录；可调整设置后重新开始。'
+                : '本次测速已中止，不会写入历史记录；可调整设置后重新开始。',
+  )
 
   const live = runState === 'starting' || runState === 'running'
   const downloadSamples = samples.filter((sample) => sample.phase === 'download')
   const uploadSamples = samples.filter((sample) => sample.phase === 'upload')
   const chartDownloadPeak = downloadSamples.reduce((peak, sample) => Math.max(peak, num(sample.mbps)), 0)
   const chartUploadPeak = uploadSamples.reduce((peak, sample) => Math.max(peak, num(sample.mbps)), 0)
-  const chartDesc = live
-    ? '实时采样中，下载与上传分阶段绘制'
-    : samples.length
-      ? runState === 'cancelled'
-        ? '测速已停止，保留已采集的采样轨迹'
-        : '本次测速的完整采样轨迹'
-      : runState === 'cancelled'
-        ? '测速已停止，未采集到速度样本'
-        : runState === 'error'
-          ? '本次测速未产生可用的采样轨迹'
-          : '开始测速后，速率会随时间逐点绘制'
+  const chartDesc = translate(
+    'tools-speedtest',
+    live
+      ? '实时采样中，下载与上传分阶段绘制'
+      : samples.length
+        ? runState === 'cancelled'
+          ? '测速已停止，保留已采集的采样轨迹'
+          : '本次测速的完整采样轨迹'
+        : runState === 'cancelled'
+          ? '测速已停止，未采集到速度样本'
+          : runState === 'error'
+            ? '本次测速未产生可用的采样轨迹'
+            : '开始测速后，速率会随时间逐点绘制',
+  )
+
+  const actionHint =
+    runState === 'running' || runState === 'starting'
+      ? '测速进行中，请保持网络连接；可随时停止。'
+      : mode === 'proxy'
+        ? isConnected
+          ? '经当前 P-BOX 节点测速，流量会消耗节点配额。'
+          : '代理尚未连接：开始测速时将由引擎返回错误。'
+        : '绕过代理节点，直接使用本机网络测速。'
 
   return (
     <div className="pb-tools-tab pb-tools-tab-speedtest pb-tools-speedtest" data-status={runState}>
@@ -1918,8 +1982,8 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
               </span>
               <div>
                 <span className="pb-speed-kicker">NETWORK SPEEDTEST</span>
-                <h2 id="pb-speed-heading">网络测速</h2>
-                <p>多源双向测速 · 实时仪表 · 采样曲线 · 本机历史</p>
+                <h2 id="pb-speed-heading">{t('网络测速')}</h2>
+                <p>{t('多源双向测速 · 实时仪表 · 采样曲线 · 本机历史')}</p>
               </div>
             </div>
             <div className="pb-speed-head-badges">
@@ -1928,7 +1992,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                 {phaseBadgeText}
               </span>
               <Badge tone={isConnected ? 'good' : 'warn'} dot>
-                {isConnected ? '已连接节点' : '未连接节点'}
+                {isConnected ? t('已连接节点') : t('未连接节点')}
               </Badge>
             </div>
           </div>
@@ -1943,7 +2007,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                 <div className="pb-speed-status-copy">
                   <span className="pb-speed-status-kicker">
                     <i aria-hidden="true" />
-                    实时状态
+                    {t('实时状态')}
                   </span>
                   <h3 className="pb-speed-status-title">{statusTitle}</h3>
                   <p className="pb-speed-status-desc">{statusDesc}</p>
@@ -1953,7 +2017,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                     {Math.round(overallProgress)}
                     <em>%</em>
                   </strong>
-                  <span>总进度</span>
+                  <span>{t('总进度')}</span>
                 </div>
               </div>
 
@@ -1963,7 +2027,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                 <div
                   className="pb-speed-overall-bar"
                   role="progressbar"
-                  aria-label="测速总进度"
+                  aria-label={t('测速总进度')}
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={Math.round(overallProgress)}
@@ -1972,14 +2036,15 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                 </div>
                 <div className="pb-speed-overall-foot">
                   <span className="pb-speed-overall-label">
-                    <Icon name="activity" size={12} /> 阶段进度 <b>{Math.round(phaseProgress)}%</b>
+                    <Icon name="activity" size={12} /> {t('阶段进度')}{' '}
+                    <b>{Math.round(phaseProgress)}%</b>
                   </span>
                   <span>
-                    已用 <b>{elapsedSec.toFixed(1)} s</b>
+                    {t('已用')} <b>{elapsedSec.toFixed(1)} s</b>
                   </span>
                   <span className="pb-speed-overall-mode">
                     <Icon name={mode === 'proxy' ? 'route' : 'zap'} size={11} />
-                    {mode === 'proxy' ? '当前代理' : '直连'}
+                    {mode === 'proxy' ? t('当前代理') : t('直连')}
                   </span>
                 </div>
               </div>
@@ -1994,7 +2059,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                     aria-busy={runState === 'starting' || runState === 'running'}
                   >
                     {runState === 'starting' || runState === 'running' ? <ToolsSpinner small /> : <Icon name="play" size={14} />}
-                    <span>开始测速</span>
+                    <span>{t('开始测速')}</span>
                   </button>
                   <button
                     id="pb-tools-speed-stop"
@@ -2005,7 +2070,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                     onClick={stopTest}
                   >
                     {stopping ? <ToolsSpinner small /> : <Icon name="circle-stop" size={14} />}
-                    <span>停止测速</span>
+                    <span>{t('停止测速')}</span>
                   </button>
                   <button
                     id="pb-tools-speed-reset"
@@ -2015,28 +2080,20 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                     onClick={resetTest}
                   >
                     <Icon name="rotate-cw" size={14} />
-                    <span>重置</span>
+                    <span>{t('重置')}</span>
                   </button>
                 </div>
-                <span className="pb-speed-actions-hint">
-                  {runState === 'running' || runState === 'starting'
-                    ? '测速进行中，请保持网络连接；可随时停止。'
-                    : mode === 'proxy'
-                      ? isConnected
-                        ? '经当前 P-BOX 节点测速，流量会消耗节点配额。'
-                        : '代理尚未连接：开始测速时将由引擎返回错误。'
-                      : '绕过代理节点，直接使用本机网络测速。'}
-                </span>
+                <span className="pb-speed-actions-hint">{t(actionHint)}</span>
               </div>
             </div>
 
-            <div className="pb-speed-metrics" aria-label="实时指标">
+            <div className="pb-speed-metrics" aria-label={t('实时指标')}>
               <div className="pb-speed-metric" data-metric="latency">
                 <small>
                   <span className="pb-speed-metric-ico">
                     <Icon name="clock" size={12} />
                   </span>
-                  延迟
+                  {t('延迟')}
                 </small>
                 <strong>
                   {latency === null ? (
@@ -2054,7 +2111,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                   <span className="pb-speed-metric-ico">
                     <Icon name="activity" size={12} />
                   </span>
-                  抖动
+                  {t('抖动')}
                 </small>
                 <strong>
                   {jitter === null ? (
@@ -2072,7 +2129,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                   <span className="pb-speed-metric-ico">
                     <Icon name="download" size={12} />
                   </span>
-                  下载
+                  {t('下载')}
                 </small>
                 <strong>
                   <AnimatedNumber value={downloadLive} format={(n) => n.toFixed(2)} />
@@ -2084,7 +2141,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                   <span className="pb-speed-metric-ico">
                     <Icon name="upload" size={12} />
                   </span>
-                  上传
+                  {t('上传')}
                 </small>
                 <strong>
                   <AnimatedNumber value={uploadLive} format={(n) => n.toFixed(2)} />
@@ -2096,7 +2153,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                   <span className="pb-speed-metric-ico">
                     <Icon name="zap" size={12} />
                   </span>
-                  峰值下载
+                  {t('峰值下载')}
                 </small>
                 <strong>
                   <AnimatedNumber value={peakDownloadLive} format={(n) => n.toFixed(1)} />
@@ -2108,7 +2165,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                   <span className="pb-speed-metric-ico">
                     <Icon name="clock" size={12} />
                   </span>
-                  已用时间
+                  {t('已用时间')}
                 </small>
                 <strong>
                   <AnimatedNumber value={elapsedSec} format={(n) => n.toFixed(1)} />
@@ -2124,8 +2181,8 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                 <Icon name="circle-stop" size={15} />
               </span>
               <div>
-                <strong>测速已停止</strong>
-                <span>本次测速未完成，不会写入历史记录。可调整设置后重新开始。</span>
+                <strong>{t('测速已停止')}</strong>
+                <span>{t('本次测速未完成，不会写入历史记录。可调整设置后重新开始。')}</span>
               </div>
             </div>
           )}
@@ -2136,9 +2193,9 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
               message={error}
               hint={
                 mode === 'proxy' && !isConnected
-                  ? '当前尚未连接节点。请先连接节点，或切换为「直连」后重新测速。'
+                  ? t('当前尚未连接节点。请先连接节点，或切换为「直连」后重新测速。')
                   : runState === 'error'
-                    ? '可检查网络或更换测速源后重新开始；历史记录不受影响。'
+                    ? t('可检查网络或更换测速源后重新开始；历史记录不受影响。')
                     : undefined
               }
             />
@@ -2154,16 +2211,16 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                   <Icon name="activity" size={16} />
                 </span>
                 <div>
-                  <h3 id="pb-speed-chart-title">实时速度曲线</h3>
+                  <h3 id="pb-speed-chart-title">{t('实时速度曲线')}</h3>
                   <p>{chartDesc}</p>
                 </div>
               </div>
-              <div className="pb-speed-chart-legend" aria-label="曲线图例">
+              <div className="pb-speed-chart-legend" aria-label={t('曲线图例')}>
                 <span className="is-download">
-                  <i className="pb-speed-legend-dot is-download" aria-hidden="true" /> 下载
+                  <i className="pb-speed-legend-dot is-download" aria-hidden="true" /> {t('下载')}
                 </span>
                 <span className="is-upload">
-                  <i className="pb-speed-legend-dot is-upload" aria-hidden="true" /> 上传
+                  <i className="pb-speed-legend-dot is-upload" aria-hidden="true" /> {t('上传')}
                 </span>
               </div>
             </div>
@@ -2173,15 +2230,19 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
             <div className="pb-speed-chart-foot">
               <span className="pb-speed-chart-foot-meta">
                 <Icon name="circle-dot" size={11} />
-                {samples.length} 个采样点 · 下载 {downloadSamples.length} / 上传 {uploadSamples.length}
-                <em>{live ? '实时采样' : samples.length ? '历史轨迹' : '等待测速'}</em>
+                {t('{n} 个采样点 · 下载 {dl} / 上传 {ul}', {
+                  n: samples.length,
+                  dl: downloadSamples.length,
+                  ul: uploadSamples.length,
+                })}
+                <em>{t(live ? '实时采样' : samples.length ? '历史轨迹' : '等待测速')}</em>
               </span>
-              <div className="pb-speed-chart-peaks" aria-label="采样峰值">
+              <div className="pb-speed-chart-peaks" aria-label={t('采样峰值')}>
                 <span className="is-download">
-                  下载峰值 <b>{downloadSamples.length ? speedStat(chartDownloadPeak) : '—'}</b>
+                  {t('下载峰值')} <b>{downloadSamples.length ? speedStat(chartDownloadPeak) : '—'}</b>
                 </span>
                 <span className="is-upload">
-                  上传峰值 <b>{uploadSamples.length ? speedStat(chartUploadPeak) : '—'}</b>
+                  {t('上传峰值')} <b>{uploadSamples.length ? speedStat(chartUploadPeak) : '—'}</b>
                 </span>
               </div>
             </div>
@@ -2194,28 +2255,37 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                   <Icon name="sliders-horizontal" size={16} />
                 </span>
                 <div>
-                  <h3 id="pb-speed-setup-title">测速设置</h3>
-                  <p>测速源、出口与采样参数</p>
+                  <h3 id="pb-speed-setup-title">{t('测速设置')}</h3>
+                  <p>{t('测速源、出口与采样参数')}</p>
                 </div>
               </div>
-              <span className="pb-speed-setup-note">{busy ? '测速进行中 · 设置已锁定' : '更改将在下次测速时生效'}</span>
+              <span className="pb-speed-setup-note">
+                {t(busy ? '测速进行中 · 设置已锁定' : '更改将在下次测速时生效')}
+              </span>
             </div>
 
             <div className="pb-speed-setup-body">
               <div className="pb-speed-field pb-speed-source-field">
                 <div className="pb-speed-field-head">
-                  <span className="pb-tools-label">测速源</span>
-                  <span className="pb-tools-label-aside">三选一 · 按需切换</span>
+                  <span className="pb-tools-label">{t('测速源')}</span>
+                  <span className="pb-tools-label-aside">{t('三选一 · 按需切换')}</span>
                 </div>
                 {optionsLoading && !options ? (
                   <div className="pb-speed-options-loading" role="status" aria-live="polite">
                     <ToolsSpinner small />
-                    <span>正在加载测速配置…</span>
+                    <span>{t('正在加载测速配置…')}</span>
                   </div>
                 ) : options ? (
-                  <div className="pb-speed-source-list" role="group" aria-label="测速源">
+                  <div className="pb-speed-source-list" role="group" aria-label={t('测速源')}>
                     {sources.map((s) => {
                       const locked = mode === 'direct' && !s.direct_supported
+                      const sourceName = t(s.name)
+                      const sourceDesc = s.description ? t(s.description) : t('多线程双向测速')
+                      const sourceTitle = locked
+                        ? t('{name} 仅支持经代理测速，直连模式不可用', { name: sourceName })
+                        : s.description
+                          ? sourceDesc
+                          : sourceName
                       return (
                         <button
                           key={s.id}
@@ -2224,26 +2294,22 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                           className={cn('pb-speed-source', source === s.id && 'is-active', locked && 'is-locked')}
                           aria-pressed={source === s.id}
                           disabled={controlsDisabled || locked}
-                          title={
-                            locked
-                              ? `${s.name} 仅支持经代理测速，直连模式不可用`
-                              : s.description || s.name
-                          }
+                          title={sourceTitle}
                           onClick={() => chooseSource(s.id)}
                         >
                           <span className="pb-speed-source-icon" aria-hidden="true">
                             <Icon name={sourceIcon(s.id)} size={16} />
                           </span>
                           <span className="pb-speed-source-copy">
-                            <span className="pb-speed-source-name">{s.name}</span>
+                            <span className="pb-speed-source-name">{sourceName}</span>
                             <span className="pb-speed-source-sub">
-                              {s.description || '多线程双向测速'}
-                              {locked ? '（直连不可用）' : ''}
+                              {sourceDesc}
+                              {locked ? t('（直连不可用）') : ''}
                             </span>
                           </span>
                           {locked ? (
                             <span className="pb-speed-source-lock" aria-hidden="true">
-                              仅代理
+                              {t('仅代理')}
                             </span>
                           ) : source === s.id ? (
                             <span className="pb-speed-source-check" aria-hidden="true">
@@ -2260,21 +2326,21 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
               <div className="pb-speed-field pb-speed-mode-field">
                 <div className="pb-speed-field-head">
                   <span className="pb-tools-label" id="pb-tools-speed-mode-label">
-                    测速出口
+                    {t('测速出口')}
                   </span>
                   <span className="pb-speed-mode-state">
                     {mode === 'proxy' ? (
                       isConnected ? (
                         <Badge tone="accent" dot>
-                          经当前节点
+                          {t('经当前节点')}
                         </Badge>
                       ) : (
                         <Badge tone="warn" dot>
-                          需先连接节点
+                          {t('需先连接节点')}
                         </Badge>
                       )
                     ) : (
-                      <Badge tone="neutral">本机直连</Badge>
+                      <Badge tone="neutral">{t('本机直连')}</Badge>
                     )}
                   </span>
                 </div>
@@ -2288,7 +2354,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                     onClick={() => chooseMode('proxy')}
                   >
                     <Icon name="route" size={15} />
-                    <span>当前代理</span>
+                    <span>{t('当前代理')}</span>
                   </button>
                   <button
                     id="pb-tools-speed-mode-direct"
@@ -2299,7 +2365,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                     onClick={() => chooseMode('direct')}
                   >
                     <Icon name="zap" size={15} />
-                    <span>直连</span>
+                    <span>{t('直连')}</span>
                   </button>
                 </div>
               </div>
@@ -2310,9 +2376,11 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                     <div className="pb-speed-field pb-speed-field-select">
                       <div className="pb-speed-field-head">
                         <label className="pb-tools-label" htmlFor="pb-tools-speed-threads">
-                          并发线程
+                          {t('并发线程')}
                         </label>
-                        <span className="pb-tools-label-aside">推荐 {activeSource.recommended_threads}</span>
+                        <span className="pb-tools-label-aside">
+                          {t('推荐 {n}', { n: activeSource.recommended_threads })}
+                        </span>
                       </div>
                       <span className="pb-speed-select-wrap">
                         <select
@@ -2322,10 +2390,12 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                           disabled={controlsDisabled}
                           onChange={(event) => setThreads(Number(event.target.value) || threads)}
                         >
-                          {!threadOptions.includes(threads) && threads > 0 && <option value={String(threads)}>{threads} 线程</option>}
+                          {!threadOptions.includes(threads) && threads > 0 && (
+                            <option value={String(threads)}>{t('{n} 线程', { n: threads })}</option>
+                          )}
                           {threadOptions.map((value) => (
                             <option key={value} value={String(value)}>
-                              {value} 线程
+                              {t('{n} 线程', { n: value })}
                             </option>
                           ))}
                         </select>
@@ -2335,10 +2405,14 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                   ) : (
                     <div className="pb-speed-field pb-speed-field-auto">
                       <div className="pb-speed-field-head">
-                        <span className="pb-tools-label">并发连接</span>
+                        <span className="pb-tools-label">{t('并发连接')}</span>
                       </div>
-                      <span className="pb-speed-auto-chip" title="Ookla 由引擎自动管理 4 条连接，线程选择不生效">
-                        <Icon name="activity" size={13} /> 自动 {activeSource?.recommended_threads || 4} 连接
+                      <span
+                        className="pb-speed-auto-chip"
+                        title={t('Ookla 由引擎自动管理 4 条连接，线程选择不生效')}
+                      >
+                        <Icon name="activity" size={13} />{' '}
+                        {t('自动 {n} 连接', { n: activeSource?.recommended_threads || 4 })}
                       </span>
                     </div>
                   )}
@@ -2346,9 +2420,9 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                   <div className="pb-speed-field pb-speed-field-select">
                     <div className="pb-speed-field-head">
                       <label className="pb-tools-label" htmlFor="pb-tools-speed-duration">
-                        每阶段时长
+                        {t('每阶段时长')}
                       </label>
-                      <span className="pb-tools-label-aside">下载 / 上传各一次</span>
+                      <span className="pb-tools-label-aside">{t('下载 / 上传各一次')}</span>
                     </div>
                     <span className="pb-speed-select-wrap">
                       <select
@@ -2358,10 +2432,12 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                         disabled={controlsDisabled}
                         onChange={(event) => setDuration(Number(event.target.value) || duration)}
                       >
-                        {!durationOptions.includes(duration) && duration > 0 && <option value={String(duration)}>{duration} 秒</option>}
+                        {!durationOptions.includes(duration) && duration > 0 && (
+                          <option value={String(duration)}>{t('{n} 秒', { n: duration })}</option>
+                        )}
                         {durationOptions.map((value) => (
                           <option key={value} value={String(value)}>
-                            {value} 秒
+                            {t('{n} 秒', { n: value })}
                           </option>
                         ))}
                       </select>
@@ -2373,9 +2449,11 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                     <div className="pb-speed-field pb-speed-field-server">
                       <div className="pb-speed-field-head">
                         <label className="pb-tools-label" htmlFor="pb-tools-speed-server">
-                          Ookla 服务器
+                          {t('Ookla 服务器')}
                         </label>
-                        <span className="pb-tools-label-aside">自动选择延迟最低的节点</span>
+                        <span className="pb-tools-label-aside">
+                          {t('自动选择延迟最低的节点')}
+                        </span>
                       </div>
                       <div className="pb-speed-server-row">
                         <span className="pb-speed-select-wrap">
@@ -2386,15 +2464,17 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                             disabled={controlsDisabled || serversLoading}
                             onChange={(event) => setServerHost(event.target.value)}
                           >
-                            <option value="">{serversLoading ? '正在获取服务器…' : '自动（推荐）'}</option>
+                            <option value="">
+                              {serversLoading ? t('正在获取服务器…') : t('自动（推荐）')}
+                            </option>
                             {serverList.map((server) => (
                               <option key={String(server.id)} value={server.host}>
                                 {`${server.sponsor || server.name} (${server.name}) · ${
                                   server.latency < 0
-                                    ? '✖ 不可达'
+                                    ? t('✖ 不可达')
                                     : server.latency > 0
                                       ? `${server.latency} ms`
-                                      : '未测延迟'
+                                      : t('未测延迟')
                                 }`}
                               </option>
                             ))}
@@ -2405,8 +2485,8 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                           id="pb-tools-speed-servers-refresh"
                           type="button"
                           className={cn('pb-speed-icon-btn', serversLoading && 'is-loading')}
-                          aria-label="刷新 Ookla 服务器列表"
-                          title="重新探测 Ookla 服务器延迟"
+                          aria-label={t('刷新 Ookla 服务器列表')}
+                          title={t('重新探测 Ookla 服务器延迟')}
                           disabled={controlsDisabled || serversLoading}
                           onClick={() => void loadServers(mode, true)}
                         >
@@ -2415,25 +2495,27 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                       </div>
                       {serversLoading && (
                         <span className="pb-speed-server-hint is-loading" role="status">
-                          <ToolsSpinner small /> 正在获取 Ookla 服务器列表…
+                          <ToolsSpinner small /> {t('正在获取 Ookla 服务器列表…')}
                         </span>
                       )}
                       {!serversLoading && serversError && (
                         <span className="pb-speed-server-hint is-error" role="alert">
                           <Icon name="circle-alert" size={12} /> {serversError}
                           <button type="button" className="pb-tools-inline-btn" onClick={() => void loadServers(mode, true)}>
-                            <Icon name="refresh-cw" size={11} /> 重试
+                            <Icon name="refresh-cw" size={11} /> {t('重试')}
                           </button>
                         </span>
                       )}
                       {!serversLoading && !serversError && servers && servers.servers.length === 0 && (
                         <span className="pb-speed-server-hint" role="status">
-                          <Icon name="info" size={12} /> 未找到可用服务器，将使用自动选择。
+                          <Icon name="info" size={12} /> {t('未找到可用服务器，将使用自动选择。')}
                         </span>
                       )}
                       {!serversLoading && !serversError && servers && servers.servers.length > 0 && (
                         <span className="pb-speed-server-hint" role="status">
-                          <Icon name="server" size={12} /> {servers.servers.length} 个服务器 · {servers.cached ? '缓存结果' : '刚刚探测'}
+                          <Icon name="server" size={12} />{' '}
+                          {t('{n} 个服务器', { n: servers.servers.length })} ·{' '}
+                          {t(servers.cached ? '缓存结果' : '刚刚探测')}
                           {servers.fetched_at ? ` · ${formatStamp(servers.fetched_at)}` : ''}
                         </span>
                       )}
@@ -2444,7 +2526,9 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
 
               {showProxyHint && (
                 <ToolsNote tone="warn" icon="circle-alert" className="pb-speed-setup-alert">
-                  当前尚未连接节点：代理测速会通过当前 P-BOX 节点发起，请先连接节点；也可以切换到「直连」使用本机网络。仍然点击「开始测速」时，将由引擎返回明确错误。
+                  {t(
+                    '当前尚未连接节点：代理测速会通过当前 P-BOX 节点发起，请先连接节点；也可以切换到「直连」使用本机网络。仍然点击「开始测速」时，将由引擎返回明确错误。',
+                  )}
                 </ToolsNote>
               )}
 
@@ -2453,7 +2537,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                   message={optionsError}
                   hint={
                     <button type="button" className="pb-tools-inline-btn" onClick={() => void loadOptions()}>
-                      <Icon name="refresh-cw" size={11} /> 重新加载测速配置
+                      <Icon name="refresh-cw" size={11} /> {t('重新加载测速配置')}
                     </button>
                   }
                 />
@@ -2474,12 +2558,19 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
             </span>
             <div>
               <h3 id="pb-speed-history-title">
-                历史记录
-                <span className="pb-speed-history-count" title={`最多保留 ${options?.history_limit || 20} 条`}>
+                {t('历史记录')}
+                <span
+                  className="pb-speed-history-count"
+                  title={t('最多保留 {n} 条', { n: options?.history_limit || 20 })}
+                >
                   {history.length}
                 </span>
               </h3>
-              <p>最近 {options?.history_limit || 20} 条测速结果，新记录置顶显示。</p>
+              <p>
+                {t('最近 {n} 条测速结果，新记录置顶显示。', {
+                  n: options?.history_limit || 20,
+                })}
+              </p>
             </div>
           </div>
           <button
@@ -2490,7 +2581,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
             onClick={openClearModal}
           >
             <Icon name="trash-2" size={13} />
-            <span>清空</span>
+            <span>{t('清空')}</span>
           </button>
         </div>
 
@@ -2504,7 +2595,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
               className="pb-tools-inline-btn"
               onClick={() => void loadHistory(history.length ? 'background' : 'initial')}
             >
-              <Icon name="refresh-cw" size={11} /> 重试
+              <Icon name="refresh-cw" size={11} /> {t('重试')}
             </button>
           </div>
         )}
@@ -2515,8 +2606,8 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
           <div className="pb-speed-history-loading" role="status" aria-live="polite">
             <ToolsSpinner />
             <div>
-              <strong>正在加载历史记录…</strong>
-              <small>读取保存在本机的测速结果</small>
+              <strong>{t('正在加载历史记录…')}</strong>
+              <small>{t('读取保存在本机的测速结果')}</small>
             </div>
           </div>
         ) : history.length === 0 ? (
@@ -2524,11 +2615,15 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
             <span className="pb-speed-history-empty-icon" aria-hidden="true">
               <Icon name="activity" size={22} />
             </span>
-            <strong>暂无测速记录</strong>
-            <p>完成一次测速后，下载 / 上传速度、延迟与服务器信息会自动保存在这里（最多 {options?.history_limit || 20} 条）。</p>
+            <strong>{t('暂无测速记录')}</strong>
+            <p>
+              {t('完成一次测速后，下载 / 上传速度、延迟与服务器信息会自动保存在这里（最多 {n} 条）。', {
+                n: options?.history_limit || 20,
+              })}
+            </p>
           </div>
         ) : (
-          <div className="pb-speed-history-list" role="list" aria-label="测速历史记录">
+          <div className="pb-speed-history-list" role="list" aria-label={t('测速历史记录')}>
             {history.map((item) => (
               <div role="listitem" key={item.id} className="pb-speed-history-cell">
                 <HistoryItem
@@ -2545,13 +2640,17 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
 
       <div className="pb-speed-side-note">
         <Icon name="info" size={12} />
-        <span>测速会消耗流量：下载与上传各持续所选时长，请留意代理节点配额；结果只保存在这台电脑上。</span>
+        <span>
+          {t('测速会消耗流量：下载与上传各持续所选时长，请留意代理节点配额；结果只保存在这台电脑上。')}
+        </span>
       </div>
 
       {clearOpen && (
         <Modal
-          title="清空全部测速记录"
-          subtitle={`将删除本机保存的 ${history.length} 条历史记录，此操作无法撤销。`}
+          title={t('清空全部测速记录')}
+          subtitle={t('将删除本机保存的 {n} 条历史记录，此操作无法撤销。', {
+            n: history.length,
+          })}
           size="sm"
           onClose={closeClearModal}
           footer={
@@ -2563,7 +2662,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                 disabled={clearing}
                 onClick={closeClearModal}
               >
-                取消
+                {t('取消')}
               </button>
               <button
                 id="pb-tools-speed-clear-confirm"
@@ -2574,7 +2673,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                 onClick={() => void confirmClear()}
               >
                 {clearing ? <ToolsSpinner small /> : <Icon name="trash-2" size={14} />}
-                {clearing ? '正在清空…' : '确认清空'}
+                {clearing ? t('正在清空…') : t('确认清空')}
               </button>
             </>
           }
@@ -2585,10 +2684,12 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
             </span>
             <div>
               <p>
-                清空后将无法恢复这些测速结果。当前正在显示或进行中的测速不受影响，已下载的测速结果也不会被删除。
+                {t(
+                  '清空后将无法恢复这些测速结果。当前正在显示或进行中的测速不受影响，已下载的测速结果也不会被删除。',
+                )}
               </p>
               <p className="pb-speed-clear-dialog-hint">
-                共 <strong>{history.length}</strong> 条记录将被移除。
+                {t('共')} <strong>{history.length}</strong> {t('条记录将被移除。')}
               </p>
             </div>
           </div>

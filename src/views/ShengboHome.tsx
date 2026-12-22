@@ -1,6 +1,9 @@
+import { useMemo } from 'react'
 import { formatDuration } from '../lib/format'
 import { usePbox } from '../lib/usePbox'
 import { PBOX_CORE_CHIP } from '../lib/core'
+import { buildNodeLabels, labelForProxyName } from '../lib/regions'
+import { useI18n } from '../i18n'
 import { Icon } from '../art'
 import { DeepSea } from '../components/DeepSea'
 import { PowerButton } from '../components/PowerButton'
@@ -17,30 +20,35 @@ export interface ShengboHomeProps {
 }
 
 export function ShengboHome({ onGo, onNodePicker, onHelp, onModeChoice }: ShengboHomeProps) {
+  const { t, lang } = useI18n('overview')
   const {
     prefs,
     status,
     isConnected, connectionLabel,
     uptime,
     traffic,
-    currentLabel,
     currentNodeName,
     nodes,
     visualConnected, busy,
   } = usePbox()
 
   const modeValue = status?.mode === 'global' || status?.mode === 'direct' ? status.mode : 'rule'
-  const modeLabel = modeValue === 'global' ? '全局模式' : modeValue === 'direct' ? '直连模式' : '规则模式'
+  const modeLabel = modeValue === 'global' ? t('全局模式') : modeValue === 'direct' ? t('直连模式') : t('规则模式')
+  const currentLabel = useMemo(() => {
+    const labels = buildNodeLabels(nodes, lang)
+    const current = nodes.find((node) => node.name === currentNodeName)
+    return (current && labels[current.id]) || labelForProxyName(currentNodeName || 'P-BOX', lang)
+  }, [currentNodeName, lang, nodes])
 
   return (
     <>
       <main className="pb-home pb-home-c">
         <ShengboHeader active="overview" onGo={onGo} onHelp={onHelp} />
         <DeepSea still={prefs.reduceMotion} connected={visualConnected} down={traffic.down} up={traffic.up}/>
-        <section className="dive-status" aria-label="P-BOX 实时状态">
+        <section className="dive-status" aria-label={t('P-BOX 实时状态')}>
           <div className="dive-heading">
             <i />
-            <h1>{connectionLabel}</h1>
+            <h1>{t(connectionLabel)}</h1>
           </div>
           <time>{formatDuration(uptime)}</time>
           <PowerButton iconSize={24} showLabel />
@@ -60,34 +68,34 @@ export function ShengboHome({ onGo, onNodePicker, onHelp, onModeChoice }: Shengb
           </div>
         </section>
         <footer className="dive-dock">
-          <button type="button" className="no-drag" onClick={nodes.length ? onNodePicker : () => onGo('nodes')} title={nodes.length ? '切换当前节点' : '添加节点'}>
+          <button type="button" className="no-drag" onClick={nodes.length ? onNodePicker : () => onGo('nodes')} title={nodes.length ? t('切换当前节点') : t('添加节点')}>
             <RegionFlag code={currentLabel.code} />
             <div>
-              <small>当前节点</small>
-              <strong>{!nodes.length ? '添加节点' : currentNodeName ? currentLabel.label : '选择节点'}</strong>
+              <small>{t('当前节点')}</small>
+              <strong>{!nodes.length ? t('添加节点') : currentNodeName ? currentLabel.label : t('选择节点')}</strong>
             </div>
             <Icon name="chevron-down" size={16} />
           </button>
-          <button type="button" className="no-drag" onClick={onModeChoice} title="切换代理模式">
+          <button type="button" className="no-drag" onClick={onModeChoice} title={t('切换代理模式')}>
             <Icon name="route" size={24} />
             <div>
-              <small>代理模式</small>
+              <small>{t('代理模式')}</small>
               <strong>{modeLabel}</strong>
             </div>
             <Icon name="chevron-down" size={16} />
           </button>
           <div
             className="pb-shengbo-core no-drag"
-            title="随应用内置的 P-BOX 魔改 sing-box 核心"
+            title={t('随应用内置的 P-BOX 魔改 sing-box 核心')}
           >
             <Icon name="layers" size={24} />
             <div>
-              <small>代理核心</small>
-              <strong>{PBOX_CORE_CHIP}</strong>
+              <small>{t('代理核心')}</small>
+              <strong>{t(PBOX_CORE_CHIP)}</strong>
             </div>
           </div>
         </footer>
-        <span className="sr-only" aria-live="polite">{busy ? '正在处理操作' : ''}</span>
+        <span className="sr-only" aria-live="polite">{busy ? t('正在处理操作') : ''}</span>
       </main>
     </>
   )

@@ -1,5 +1,6 @@
 import { useId, useMemo } from 'react'
 import type { TrafficSample } from '../lib/usePbox'
+import { useI18n } from '../i18n'
 
 const W = 610
 const H = 112
@@ -27,8 +28,13 @@ interface TrafficChartProps {
  * Live 60-second throughput chart. When real samples exist it plots exactly those
  * bytes/sec values; before any traffic arrives it shows a flat baseline.
  */
-export function TrafficChart({ samples, className, ariaLabel = '最近 60 秒实时流量' }: TrafficChartProps) {
+export function TrafficChart({ samples, className, ariaLabel }: TrafficChartProps) {
+  const { t } = useI18n('traffic')
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
+  // Callers may pass a Chinese source label (e.g. the skin home charts) or an
+  // already-translated string; `t()` handles both and stays reactive to the
+  // current language. The default is owned here so every consumer localises.
+  const resolvedAriaLabel = t(ariaLabel || '最近 60 秒实时流量')
   const data = useMemo(() => {
     const downs = samples.map((s) => Math.max(0, s.down || 0))
     const ups = samples.map((s) => Math.max(0, s.up || 0))
@@ -55,7 +61,7 @@ export function TrafficChart({ samples, className, ariaLabel = '最近 60 秒实
       viewBox={`0 0 ${W} ${H}`}
       preserveAspectRatio="none"
       role="img"
-      aria-label={ariaLabel}
+      aria-label={resolvedAriaLabel}
     >
       <defs>
         <linearGradient id={`dn-${uid}`} x1="0" y1="0" x2="0" y2="1">

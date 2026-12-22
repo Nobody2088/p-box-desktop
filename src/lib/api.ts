@@ -15,6 +15,10 @@ import type {
   TrafficStatsResponse,
   TrafficSummaryResponse,
 } from './types'
+import { getLocale, localizeBackendText } from '../i18n'
+
+const isEnglishUi = () => getLocale() === 'en'
+const geoLang = () => (isEnglishUi() ? 'en' : 'zh-CN')
 
 export class ApiError extends Error {
   status?: number
@@ -58,7 +62,7 @@ export function subscribeRuntime(fn: (rt: RuntimeInfo) => void): () => void {
 function normalizeBootstrap(b: ElectronBootstrap): RuntimeInfo {
   if (!b.apiBase || !b.token) {
     throw new BootFailure(
-      b.engine?.error || '本机 P-BOX 引擎尚未就绪，请查看诊断日志。',
+      b.engine?.error || (isEnglishUi() ? 'The local P-BOX engine is not ready yet. Check the diagnostic log.' : '本机 P-BOX 引擎尚未就绪，请查看诊断日志。'),
       b.engine,
       b.engine?.logTail || [],
     )
@@ -69,7 +73,7 @@ function normalizeBootstrap(b: ElectronBootstrap): RuntimeInfo {
     firstLaunch: b.firstLaunch,
     apiBase: b.apiBase.replace(/\/$/, ''),
     token: b.token,
-    version: b.version || '0.0.1',
+    version: b.version || '0.0.2',
     isDev: b.isDev,
     consoleAvailable: b.consoleAvailable !== false,
     engine: b.engine,
@@ -126,7 +130,7 @@ export async function restartDesktopEngine(): Promise<RuntimeInfo | null> {
     setRuntime(rt)
     return rt
   }
-  throw new BootFailure(result?.error || '引擎重启失败', result?.engine)
+  throw new BootFailure(result?.error || (isEnglishUi() ? 'Engine restart failed' : '引擎重启失败'), result?.engine)
 }
 
 export function hasDesktopBridge(): boolean {
@@ -184,8 +188,8 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
         signal: controller.signal,
       })
     } catch (err) {
-      if (controller.signal.aborted) throw new ApiError('请求超时，请稍后重试', 408)
-      throw new ApiError('无法连接 P-BOX 本机引擎，请在设置中查看诊断信息。', 0, err)
+      if (controller.signal.aborted) throw new ApiError(isEnglishUi() ? 'Request timed out. Please try again later.' : '请求超时，请稍后重试', 408)
+      throw new ApiError(isEnglishUi() ? 'Unable to reach the local P-BOX engine. Check Diagnostics in Settings.' : '无法连接 P-BOX 本机引擎，请在设置中查看诊断信息。', 0, err)
     }
 
     const text = await response.text()
@@ -200,17 +204,20 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
     const rec = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null
     if (!response.ok) {
-      const message =
+      const rawMessage =
         (rec && (typeof rec.error === 'string' ? rec.error : typeof rec.message === 'string' ? rec.message : '')) ||
         (typeof payload === 'string' && payload.slice(0, 180)) ||
-        `请求失败（HTTP ${response.status}）`
+        (isEnglishUi() ? `Request failed (HTTP ${response.status})` : `请求失败（HTTP ${response.status}）`)
+      const message = localizeBackendText(rawMessage)
       throw new ApiError(message, response.status, payload)
     }
     if (rec && 'code' in rec && rec.code !== 0) {
       throw new ApiError(
-        (typeof rec.message === 'string' && rec.message) ||
-          (typeof rec.error === 'string' && rec.error) ||
-          'P-BOX 返回错误',
+        localizeBackendText(
+          (typeof rec.message === 'string' && rec.message) ||
+            (typeof rec.error === 'string' && rec.error) ||
+            (isEnglishUi() ? 'P-BOX returned an error' : 'P-BOX 返回错误'),
+        ),
         200,
         payload,
       )
@@ -425,10 +432,12 @@ export const api = {
     }),
   toolsSitesReset: () =>
     post<import('./types').ToolsSiteCatalog>('/api/desktop/tools/sites/reset', undefined, { timeoutMs: 20_000 }),
-  toolsMyIp: () => get<import('./types').ToolsLocation>('/api/desktop/tools/ip/myip', { timeoutMs: 30_000 }),
+  toolsMyIp: () =>
+    get<import('./types').ToolsLocation>(`/api/desktop/tools/ip/myip?lang=${geoLang()}`, { timeoutMs: 30_000 }),
   toolsLookupIp: (ip: string) =>
-    post<import('./types').ToolsLocation>('/api/desktop/tools/ip/lookup', { ip }, { timeoutMs: 30_000 }),
-  toolsDnsLeak: () => get<import('./types').ToolsDnsLeakResult>('/api/desktop/tools/dnsleak', { timeoutMs: 50_000 }),
+    post<import('./types').ToolsLocation>('/api/desktop/tools/ip/lookup', { ip, lang: geoLang() }, { timeoutMs: 30_000 }),
+  toolsDnsLeak: () =>
+    get<import('./types').ToolsDnsLeakResult>(`/api/desktop/tools/dnsleak?lang=${geoLang()}`, { timeoutMs: 50_000 }),
   toolsSpeedOptions: () =>
     get<import('./types').ToolsSpeedTestOptions>('/api/desktop/tools/speedtest/options', { timeoutMs: 15_000 }),
   toolsSpeedServers: (mode: import('./types').ToolsSpeedTestMode, force = false) =>

@@ -2,13 +2,13 @@ import { useState } from 'react'
 import { Icon } from '../../art'
 import { api } from '../../lib/api'
 import { cn } from '../../lib/format'
+import { useI18n } from '../../i18n'
 import { TechStage } from './TechStage'
 import {
   CopyButton,
   ToolsError,
   ToolsField,
   ToolsSpinner,
-  errorText,
 } from './shared'
 import '../../styles/tools-tech.css'
 import '../../styles/tools-tech-crypto.css'
@@ -206,7 +206,29 @@ function prettyJson(value: unknown): string {
   }
 }
 
+/**
+ * Extract the untranslated error source (API errors keep the raw backend text in
+ * `detail`). Rendering goes through `t()` so a live language switch re-translates
+ * the message, and backend text resolves through en/api + backend patterns just
+ * like `errorText` / `localizeBackendText` do.
+ */
+function cryptoErrorSource(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object') {
+    const detail = (err as { detail?: unknown }).detail
+    if (detail && typeof detail === 'object') {
+      const record = detail as Record<string, unknown>
+      if (typeof record.error === 'string' && record.error.trim()) return record.error
+      if (typeof record.message === 'string' && record.message.trim()) return record.message
+    }
+    const message = (err as { message?: unknown }).message
+    if (typeof message === 'string' && message.trim()) return message
+  }
+  if (typeof err === 'string' && err.trim()) return err
+  return fallback
+}
+
 export function CryptoTab() {
+  const { t } = useI18n('tools-crypto')
   const [cryptoType, setCryptoType] = useState<CryptoType>('base64')
   const [direction, setDirection] = useState<Direction>('encode')
   const [input, setInput] = useState('')
@@ -291,7 +313,7 @@ export function CryptoTab() {
             setOutput(data.result || '')
             setOutputLabel(outputLabelFor('jwt', 'encode'))
           } catch (err) {
-            setError(errorText(err, 'JWT Token 生成失败，请稍后重试。'))
+            setError(cryptoErrorSource(err, 'JWT Token 生成失败，请稍后重试。'))
           } finally {
             setLoading(null)
           }
@@ -316,7 +338,7 @@ export function CryptoTab() {
           setOutput(prettyJson(payload))
           setOutputLabel(outputLabelFor('jwt', 'decode'))
         } catch (err) {
-          setError(errorText(err, 'JWT 验证或解码失败，请检查 Token 与密钥。'))
+          setError(cryptoErrorSource(err, 'JWT 验证或解码失败，请检查 Token 与密钥。'))
         } finally {
           setLoading(null)
         }
@@ -339,7 +361,7 @@ export function CryptoTab() {
             setOutput(data.result || '')
             setOutputLabel(outputLabelFor('aes', 'encode'))
           } catch (err) {
-            setError(errorText(err, 'AES 加密失败，请稍后重试。'))
+            setError(cryptoErrorSource(err, 'AES 加密失败，请稍后重试。'))
           } finally {
             setLoading(null)
           }
@@ -351,7 +373,7 @@ export function CryptoTab() {
           setOutput(data.result || '')
           setOutputLabel(outputLabelFor('aes', 'decode'))
         } catch (err) {
-          setError(errorText(err, 'AES 解密失败，请检查密钥与密文。'))
+          setError(cryptoErrorSource(err, 'AES 解密失败，请检查密钥与密文。'))
         } finally {
           setLoading(null)
         }
@@ -369,7 +391,7 @@ export function CryptoTab() {
           setOutput(data.result || '')
           setOutputLabel(outputLabelFor(cryptoType, 'encode'))
         } catch (err) {
-          setError(errorText(err, '哈希计算失败，请稍后重试。'))
+          setError(cryptoErrorSource(err, '哈希计算失败，请稍后重试。'))
         } finally {
           setLoading(null)
         }
@@ -388,7 +410,12 @@ export function CryptoTab() {
             setOutput(data.result || '')
             setOutputLabel(outputLabelFor(cryptoType, 'encode'))
           } catch (err) {
-            setError(errorText(err, `${cryptoType === 'base64' ? 'Base64' : 'URL'} 编码失败，请稍后重试。`))
+            setError(
+              cryptoErrorSource(
+                err,
+                `${cryptoType === 'base64' ? 'Base64' : 'URL'} 编码失败，请稍后重试。`,
+              ),
+            )
           } finally {
             setLoading(null)
           }
@@ -408,7 +435,12 @@ export function CryptoTab() {
           setOutput(data.result || '')
           setOutputLabel(outputLabelFor(cryptoType, 'decode'))
         } catch (err) {
-          setError(errorText(err, `${cryptoType === 'base64' ? 'Base64' : 'URL'} 解码失败，请检查输入。`))
+          setError(
+            cryptoErrorSource(
+              err,
+              `${cryptoType === 'base64' ? 'Base64' : 'URL'} 解码失败，请检查输入。`,
+            ),
+          )
         } finally {
           setLoading(null)
         }
@@ -441,7 +473,7 @@ export function CryptoTab() {
       setOutputLabel(outputLabelFor('uuid', 'encode'))
       if (!lines.length) setError('UUID 生成失败：未返回结果。')
     } catch (err) {
-      setError(errorText(err, 'UUID 生成失败，请稍后重试。'))
+      setError(cryptoErrorSource(err, 'UUID 生成失败，请稍后重试。'))
     } finally {
       setLoading(null)
     }
@@ -450,8 +482,8 @@ export function CryptoTab() {
   const outputLines = output ? output.split(/\r?\n/).length : 0
   const outputMeta = output
     ? outputLines > 1
-      ? `${outputLines} 行 · ${output.length} 字符`
-      : `${output.length} 字符`
+      ? t('{lines} 行 · {chars} 字符', { lines: outputLines, chars: output.length })
+      : t('{n} 字符', { n: output.length })
     : ''
 
   const activeType = CRYPTO_TYPES.find((item) => item.id === cryptoType) || CRYPTO_TYPES[0]
@@ -479,19 +511,21 @@ export function CryptoTab() {
         icon="key"
         tone="violet"
         kicker="LOCAL CRYPTO WORKBENCH"
-        title="本地加密实验台"
-        description="Base64、URL、哈希、AES-256-GCM、JWT、UUID 本地运算；纯内存处理，不上传、不落盘。"
+        title={t('本地加密实验台')}
+        description={t('Base64、URL、哈希、AES-256-GCM、JWT、UUID 本地运算；纯内存处理，不上传、不落盘。')}
         className={cn('pb-crypto-stage', busy && 'is-busy')}
         badges={
           <>
             <span className={cn('pb-tools-stage-pill', busy ? 'is-warn' : 'is-good')}>
               <i aria-hidden="true" />
-              {busy ? '运算中' : '本机运算'}
+              {t(busy ? '运算中' : '本机运算')}
             </span>
             <span className="pb-tools-stage-pill is-quiet pb-crypto-algo-pill">
-              当前算法 · <b>{algoName}</b>
+              {t('当前算法')} · <b>{algoName}</b>
             </span>
-            <span className="pb-tools-stage-pill is-quiet">支持 7 种</span>
+            <span className="pb-tools-stage-pill is-quiet">
+              {t('支持 {n} 种', { n: CRYPTO_TYPES.length })}
+            </span>
           </>
         }
       >
@@ -518,7 +552,9 @@ export function CryptoTab() {
           </div>
           <div className="pb-crypto-stage-boundary">
             <Icon name="shield-check" size={13} />
-            <span>安全边界 · 输入与密钥仅在本机内存参与运算，不写入配置 / 日志，也不会上传。</span>
+            <span>
+              {t('安全边界 · 输入与密钥仅在本机内存参与运算，不写入配置 / 日志，也不会上传。')}
+            </span>
           </div>
         </div>
 
@@ -610,7 +646,7 @@ export function CryptoTab() {
             ALGORITHM DECK
           </span>
           <strong className="pb-tools-label" id="pb-tools-crypto-type-label">
-            工具类型
+            {t('工具类型')}
           </strong>
         </div>
         <div className="pb-crypto-types" role="group" aria-labelledby="pb-tools-crypto-type-label">
@@ -651,11 +687,11 @@ export function CryptoTab() {
                   <i aria-hidden="true" />
                   INPUT / PARAMETERS
                 </span>
-                <h2>输入 / 参数</h2>
+                <h2>{t('输入 / 参数')}</h2>
               </div>
             </div>
             <span className="pb-crypto-panel-chip">
-              <Icon name="shield-check" size={12} /> 仅本机处理
+              <Icon name="shield-check" size={12} /> {t('仅本机处理')}
             </span>
           </div>
 
@@ -664,8 +700,8 @@ export function CryptoTab() {
               <Icon name={activeType.icon} size={14} />
             </span>
             <p>
-              <span className="pb-crypto-hint-label">当前算法</span>
-              {TYPE_HINTS[cryptoType]}
+              <span className="pb-crypto-hint-label">{t('当前算法')}</span>
+              {t(TYPE_HINTS[cryptoType])}
             </p>
           </div>
 
@@ -673,8 +709,8 @@ export function CryptoTab() {
             <div className="pb-crypto-fields">
               <ToolsField
                 htmlFor="pb-tools-crypto-count"
-                label="生成数量"
-                hint="一次最多生成 20 个，每行一个"
+                label={t('生成数量')}
+                hint={t('一次最多生成 20 个，每行一个')}
                 aside="1 – 20"
                 className="pb-crypto-count-field"
               >
@@ -696,7 +732,7 @@ export function CryptoTab() {
                   <b>FORMAT</b> RFC 4122 · v4
                 </span>
                 <span>
-                  <b>RANGE</b> 1 – 20 / 次
+                  <b>RANGE</b> {t('1 – 20 / 次')}
                 </span>
                 <span>
                   <b>ENTROPY</b> 122 bit
@@ -707,9 +743,9 @@ export function CryptoTab() {
             <div className="pb-crypto-fields">
               <ToolsField
                 htmlFor="pb-tools-crypto-input"
-                label={spec.label}
-                hint={spec.hint}
-                aside={`${input.length} 字符`}
+                label={t(spec.label)}
+                hint={t(spec.hint)}
+                aside={t('{n} 字符', { n: input.length })}
               >
                 <textarea
                   id="pb-tools-crypto-input"
@@ -718,7 +754,7 @@ export function CryptoTab() {
                     (isJwt || isAes) && 'is-code',
                   )}
                   rows={isJwt ? 5 : 4}
-                  placeholder={spec.placeholder}
+                  placeholder={t(spec.placeholder)}
                   autoComplete="off"
                   autoCapitalize="off"
                   autoCorrect="off"
@@ -733,19 +769,19 @@ export function CryptoTab() {
                 <div className={cn('pb-crypto-keys', isJwt && 'is-jwt')}>
                   <ToolsField
                     htmlFor="pb-tools-crypto-key"
-                    label={isAes ? '密钥' : 'JWT 密钥'}
+                    label={isAes ? t('密钥') : t('JWT 密钥')}
                     className="pb-crypto-key-field"
                     hint={
                       isAes
-                        ? '加密与解密需要使用同一个密钥；密钥仅用于本次本地处理，不会被保存。'
-                        : '生成 Token 需要密钥；解码时填写密钥会校验 HS256 签名，留空则仅解码内容。'
+                        ? t('加密与解密需要使用同一个密钥；密钥仅用于本次本地处理，不会被保存。')
+                        : t('生成 Token 需要密钥；解码时填写密钥会校验 HS256 签名，留空则仅解码内容。')
                     }
                   >
                     <input
                       id="pb-tools-crypto-key"
                       className="pb-tools-input"
                       type="text"
-                      placeholder={isAes ? '输入 AES 密钥' : '输入 HS256 密钥'}
+                      placeholder={isAes ? t('输入 AES 密钥') : t('输入 HS256 密钥')}
                       autoComplete="off"
                       autoCapitalize="off"
                       autoCorrect="off"
@@ -758,9 +794,9 @@ export function CryptoTab() {
                   {isJwt && (
                     <ToolsField
                       htmlFor="pb-tools-crypto-expires"
-                      label="有效期（秒）"
+                      label={t('有效期（秒）')}
                       className="pb-crypto-expires-field"
-                      hint="0 或留空表示不过期；仅生成 Token 时生效"
+                      hint={t('0 或留空表示不过期；仅生成 Token 时生效')}
                     >
                       <input
                         id="pb-tools-crypto-expires"
@@ -770,7 +806,7 @@ export function CryptoTab() {
                         min={0}
                         max={31536000}
                         step={1}
-                        placeholder="0 表示不过期"
+                        placeholder={t('0 表示不过期')}
                         value={expires}
                         onChange={(event) => setExpires(event.target.value)}
                         disabled={busy}
@@ -794,7 +830,7 @@ export function CryptoTab() {
                   onClick={() => void generateUuids()}
                 >
                   {loading === 'uuid' ? <ToolsSpinner small /> : <Icon name="plus" size={15} />}
-                  {loading === 'uuid' ? '生成中…' : '生成 UUID'}
+                  {loading === 'uuid' ? t('生成中…') : t('生成 UUID')}
                 </button>
               ) : (
                 <>
@@ -814,7 +850,7 @@ export function CryptoTab() {
                         size={15}
                       />
                     )}
-                    {loading === 'encode' ? '处理中…' : encodeLabel}
+                    {loading === 'encode' ? t('处理中…') : t(encodeLabel)}
                   </button>
                   {canDecode && (
                     <button
@@ -830,17 +866,19 @@ export function CryptoTab() {
                       ) : (
                         <Icon name={cryptoType === 'jwt' ? 'shield-check' : 'rotate-ccw'} size={15} />
                       )}
-                      {loading === 'decode' ? '处理中…' : decodeLabel}
+                      {loading === 'decode' ? t('处理中…') : t(decodeLabel)}
                     </button>
                   )}
                 </>
               )}
-              <span className="pb-crypto-actions-hint">{actionHint}</span>
+              <span className="pb-crypto-actions-hint">{t(actionHint)}</span>
             </div>
             <div className="pb-crypto-boundary">
               <Icon name="shield-check" size={14} />
               <span>
-                加密工具只做本地数据处理：输入与密钥仅在本机内存中参与计算，不会上传，也不会写入配置文件或日志。
+                {t(
+                  '加密工具只做本地数据处理：输入与密钥仅在本机内存中参与计算，不会上传，也不会写入配置文件或日志。',
+                )}
               </span>
             </div>
           </div>
@@ -861,12 +899,12 @@ export function CryptoTab() {
                   <i aria-hidden="true" />
                   RESULT / TELEMETRY
                 </span>
-                <h2>运算结果</h2>
+                <h2>{t('运算结果')}</h2>
               </div>
             </div>
             <span className={cn('pb-crypto-status', `is-${resultState}`)}>
               <i aria-hidden="true" />
-              {resultStateLabel}
+              {t(resultStateLabel)}
             </span>
           </div>
 
@@ -874,13 +912,13 @@ export function CryptoTab() {
             <div className="pb-crypto-output-head">
               <div className="pb-crypto-output-title">
                 <span className="pb-crypto-output-kicker">OUTPUT</span>
-                <span className="pb-tools-label">{output ? outputLabel : '输出结果'}</span>
+                <span className="pb-tools-label">{output ? t(outputLabel) : t('输出结果')}</span>
                 {output && <span className="pb-tools-crypto-output-meta">{outputMeta}</span>}
               </div>
               <CopyButton
                 id="pb-tools-crypto-copy"
                 text={output}
-                label="复制结果"
+                label={t('复制结果')}
                 className="pb-tools-crypto-copy"
               />
             </div>
@@ -891,17 +929,19 @@ export function CryptoTab() {
                   <span className="pb-crypto-loading-orbit" aria-hidden="true">
                     <ToolsSpinner />
                   </span>
-                  <strong>正在本机运算…</strong>
-                  <small>{loadingAction} · 输入与密钥不会离开内存</small>
+                  <strong>{t('正在本机运算…')}</strong>
+                  <small>
+                    {t('{action} · 输入与密钥不会离开内存', { action: t(loadingAction) })}
+                  </small>
                   <span className="pb-crypto-progress" aria-hidden="true">
                     <i />
                   </span>
                 </div>
               ) : error ? (
                 <div className="pb-crypto-error-wrap">
-                  <ToolsError message={error} />
+                  <ToolsError message={t(error)} />
                   <span className="pb-crypto-error-foot">
-                    <Icon name="shield-check" size={12} /> 错误仅显示在本机界面，不会上传或写入日志。
+                    <Icon name="shield-check" size={12} /> {t('错误仅显示在本机界面，不会上传或写入日志。')}
                   </span>
                 </div>
               ) : output ? (
@@ -909,7 +949,7 @@ export function CryptoTab() {
                   id="pb-tools-crypto-output"
                   className="pb-tools-crypto-output"
                   tabIndex={0}
-                  aria-label={`${outputLabel}输出`}
+                  aria-label={t('{label}输出', { label: t(outputLabel) })}
                 >
                   {output}
                 </pre>
@@ -918,8 +958,8 @@ export function CryptoTab() {
                   <span className="pb-crypto-empty-glyph" aria-hidden="true">
                     <Icon name={activeType.icon} size={22} />
                   </span>
-                  <strong>输出区待命</strong>
-                  <p>在左侧填写内容并执行操作，运算结果会出现在这里。</p>
+                  <strong>{t('输出区待命')}</strong>
+                  <p>{t('在左侧填写内容并执行操作，运算结果会出现在这里。')}</p>
                   <span className="pb-crypto-empty-flow" aria-hidden="true">
                     <span>INPUT</span>
                     <i />
@@ -934,13 +974,13 @@ export function CryptoTab() {
 
           <div className="pb-crypto-result-foot">
             <span>
-              <Icon name="cpu" size={12} /> 本机内存运算
+              <Icon name="cpu" size={12} /> {t('本机内存运算')}
             </span>
             <span>
-              <Icon name="shield-check" size={12} /> 不写入配置 / 日志
+              <Icon name="shield-check" size={12} /> {t('不写入配置 / 日志')}
             </span>
             <span>
-              <Icon name="eye-off" size={12} /> 不上传
+              <Icon name="eye-off" size={12} /> {t('不上传')}
             </span>
           </div>
         </section>

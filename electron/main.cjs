@@ -23,6 +23,7 @@ const { createLogger } = require('./logger.cjs');
 const { createStaticServer, DEFAULT_PREFERRED_PORT } = require('./static-server.cjs');
 const { StandaloneEngine } = require('./engine.cjs');
 const { createTray } = require('./tray.cjs');
+const { normalizeLang, tr, updateDialogs } = require('./native-i18n.cjs');
 
 const APP_ID = 'com.pbox.desktop';
 const APP_NAME = 'P-BOX';
@@ -77,6 +78,7 @@ const state = {
   log: null,
   lastError: null,
   badge: '',
+  language: 'zh',
 };
 
 let shutdownStarted = false;
@@ -226,12 +228,33 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+function uiLanguageFile() {
+  return path.join(app.getPath('userData'), 'ui-language-v1');
+}
+function loadUiLanguage() {
+  try {
+    return normalizeLang(fs.readFileSync(uiLanguageFile(), 'utf8').trim());
+  } catch {
+    return 'zh';
+  }
+}
+function saveUiLanguage(lang) {
+  try {
+    fs.mkdirSync(path.dirname(uiLanguageFile()), { recursive: true });
+    fs.writeFileSync(uiLanguageFile(), normalizeLang(lang), { mode: 0o600 });
+  } catch {
+    /* best effort; renderer prefs remain authoritative */
+  }
+}
+
 function buildFallbackHtml({ title, message, detail } = {}) {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title || 'P-BOX')}</title>
+  const lang = normalizeLang(state.language);
+  const T = (key, vars) => tr(lang, key, vars);
+  return `<!doctype html><html lang="${lang === 'en' ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><title>${escapeHtml(title || 'P-BOX')}</title>
 <style>html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#eef4fc;color:#14213d;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:24px;box-sizing:border-box}
 .card{max-width:560px;background:#fff;border:1px solid #dbe4f1;border-radius:22px;padding:30px;box-shadow:0 20px 70px #1c40851a}
 h1{font-size:22px;margin:0 0 10px}p{line-height:1.7;color:#5b6b82;margin:0 0 12px}pre{font-size:11px;line-height:1.6;white-space:pre-wrap;word-break:break-word;background:#f1f5fb;border-radius:12px;padding:12px;color:#4a5a72;max-height:220px;overflow:auto}</style></head>
-<body><div class="card"><h1>${escapeHtml(title || 'P-BOX 界面加载失败')}</h1><p>${escapeHtml(message || '')}</p>${detail ? `<pre>${escapeHtml(detail)}</pre>` : ''}<p>请重新启动 P-BOX；若问题持续出现，请查看应用日志目录。本机代理核心由主进程独立管理，不会因此丢失配置。</p></div></body></html>`;
+<body><div class="card"><h1>${escapeHtml(title || T('loadErrorTitle'))}</h1><p>${escapeHtml(message || '')}</p>${detail ? `<pre>${escapeHtml(detail)}</pre>` : ''}<p>${escapeHtml(T('fallbackFooter'))}</p></div></body></html>`;
 }
 
 function showFallbackPage(win, payload) {
@@ -400,11 +423,11 @@ function createMainWindow() {
     logError(`main window did-fail-load: ${errorCode} ${errorDescription} ${validatedURL}`);
     if (state.fallbackShown) return;
     showFallbackPage(win, {
-      title: IS_DEV ? '无法连接开发服务器' : 'P-BOX 界面加载失败',
+      title: IS_DEV ? tr(state.language, 'devConnectTitle') : tr(state.language, 'loadErrorTitle'),
       message: IS_DEV
-        ? `无法连接 Vite 开发服务器（${state.rendererUrl}）。请确认 npm run dev 已启动。`
-        : `无法从本机静态服务加载界面（${state.rendererUrl || ''}）。`,
-      detail: `错误: ${errorDescription || errorCode} (${validatedURL || '-'})`,
+        ? tr(state.language, 'devConnectMessage', { url: state.rendererUrl || '' })
+        : tr(state.language, 'staticLoadMessage', { url: state.rendererUrl || '' }),
+      detail: tr(state.language, 'errorDetail', { error: errorDescription || errorCode, url: validatedURL || '-' }),
     });
   });
   wc.on('render-process-gone', (_event, details) => {
@@ -640,6 +663,7 @@ function createTrayHandle() {
       },
       onQuit: () => requestQuit(),
       onLog: (msg) => logWarn(msg),
+      language: state.language,
     });
   } catch (err) {
     state.trayHandle = null;
@@ -652,71 +676,72 @@ function buildAppMenu() {
     Menu.setApplicationMenu(null);
     return;
   }
+  const T = (key) => tr(state.language, key);
   const template = [
     {
       label: 'P-BOX',
       submenu: [
-        { role: 'about', label: '关于 P-BOX' },
+        { role: 'about', label: T('about') },
         { type: 'separator' },
-        { label: '显示主窗口', accelerator: 'Command+Shift+H', click: () => showMainWindow() },
+        { label: T('showMain'), accelerator: 'Command+Shift+H', click: () => showMainWindow() },
         { type: 'separator' },
-        { role: 'hide', label: '隐藏 P-BOX' },
-        { role: 'hideOthers', label: '隐藏其他' },
-        { role: 'unhide', label: '全部显示' },
+        { role: 'hide', label: T('hide') },
+        { role: 'hideOthers', label: T('hideOthers') },
+        { role: 'unhide', label: T('unhide') },
         { type: 'separator' },
-        { label: '退出 P-BOX', accelerator: 'Command+Q', click: () => requestQuit() },
+        { label: T('quit'), accelerator: 'Command+Q', click: () => requestQuit() },
       ],
     },
     {
-      label: '编辑',
+      label: T('edit'),
       submenu: [
-        { role: 'undo', label: '撤销' },
-        { role: 'redo', label: '重做' },
+        { role: 'undo', label: T('undo') },
+        { role: 'redo', label: T('redo') },
         { type: 'separator' },
-        { role: 'cut', label: '剪切' },
-        { role: 'copy', label: '复制' },
-        { role: 'paste', label: '粘贴' },
-        { role: 'selectAll', label: '全选' },
+        { role: 'cut', label: T('cut') },
+        { role: 'copy', label: T('copy') },
+        { role: 'paste', label: T('paste') },
+        { role: 'selectAll', label: T('selectAll') },
       ],
     },
     {
-      label: '显示',
+      label: T('view'),
       submenu: [
         ...(IS_DEV
           ? [
-              { role: 'reload', label: '重新加载界面' },
-              { role: 'forceReload', label: '强制重新加载界面' },
-              { role: 'toggleDevTools', label: '开发者工具' },
+              { role: 'reload', label: T('reload') },
+              { role: 'forceReload', label: T('forceReload') },
+              { role: 'toggleDevTools', label: T('devtools') },
               { type: 'separator' },
             ]
           : []),
-        { role: 'resetZoom', label: '实际大小' },
-        { role: 'zoomIn', label: '放大' },
-        { role: 'zoomOut', label: '缩小' },
+        { role: 'resetZoom', label: T('actualSize') },
+        { role: 'zoomIn', label: T('zoomIn') },
+        { role: 'zoomOut', label: T('zoomOut') },
         { type: 'separator' },
-        { role: 'togglefullscreen', label: '切换全屏幕' },
+        { role: 'togglefullscreen', label: T('toggleFullscreen') },
       ],
     },
     {
-      label: '窗口',
+      label: T('window'),
       submenu: [
-        { role: 'minimize', label: '最小化' },
-        { role: 'close', label: '关闭窗口（隐藏到托盘）' },
+        { role: 'minimize', label: T('minimize') },
+        { role: 'close', label: T('closeWindow') },
         { type: 'separator' },
-        { role: 'front', label: '前置全部窗口' },
+        { role: 'front', label: T('bringAllFront') },
       ],
     },
     {
-      label: '帮助',
+      label: T('help'),
       submenu: [
         {
-          label: '打开日志目录',
+          label: T('openLogs'),
           click: () => {
             void shell.openPath(state.paths.logDir);
           },
         },
         {
-          label: '打开用户数据目录',
+          label: T('openUserData'),
           click: () => {
             void shell.openPath(state.paths.userDataDir);
           },
@@ -804,13 +829,28 @@ function registerIpc() {
 
   handle('pbox:updates',(e,kind,action)=>{
     if (!e.senderFrame || e.senderFrame!==e.sender.mainFrame || !isSameOrigin(e.senderFrame.url,state.rendererOrigin) || !globalThis.pboxUpdates) throw Error('当前环境无法执行更新');
-    return globalThis.pboxUpdates.ipc(kind,action,{app,state,dialog});
+    return globalThis.pboxUpdates.ipc(kind,action,{app,state,dialog:updateDialogs(dialog,state.language,kind)});
   });
   const backup = require('./backup.cjs').controller({app,state,dialog});
   handle('pbox:backup', (e,action,payload) => {
     if (!e.senderFrame || e.senderFrame!==e.sender.mainFrame || !isSameOrigin(e.senderFrame.url,state.rendererOrigin)) throw Error('未授权');
     return backup(action,payload);
   });
+  handle('pbox:set-language', (event, language) => {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+        !isSameOrigin(event.senderFrame.url, state.rendererOrigin)) {
+      throw new Error('Unauthorized');
+    }
+    state.language = normalizeLang(language);
+    saveUiLanguage(state.language);
+    quick?.setLanguage(state.language);
+    buildAppMenu();
+    if (state.trayHandle && typeof state.trayHandle.setLanguage === 'function') {
+      state.trayHandle.setLanguage(state.language);
+    }
+    return { ok: true, language: state.language };
+  });
+
   const origin = require('./origin.cjs').createOrigin({
     file: path.join(app.getPath('userData'), 'origin-consent-v1'),
     blocked: () => {
@@ -819,11 +859,11 @@ function registerIpc() {
         !!engine.child || !!engine.state?.systemProxy?.enabled;
     },
   });
-  handle('pbox:origin', (event, action) => {
+  handle('pbox:origin', (event, action, lang) => {
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
         !isSameOrigin(event.senderFrame.url, state.rendererOrigin) ||
         !['check', 'once', 'enable', 'clear'].includes(action)) return null;
-    return origin(action);
+    return origin(action, lang === 'en' ? 'en' : 'zh-CN');
   });
 
   handle('pbox:bootstrap', async () => {
@@ -923,11 +963,12 @@ function configureSession() {
 
 async function onReady() {
   try {
+    state.language = loadUiLanguage();
     app.setAboutPanelOptions({
       applicationName: APP_NAME,
       applicationVersion: (globalThis.pboxUpdates?.current.app || app.getVersion()),
       version: (globalThis.pboxUpdates?.current.app || app.getVersion()),
-      copyright: 'P-BOX · 独立桌面代理客户端',
+      copyright: tr(state.language, 'aboutCopyright'),
     });
     state.paths = resolvePaths();
     initLogger();
@@ -963,7 +1004,7 @@ async function onReady() {
     state.lastError = errText(err);
     logError(`fatal startup error: ${state.lastError}`);
     try {
-      dialog.showErrorBox('P-BOX 启动失败', `${err && err.message ? err.message : err}\n\n日志: ${state.paths ? state.paths.mainLog : ''}`);
+      dialog.showErrorBox(tr(state.language, 'startupErrorTitle'), `${err && err.message ? err.message : err}\n\n${tr(state.language, 'startupLogLabel')}: ${state.paths ? state.paths.mainLog : ''}`);
     } catch {
       /* ignore */
     }
@@ -1014,7 +1055,7 @@ if (!gotSingleInstanceLock) {
     .catch((err) => {
       logError(`whenReady failed: ${errText(err)}`);
       try {
-        dialog.showErrorBox('P-BOX 启动失败', errText(err));
+        dialog.showErrorBox(tr(state.language, 'startupErrorTitle'), errText(err));
       } catch {
         /* ignore */
       }

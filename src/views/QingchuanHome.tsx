@@ -1,7 +1,10 @@
+import { useMemo } from 'react'
 import { formatDuration } from '../lib/format'
 import { latencyText, resolveLatency } from '../lib/nodeUtils'
 import { usePbox } from '../lib/usePbox'
 import { PBOX_CORE_CHIP, PBOX_CORE_NAME } from '../lib/core'
+import { buildNodeLabels, labelForProxyName } from '../lib/regions'
+import { useI18n } from '../i18n'
 import { ForestScene, Icon } from '../art'
 import { PowerButton } from '../components/PowerButton'
 import { RegionFlag } from '../components/RegionFlag'
@@ -18,6 +21,7 @@ export interface HomeProps {
 }
 
 export function QingchuanHome({ onGo, onNodePicker, onHelp }: HomeProps) {
+  const { t, lang } = useI18n('overview')
   const {
     prefs,
     status,
@@ -25,7 +29,6 @@ export function QingchuanHome({ onGo, onNodePicker, onHelp }: HomeProps) {
     proxies,
     delays,
     currentNodeName,
-    currentLabel,
     isConnected, connectionLabel, powerLabel,
     uptime,
     traffic,
@@ -42,7 +45,12 @@ export function QingchuanHome({ onGo, onNodePicker, onHelp }: HomeProps) {
   const latency = currentNodeName
     ? resolveLatency({ name: currentNodeName, proxies, nodes, delays })
     : null
-  const modeLabel = modeValue === 'global' ? '全局模式' : modeValue === 'direct' ? '直连模式' : '规则模式'
+  const modeLabel = modeValue === 'global' ? t('全局模式') : modeValue === 'direct' ? t('直连模式') : t('规则模式')
+  const currentLabel = useMemo(() => {
+    const labels = buildNodeLabels(nodes, lang)
+    const current = nodes.find((node) => node.name === currentNodeName)
+    return (current && labels[current.id]) || labelForProxyName(currentNodeName || 'P-BOX', lang)
+  }, [currentNodeName, lang, nodes])
 
   return (
     <>
@@ -56,16 +64,16 @@ export function QingchuanHome({ onGo, onNodePicker, onHelp }: HomeProps) {
             <div className="bigstate">
               <span className="state">
                 <i />
-                {connectionLabel}
+                {t(connectionLabel)}
               </span>
             </div>
             <span className="time">{formatDuration(uptime)}</span>
             <div className="conn">
               <PowerButton iconSize={31} />
               <div>
-                <b>{powerLabel}</b>
+                <b>{t(powerLabel)}</b>
                 <span>
-                  {PBOX_CORE_NAME} · {modeLabel}
+                  {t(PBOX_CORE_NAME)} · {modeLabel}
                 </span>
               </div>
             </div>
@@ -75,38 +83,38 @@ export function QingchuanHome({ onGo, onNodePicker, onHelp }: HomeProps) {
         <div className="fields">
           <div className="controls">
             <div className="notch">
-              <h3>当前节点</h3>
+              <h3>{t('当前节点')}</h3>
               <button
                 type="button"
                 className="nodepick no-drag"
                 onClick={nodes.length ? onNodePicker : () => onGo('nodes')}
-                title={nodes.length ? '切换当前节点' : '添加节点'}
-                aria-label={!nodes.length ? '添加节点' : `当前节点 ${currentLabel.label}，点击切换`}
+                title={nodes.length ? t('切换当前节点') : t('添加节点')}
+                aria-label={!nodes.length ? t('添加节点') : t('当前节点 {label}，点击切换', { label: currentLabel.label })}
               >
                 <RegionFlag code={currentLabel.code} />
-                <strong>{!nodes.length ? '添加节点' : currentNodeName ? currentLabel.label : '选择节点'}</strong>
+                <strong>{!nodes.length ? t('添加节点') : currentNodeName ? currentLabel.label : t('选择节点')}</strong>
                 {!!nodes.length && currentNodeName && <small className={latency !== null && latency > 110 ? 'ping amber' : 'ping'}>
                   {latency !== null && latency > 0 ? `${latency} ms` : latencyText(latency, { testing: testingAll })}
                 </small>}
                 <Icon name="chevron-right" size={16} />
               </button>
             </div>
-            <SettingRow icon="cpu" title="代理核心">
+            <SettingRow icon="cpu" title={t('代理核心')}>
               <span
                 className="pb-core-static"
-                title="随应用内置的 P-BOX 魔改 sing-box 核心"
+                title={t('随应用内置的 P-BOX 魔改 sing-box 核心')}
               >
                 <Icon name="layers" size={14} />
-                {PBOX_CORE_CHIP}
+                {t(PBOX_CORE_CHIP)}
               </span>
             </SettingRow>
-            <SettingRow icon="route" title="代理模式">
+            <SettingRow icon="route" title={t('代理模式')}>
               <Segmented
-                ariaLabel="代理模式"
+                ariaLabel={t('代理模式')}
                 options={[
-                  { value: 'rule', label: '规则' },
-                  { value: 'global', label: '全局' },
-                  { value: 'direct', label: '直连' },
+                  { value: 'rule', label: t('规则') },
+                  { value: 'global', label: t('全局') },
+                  { value: 'direct', label: t('直连') },
                 ]}
                 value={modeValue}
                 disabled={!!busy}
@@ -116,38 +124,38 @@ export function QingchuanHome({ onGo, onNodePicker, onHelp }: HomeProps) {
           </div>
           <div className="divider" aria-hidden="true" />
           <div className="controls">
-            <SettingRow icon="monitor" title="系统代理">
+            <SettingRow icon="monitor" title={t('系统代理')}>
               <SwitchControl
                 checked={systemProxyOn}
                 onChange={() => void toggleSystemProxy()}
-                label="系统代理"
+                label={t('系统代理')}
                 disabled={!!busy}
-                title="连接时把系统代理指向 P-BOX 本机端口"
+                title={t('连接时把系统代理指向 P-BOX 本机端口')}
               />
             </SettingRow>
-            <SettingRow icon="network" title="TUN 模式">
+            <SettingRow icon="network" title={t('TUN 模式')}>
               <SwitchControl
                 checked={tunOn}
                 onChange={() => void toggleTun()}
-                label="TUN 模式"
+                label={t('TUN 模式')}
                 disabled={!!busy||(!tunSupported&&!tunOn)}
-                title={tunSupported?'通过虚拟网卡接管流量':'当前权限不可用，请使用系统代理'}
+                title={tunSupported?t('通过虚拟网卡接管流量'):t('当前权限不可用，请使用系统代理')}
               />
             </SettingRow>
             <div className="pb-entry-hint">
               <Icon name="shield-check" size={15} />
-              <span>{isConnected ? (status?.allowLan?'局域网已开放 · 仅在可信网络使用':'本机入口 127.0.0.1 · 仅限本机') : '点击电源连接本机代理核心'}</span>
+              <span>{isConnected ? (status?.allowLan?t('局域网已开放 · 仅在可信网络使用'):t('本机入口 127.0.0.1 · 仅限本机')) : t('点击电源连接本机代理核心')}</span>
             </div>
           </div>
         </div>
 
         <section className="traffic">
           <div className="overview">
-            <h3>实时流量</h3>
-            <span>最近 60 秒</span>
+            <h3>{t('实时流量')}</h3>
+            <span>{t('最近 60 秒')}</span>
             <button type="button" className="no-drag" onClick={() => onGo('traffic')}>
               <Icon name="arrow-up-right" size={17} />
-              查看流量统计
+              {t('查看流量统计')}
             </button>
           </div>
           <div className="rates">

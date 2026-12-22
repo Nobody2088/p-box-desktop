@@ -1,0 +1,49 @@
+/**
+ * i18n (rules-tabs domain) — English copy runs longer than the Chinese source.
+ * These overrides only apply in English (`html[data-lang="en"]`) and keep the
+ * routing hero / tab strip / updater labels inside narrow viewports.
+ */
+
+/* Narrow viewports: the 3-way mode switch ("Rule / Global / Direct") used to
+   require 194px and got clipped inside the hero at 430px (content ≈ 164px). */
+@media (max-width: 560px) {
+  html[data-lang="en"] .pb-rh-modeblock { flex: 1 1 100%; max-width: 100%; width: 100%; }
+  html[data-lang="en"] .pb-rh-modeblock .segments { max-width: 100%; box-sizing: border-box; }
+  html[data-lang="en"] .pb-rh-modeblock .segments button {
+    min-width: 0; flex: 1 1 0; padding-left: 6px; padding-right: 6px; font-size: 11.5px;
+  }
+  html[data-lang="en"] .pb-rules-hero { overflow-wrap: anywhere; }
+}
+
+@media (max-width: 400px) {
+  html[data-lang="en"] .pb-rh-modeblock .segments { flex-wrap: wrap; }
+  html[data-lang="en"] .pb-rh-modeblock .segments button { flex: 1 1 44px; }
+}
+
+/* The updater hero's compact "16 rule sets · 14 updatable" line and stat rows
+   should never clip English text on tablet widths. */
+@media (max-width: 1180px) {
+  html[data-lang="en"] .pb-rs-stat strong,
+  html[data-lang="en"] .pb-rs-stat span { white-space: normal; overflow: visible; text-overflow: clip; }
+  html[data-lang="en"] .pb-rs-stat strong { line-height: 1.4; }
+  html[data-lang="en"] .pb-rs-hero-title p { max-width: 720px; }
+}
+
+/* English "Update all" / "Refresh status" are wider than the Chinese buttons:
+   let the hero actions wrap instead of squeezing the title at 1120px. */
+@media (max-width: 1180px) {
+  html[data-lang="en"] .pb-rs-hero-actions { flex-wrap: wrap; }
+}
+
+/* Custom-rules rows: English target pills ("Primary proxy", "Work & Collaboration")
+   can be wider than their Chinese counterparts; keep them within the row. */
+@media (max-width: 900px) {
+  html[data-lang="en"] .pb-cr-target { max-width: 100%; }
+  html[data-lang="en"] .pb-cr-target span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html[data-lang="en"] .pb-custom-value { overflow-wrap: anywhere; }
+}
+
+/* Ruleset rows: long English error messages should wrap rather than push the
+   retry button outside the card. */
+html[data-lang="en"] .pb-rs-rowerror { overflow-wrap: anywhere; }
+html[data-lang="en"] .pb-rs-fail-err { overflow-wrap: anywhere; }

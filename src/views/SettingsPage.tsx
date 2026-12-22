@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Maintenance } from '../components/Maintenance'
+import { LanguageToggle } from '../components/LanguageToggle'
 import { Icon } from '../art'
 import { Modal } from '../components/Modal'
+import { useI18n, translate } from '../i18n'
 import { ActionButton, Badge, MiniStat, PageHeader, Section } from '../components/Page'
 import { Segmented, SwitchControl } from '../components/controls'
 import { api } from '../lib/api'
@@ -25,11 +27,19 @@ import {
 } from '../lib/types'
 import { usePbox } from '../lib/usePbox'
 import '../styles/pages-settings.css'
+import '../styles/i18n-settings.css'
 
 const SKIN_COVERS: Record<SkinCode, string> = {
   a: './skins/qingchuan.jpg',
   b: './skins/xinghang.jpg',
   c: './skins/shengbo.jpg',
+}
+
+/** English preview covers (960×600) so the skin picker matches the active UI language. */
+const SKIN_COVERS_EN: Record<SkinCode, string> = {
+  a: './skins/qingchuan-en.jpg',
+  b: './skins/xinghang-en.jpg',
+  c: './skins/shengbo-en.jpg',
 }
 
 const DEFAULT_TEST_URL = 'https://www.gstatic.com/generate_204'
@@ -90,11 +100,13 @@ function validatePort(
   emptyMessage = '请输入混合代理端口',
 ): { value: number | null; error: string | null } {
   const text = raw.trim()
-  if (!text) return { value: null, error: emptyMessage }
-  if (!/^\d+$/.test(text)) return { value: null, error: '端口需为 1024–65535 之间的整数' }
+  if (!text) return { value: null, error: translate('settings', emptyMessage) }
+  if (!/^\d+$/.test(text)) {
+    return { value: null, error: translate('settings', '端口需为 1024–65535 之间的整数') }
+  }
   const value = Number(text)
   if (!Number.isInteger(value) || value < 1024 || value > 65535) {
-    return { value: null, error: '端口需为 1024–65535 之间的整数' }
+    return { value: null, error: translate('settings', '端口需为 1024–65535 之间的整数') }
   }
   return { value, error: null }
 }
@@ -115,16 +127,18 @@ function firstValidPort(...candidates: unknown[]): number | null {
 
 function validateTestUrl(raw: string): string | null {
   const value = raw.trim()
-  if (!value) return '请输入延迟测试地址'
-  if (!/^https?:\/\//i.test(value)) return '请输入以 http:// 或 https:// 开头的完整地址'
+  if (!value) return translate('settings', '请输入延迟测试地址')
+  if (!/^https?:\/\//i.test(value)) {
+    return translate('settings', '请输入以 http:// 或 https:// 开头的完整地址')
+  }
   try {
     const parsed = new URL(value)
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return '仅支持 http:// 或 https:// 地址'
+      return translate('settings', '仅支持 http:// 或 https:// 地址')
     }
-    if (!parsed.hostname) return '地址缺少主机名'
+    if (!parsed.hostname) return translate('settings', '地址缺少主机名')
   } catch {
-    return '地址格式无效，请检查后重试'
+    return translate('settings', '地址格式无效，请检查后重试')
   }
   return null
 }
@@ -221,17 +235,18 @@ function LocalProxyRow({
   onToggle,
   onSave,
 }: LocalProxyRowProps) {
+  const { t } = useI18n('settings')
   const label = kind === 'http' ? 'HTTP' : 'SOCKS5'
   const addressHint = enabled
     ? allowLan
-      ? '局域网已开放'
-      : '仅本机 127.0.0.1 可访问'
-    : '启用后监听此地址'
+      ? t('局域网已开放')
+      : t('仅本机 127.0.0.1 可访问')
+    : t('启用后监听此地址')
   return (
     <div
       className={cn('pb-listener-row', enabled && 'is-enabled')}
       role="group"
-      aria-label={`本地 ${label} 代理设置`}
+      aria-label={t('本地 {label} 代理设置', { label })}
       data-listener={kind}
     >
       <div className="pb-listener-head">
@@ -241,18 +256,18 @@ function LocalProxyRow({
           </span>
           <strong>{title}</strong>
           <Badge tone={enabled ? 'good' : 'neutral'} dot>
-            {enabled ? '已启用' : '未启用'}
+            {enabled ? t('已启用') : t('未启用')}
           </Badge>
         </div>
         <div className="pb-listener-toggle">
           <span className="pb-listener-toggle-label" aria-hidden="true">
-            启用
+            {t('启用')}
           </span>
           <SwitchControl
             checked={enabled}
             onChange={onToggle}
             label={switchLabel}
-            title={enabled ? `关闭${title}` : `启用${title}`}
+            title={enabled ? t('关闭本地 {label} 代理', { label }) : t('启用本地 {label} 代理', { label })}
             disabled={switchDisabled || toggling}
           />
         </div>
@@ -267,7 +282,7 @@ function LocalProxyRow({
       </div>
       <div className="pb-listener-port">
         <label className="pb-listener-port-label" htmlFor={inputId}>
-          端口
+          {t('端口')}
         </label>
         <div className="pb-inline-form pb-port-form pb-listener-port-form">
           <input
@@ -284,7 +299,7 @@ function LocalProxyRow({
               if (event.key === 'Enter') onSave()
             }}
             placeholder={kind === 'http' ? String(DEFAULT_HTTP_PORT) : String(DEFAULT_SOCKS_PORT)}
-            aria-label={`本地 ${label} 端口`}
+            aria-label={t('本地 {label} 端口', { label })}
             aria-invalid={!!inputError}
             aria-describedby={inputError ? errorId : undefined}
             spellCheck={false}
@@ -299,7 +314,7 @@ function LocalProxyRow({
             title={saveTitle}
           >
             <Icon name="check" size={15} />
-            {saving ? '应用中…' : `应用 ${label} 端口`}
+            {saving ? t('应用中…') : t('应用 {label} 端口', { label })}
           </button>
         </div>
       </div>
@@ -314,6 +329,7 @@ function LocalProxyRow({
 }
 
 export function SettingsPage({ onHelp }: { onHelp: () => void }) {
+  const { t, isEn } = useI18n('settings')
   const {
     prefs,
     phase,
@@ -474,45 +490,57 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
   const engineStatus = runtime?.engine?.status
   const engineReady = engineStatus === 'ready' || (!engineStatus && phase === 'ready')
   const engineLabel = engineReady
-    ? '就绪'
+    ? t('就绪')
     : engineStatus === 'starting' || engineStatus === 'restarting' || phase === 'booting'
-      ? '启动中'
-      : '未就绪'
+      ? t('启动中')
+      : t('未就绪')
   const engineTone: 'good' | 'warn' | undefined = engineReady ? 'good' : 'warn'
-  const engineHint = runtime?.engine?.port ? `API 端口 ${runtime.engine.port}` : '仅监听 127.0.0.1'
-  const proxyCoreValue = transition ? connectionLabel : !status ? '同步中' : status.running ? '运行中' : '已停止'
+  const engineHint = runtime?.engine?.port
+    ? t('API 端口 {port}', { port: runtime.engine.port })
+    : t('仅监听 127.0.0.1')
+  const proxyCoreValue = transition
+    ? t(connectionLabel)
+    : !status
+      ? t('同步中')
+      : status.running
+        ? t('运行中')
+        : t('已停止')
   const proxyCoreTone: 'good' | 'warn' | undefined = transition ? 'warn' : status?.running ? 'good' : undefined
-  const proxyCoreHint = `${PBOX_CORE_NAME}${coreVersion !== '—' ? ` ${coreVersion}` : ''}`
+  const proxyCoreHint = `${t(PBOX_CORE_NAME)}${coreVersion !== '—' ? ` ${coreVersion}` : ''}`
 
-  const systemProxyHint = systemProxy?.pending?'上次系统代理未完全恢复，请点击开关重试。':tunOn
-    ? '当前由 TUN 接管流量；开启系统代理会关闭 TUN 并切回系统代理模式。'
-    : isConnected
-      ? '在线时切换会立即设置或清除系统代理；关闭后本机代理端口仍可手动使用。'
-      : '下次连接时，将系统代理指向 127.0.0.1 的本机端口。'
+  const systemProxyHint = systemProxy?.pending
+    ? t('上次系统代理未完全恢复，请点击开关重试。')
+    : tunOn
+      ? t('当前由 TUN 接管流量；开启系统代理会关闭 TUN 并切回系统代理模式。')
+      : isConnected
+        ? t('在线时切换会立即设置或清除系统代理；关闭后本机代理端口仍可手动使用。')
+        : t('下次连接时，将系统代理指向 127.0.0.1 的本机端口。')
 
-  const tunHint = !tunSupported?(status?.tunUnavailableReason||'当前环境无可用的 TUN 权限'):tunOn
-    ? isConnected
-      ? '当前由 TUN 接管流量。关闭后会切回系统代理模式，切换会短暂重启核心。'
-      : '已选择 TUN 模式；下次连接时尝试用 TUN 接管全部流量，可能需要管理员 / root 权限。'
-    : isConnected
-      ? '在线时切换会重启核心并尝试创建虚拟网卡；可能需要管理员 / root 权限，失败时请检查当前连接状态。'
-      : '下次连接时尝试用 TUN 接管全部流量；可能需要管理员 / root 权限，日常使用建议系统代理。'
+  const tunHint = !tunSupported
+    ? t(status?.tunUnavailableReason || '当前环境无可用的 TUN 权限')
+    : tunOn
+      ? isConnected
+        ? t('当前由 TUN 接管流量。关闭后会切回系统代理模式，切换会短暂重启核心。')
+        : t('已选择 TUN 模式；下次连接时尝试用 TUN 接管全部流量，可能需要管理员 / root 权限。')
+      : isConnected
+        ? t('在线时切换会重启核心并尝试创建虚拟网卡；可能需要管理员 / root 权限，失败时请检查当前连接状态。')
+        : t('下次连接时尝试用 TUN 接管全部流量；可能需要管理员 / root 权限，日常使用建议系统代理。')
 
   const busyText =
     busy === 'mode'
-      ? '正在切换代理模式…'
+      ? t('正在切换代理模式…')
       : busy === 'tun'
-        ? '正在应用 TUN…'
+        ? t('正在应用 TUN…')
         : busy === 'system'
-          ? '正在切换系统代理…'
+          ? t('正在切换系统代理…')
           : busy === 'restart'
-            ? '正在重载引擎…'
+            ? t('正在重载引擎…')
             : busy === 'connecting' || busy === 'disconnecting'
-              ? connectionLabel + '…'
+              ? t(connectionLabel) + '…'
               : busy === 'node'
-                ? '正在切换节点…'
+                ? t('正在切换节点…')
                 : busy === 'test'
-                  ? '正在测速…'
+                  ? t('正在测速…')
                   : ''
 
   const closeConfirm = useCallback(() => setConfirm(null), [])
@@ -521,7 +549,11 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
     if (prefs.skin === skin) return
     setPrefs({ skin })
     const name = SKINS.find((item) => item.code === skin)?.name || '默认'
-    notify('info', `已切换为「${name}」外观`, '皮肤只改变桌面端界面，不影响代理与分流规则')
+    notify(
+      'info',
+      t('已切换为「{name}」外观', { name: t(name) }),
+      t('皮肤只改变桌面端界面，不影响代理与分流规则'),
+    )
   }
 
   const refreshAll = useCallback(async () => {
@@ -556,11 +588,11 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
       if (statusNeedsRefresh(statusRef.current, res.status)) await refresh()
       notify(
         'success',
-        '混合代理端口已更新',
-        `已保存为 ${saved}；若代理正在运行，核心会短暂重启以应用新端口`,
+        t('混合代理端口已更新'),
+        t('已保存为 {port}；若代理正在运行，核心会短暂重启以应用新端口', { port: saved }),
       )
     } catch (err) {
-      notify('error', '更新混合代理端口失败', errorText(err))
+      notify('error', t('更新混合代理端口失败'), t(errorText(err)))
     } finally {
       setPortSaving(false)
     }
@@ -597,22 +629,27 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
         ? `http://127.0.0.1:${savedPort}`
         : `socks5://127.0.0.1:${savedPort}`
       if (next) {
+        const lanHint = nextAllowLan ? t(' · 局域网已开放') : t(' · 仅本机 127.0.0.1 可访问')
         notify(
           'success',
-          `已启用本地 ${label} 代理`,
-          `${address}${nextAllowLan ? ' · 局域网已开放' : ' · 仅本机 127.0.0.1 可访问'}；与混合端口共用节点与分流规则${
-            statusRef.current?.running ? '，运行中的核心会短暂重启' : ''
+          t('已启用本地 {label} 代理', { label }),
+          `${address}${lanHint}${t('；与混合端口共用节点与分流规则')}${
+            statusRef.current?.running ? t('，运行中的核心会短暂重启') : ''
           }`,
         )
       } else {
         notify(
           'success',
-          `已关闭本地 ${label} 代理`,
-          `本机 ${label} 入站已关闭；混合端口与其它入站不受影响`,
+          t('已关闭本地 {label} 代理', { label }),
+          t('本机 {label} 入站已关闭；混合端口与其它入站不受影响', { label }),
         )
       }
     } catch (err) {
-      notify('error', `${next ? '启用' : '关闭'}本地 ${label} 代理失败`, errorText(err))
+      notify(
+        'error',
+        next ? t('启用本地 {label} 代理失败', { label }) : t('关闭本地 {label} 代理失败', { label }),
+        t(errorText(err)),
+      )
     } finally {
       setToggling(false)
     }
@@ -656,17 +693,17 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
       const address = isHttp ? `http://127.0.0.1:${saved}` : `socks5://127.0.0.1:${saved}`
       notify(
         'success',
-        `本地 ${label} 端口已更新`,
+        t('本地 {label} 端口已更新', { label }),
         `${address} · ${
           enabledNow
             ? statusRef.current?.running
-              ? '已启用，核心会短暂重启以应用新端口'
-              : '已启用，下次连接时使用新端口'
-            : `已保存，启用本地 ${label} 代理后生效`
+              ? t('已启用，核心会短暂重启以应用新端口')
+              : t('已启用，下次连接时使用新端口')
+            : t('已保存，启用本地 {label} 代理后生效', { label })
         }`,
       )
     } catch (err) {
-      notify('error', `更新本地 ${label} 端口失败`, errorText(err))
+      notify('error', t('更新本地 {label} 端口失败', { label }), t(errorText(err)))
     } finally {
       setSaving(false)
     }
@@ -683,13 +720,15 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
       if (statusNeedsRefresh(statusRef.current, res.status)) await refresh()
       notify(
         'success',
-        next ? '已允许局域网连接' : '已关闭局域网连接',
+        next ? t('已允许局域网连接') : t('已关闭局域网连接'),
         next
-          ? `同一局域网设备可通过本机 IP 访问混合端口 ${res.settings?.mixedPort || effectivePort || ''} 及已启用的本地 HTTP / SOCKS5 端口；请只在可信网络使用`
-          : '代理端口仅本机 127.0.0.1 可访问',
+          ? t('同一局域网设备可通过本机 IP 访问混合端口 {port} 及已启用的本地 HTTP / SOCKS5 端口；请只在可信网络使用', {
+              port: res.settings?.mixedPort || effectivePort || '',
+            })
+          : t('代理端口仅本机 127.0.0.1 可访问'),
       )
     } catch (err) {
-      notify('error', '更新局域网设置失败', errorText(err))
+      notify('error', t('更新局域网设置失败'), t(errorText(err)))
     } finally {
       setLanSaving(false)
     }
@@ -710,9 +749,9 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
       setTestUrlInput(saved)
       setPrefs({ delayTestUrl: saved })
       if (statusNeedsRefresh(statusRef.current, res.status)) await refresh()
-      notify('success', '默认延迟测试地址已更新', saved)
+      notify('success', t('默认延迟测试地址已更新'), saved)
     } catch (err) {
-      notify('error', '更新延迟测试地址失败', errorText(err))
+      notify('error', t('更新延迟测试地址失败'), t(errorText(err)))
     } finally {
       setTestUrlSaving(false)
     }
@@ -721,7 +760,7 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
   const resetAppearance = () => {
     setPrefs({ skin: defaultSkin, reduceMotion: false })
     setConfirm(null)
-    notify('success', '已恢复默认外观', '收藏节点、最近节点、测速地址与连接偏好保持不变')
+    notify('success', t('已恢复默认外观'), t('收藏节点、最近节点、测速地址与连接偏好保持不变'))
   }
 
   const doRestart = async () => {
@@ -733,11 +772,11 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
   const copyPath = async (key: string, label: string, value: string) => {
     const ok = await copyToClipboard(value)
     if (!ok) {
-      notify('error', '复制失败', '当前系统不允许访问剪贴板')
+      notify('error', t('复制失败'), t('当前系统不允许访问剪贴板'))
       return
     }
     setCopiedKey(key)
-    notify('success', `已复制${label}`, value)
+    notify('success', t('已复制{label}', { label }), value)
     if (pathTimer.current) window.clearTimeout(pathTimer.current)
     pathTimer.current = window.setTimeout(() => setCopiedKey(null), 2000)
   }
@@ -768,11 +807,11 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
     }
     const ok = await copyToClipboard(JSON.stringify(payload, null, 2))
     if (!ok) {
-      notify('error', '复制失败', '当前系统不允许访问剪贴板')
+      notify('error', t('复制失败'), t('当前系统不允许访问剪贴板'))
       return
     }
     setCopiedDiag(true)
-    notify('success', '诊断信息已复制', '不包含管理口令、节点密钥与订阅地址')
+    notify('success', t('诊断信息已复制'), t('不包含管理口令、节点密钥与订阅地址'))
     if (diagTimer.current) window.clearTimeout(diagTimer.current)
     diagTimer.current = window.setTimeout(() => setCopiedDiag(false), 2000)
   }
@@ -786,20 +825,23 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
   const socksSaveDisabled =
     engineLocked || socksPortCheck.value === null || socksPortCheck.value === savedSocksPort
   const httpSaveTitle =
-    httpPortError || (httpPortCheck.value === savedHttpPort ? '端口未修改' : undefined)
+    httpPortError || (httpPortCheck.value === savedHttpPort ? t('端口未修改') : undefined)
   const socksSaveTitle =
-    socksPortError || (socksPortCheck.value === savedSocksPort ? '端口未修改' : undefined)
+    socksPortError || (socksPortCheck.value === savedSocksPort ? t('端口未修改') : undefined)
+  // API errors are already localised; avoid doubling the sentence period in English
+  // when an error message ends with punctuation of its own.
+  const loadLead = isEn ? t(loadError || '').replace(/[.。]\s*$/, '') : t(loadError || '')
 
   return (
     <div className="pb-page pb-page-settings">
       <PageHeader
         eyebrow="SETTINGS"
         icon="settings"
-        title="设置"
-        description="调整界面、本机代理和数据目录。更改仅影响这台设备。"
+        title={t('设置')}
+        description={t('调整界面、本机代理和数据目录。更改仅影响这台设备。')}
         actions={
           <ActionButton icon="circle-help" onClick={onHelp}>
-            帮助与关于
+            {t('帮助与关于')}
           </ActionButton>
         }
       />
@@ -808,15 +850,16 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
         <div className="pb-settings-load-error" role="alert">
           <Icon name="circle-alert" size={16} />
           <div>
-            <strong>{remote ? '刷新本机引擎设置失败' : '无法读取本机引擎设置'}</strong>
+            <strong>{remote ? t('刷新本机引擎设置失败') : t('无法读取本机引擎设置')}</strong>
             <p>
-              {loadError}。
               {remote
-                ? '当前显示的是上次读取的设置。'
-                : '连接开关仍可使用，但端口、局域网与测速地址的保存可能失败。'}
+                ? t('{message}。当前显示的是上次读取的设置。', { message: loadLead })
+                : t('{message}。连接开关仍可使用，但端口、局域网与测速地址的保存可能失败。', {
+                    message: loadLead,
+                  })}
             </p>
             <ActionButton icon="refresh-cw" onClick={() => void loadRemote(true)}>
-              重试
+              {t('重试')}
             </ActionButton>
           </div>
         </div>
@@ -824,11 +867,11 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
 
       <Section
         icon="palette"
-        title="外观与界面"
-        description="三套皮肤只改变桌面端界面；窗口外观随当前系统自动适配；连接与分流行为由本机代理引擎决定。"
-        actions={<Badge tone="accent">{currentSkin.name} · {currentSkin.latin}</Badge>}
+        title={t('外观与界面')}
+        description={t('三套皮肤只改变桌面端界面；窗口外观随当前系统自动适配；连接与分流行为由本机代理引擎决定。')}
+        actions={<Badge tone="accent">{t(currentSkin.name)} · {currentSkin.latin}</Badge>}
       >
-        <div className="pb-skin-grid" role="radiogroup" aria-label="外观皮肤">
+        <div className="pb-skin-grid" role="radiogroup" aria-label={t('外观皮肤')}>
           {SKINS.map((skin) => {
             const active = prefs.skin === skin.code
             return (
@@ -841,17 +884,17 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
                 onClick={() => chooseSkin(skin.code)}
               >
                 <span className="pb-skin-cover">
-                  <img src={SKIN_COVERS[skin.code]} alt={`${skin.name} 界面预览`} draggable={false} />
+                  <img src={(isEn ? SKIN_COVERS_EN : SKIN_COVERS)[skin.code]} alt={t('{name} 界面预览', { name: t(skin.name) })} draggable={false} />
                   <span className="pb-skin-check">{active ? <Icon name="check" size={16} /> : null}</span>
                 </span>
                 <span className="pb-skin-meta">
                   <span className="pb-skin-title">
                     <i style={{ background: skin.accent }} />
-                    <strong>{skin.name}</strong>
+                    <strong>{t(skin.name)}</strong>
                     <em>{skin.latin}</em>
-                    {active && <Badge tone="accent">使用中</Badge>}
+                    {active && <Badge tone="accent">{t('使用中')}</Badge>}
                   </span>
-                  <small>{skin.tagline}</small>
+                  <small>{t(skin.tagline)}</small>
                 </span>
               </button>
             )
@@ -859,31 +902,45 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
         </div>
         <div className="pb-setting-line">
           <div>
-            <strong>系统外观</strong>
-            <small>窗口按钮、圆角与排版细节会按当前运行系统自动识别（{prefs.os === 'win' ? 'Windows' : 'macOS'}），无需手动切换，也不会被旧偏好覆盖。</small>
+            <strong>{t('系统外观')}</strong>
+            <small>
+              {t(
+                '窗口按钮、圆角与排版细节会按当前运行系统自动识别（{os}），无需手动切换，也不会被旧偏好覆盖。',
+                { os: prefs.os === 'win' ? 'Windows' : 'macOS' },
+              )}
+            </small>
           </div>
-          <Badge tone="good">自动识别 · {prefs.os === 'win' ? 'Windows' : 'macOS'}</Badge>
+          <Badge tone="good">
+            {t('自动识别 · {os}', { os: prefs.os === 'win' ? 'Windows' : 'macOS' })}
+          </Badge>
+        </div>
+        <div className="pb-setting-line" id="pb-language-setting">
+          <div>
+            <strong>{t('界面语言')}</strong>
+            <small>{t('选择界面显示语言，立即生效并保存在本机；会随偏好设置一起备份。')}</small>
+          </div>
+          <LanguageToggle variant="setting" />
         </div>
         <div className="pb-setting-line">
           <div>
-            <strong>减少动态效果</strong>
-            <small>关闭皮肤插画与过渡动画，降低渲染负担；偏好会保存在本机。</small>
+            <strong>{t('减少动态效果')}</strong>
+            <small>{t('关闭皮肤插画与过渡动画，降低渲染负担；偏好会保存在本机。')}</small>
           </div>
           <SwitchControl
             checked={prefs.reduceMotion}
             onChange={() => setPrefs({ reduceMotion: !prefs.reduceMotion })}
-            label="减少动态效果"
+            label={t('减少动态效果')}
           />
         </div>
         <div className="pb-setting-line">
           <div>
-            <strong>启动时自动连接</strong>
-            <small>打开 P-BOX 且本机引擎就绪后，自动连接上次使用的节点；每次启动只尝试一次。</small>
+            <strong>{t('启动时自动连接')}</strong>
+            <small>{t('打开 P-BOX 且本机引擎就绪后，自动连接上次使用的节点；每次启动只尝试一次。')}</small>
           </div>
           <SwitchControl
             checked={prefs.autoConnect}
             onChange={() => setPrefs({ autoConnect: !prefs.autoConnect })}
-            label="启动时自动连接"
+            label={t('启动时自动连接')}
           />
         </div>
         <div className="pb-settings-actions">
@@ -893,10 +950,10 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
             onClick={() => setConfirm('reset')}
             disabled={appearanceIsDefault}
           >
-            恢复默认外观
+            {t('恢复默认外观')}
           </ActionButton>
           <span className="pb-settings-actions-hint">
-            仅重置皮肤与动态效果，不影响收藏、最近节点与测速地址；窗口外观始终自动跟随当前系统。
+            {t('仅重置皮肤与动态效果，不影响收藏、最近节点与测速地址；窗口外观始终自动跟随当前系统。')}
           </span>
         </div>
       </Section>
@@ -904,18 +961,18 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
       <div className="pb-grid-2">
         <Section
           icon="route"
-          title="连接与分流"
-          description="模式与系统代理的切换会立即应用到本机引擎；在线操作可能让连接短暂中断。"
+          title={t('连接与分流')}
+          description={t('模式与系统代理的切换会立即应用到本机引擎；在线操作可能让连接短暂中断。')}
           actions={busyText ? <Badge tone="accent" dot>{busyText}</Badge> : undefined}
         >
           <div className="pb-setting-line">
             <div>
-              <strong>代理模式</strong>
-              <small>{MODE_DESCRIPTIONS[modeValue]}</small>
+              <strong>{t('代理模式')}</strong>
+              <small>{t(MODE_DESCRIPTIONS[modeValue])}</small>
             </div>
             <Segmented
-              ariaLabel="代理模式"
-              options={MODE_OPTIONS}
+              ariaLabel={t('代理模式')}
+              options={MODE_OPTIONS.map((option) => ({ ...option, label: t(option.label) }))}
               value={modeValue}
               onChange={(value) => void changeMode(value)}
               disabled={engineLocked}
@@ -923,22 +980,22 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
           </div>
           <div className="pb-setting-line">
             <div>
-              <strong>代理核心</strong>
+              <strong>{t('代理核心')}</strong>
               <small>
-                随应用内置的 Web 端魔改核心；不支持切换到其它核心或替换为官方 sing-box。
+                {t('随应用内置的 Web 端魔改核心；不支持切换到其它核心或替换为官方 sing-box。')}
               </small>
             </div>
             <span
               className="pb-core-static"
-              title="随应用内置的 P-BOX 魔改 sing-box 核心"
+              title={t('随应用内置的 P-BOX 魔改 sing-box 核心')}
             >
               <Icon name="layers" size={14} />
-              {PBOX_CORE_SETTING_VALUE}
+              {t(PBOX_CORE_SETTING_VALUE)}
             </span>
           </div>
           <div className="pb-setting-line">
             <div>
-              <strong>使用系统代理</strong>
+              <strong>{t('使用系统代理')}</strong>
               <small>{systemProxyHint}</small>
             </div>
             <SwitchControl
@@ -946,15 +1003,15 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
               onChange={() => {
                 if (!engineLocked) void toggleSystemProxy()
               }}
-              label="使用系统代理"
+              label={t('使用系统代理')}
               disabled={engineLocked}
             />
           </div>
           <div className="pb-setting-line">
             <div>
               <strong>
-                TUN 模式
-                {!tunSupported && <Badge tone="warn">权限不可用</Badge>}
+                {t('TUN 模式')}
+                {!tunSupported && <Badge tone="warn">{t('权限不可用')}</Badge>}
               </strong>
               <small>{tunHint}</small>
             </div>
@@ -963,29 +1020,29 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
               onChange={() => {
                 if (!engineLocked && (tunSupported||tunOn)) void toggleTun()
               }}
-              label="TUN 模式"
+              label={t('TUN 模式')}
               disabled={engineLocked || (!tunSupported&&!tunOn)}
             />
           </div>
           <div className="pb-setting-note">
             <Icon name="shield" size={14} />
             <span>
-              本版本未安装特权服务，无法代为提权。没有创建虚拟网卡的权限时阻止开启 TUN，保留现有代理。请勿以 root 身份启动应用。
+              {t('本版本未安装特权服务，无法代为提权。没有创建虚拟网卡的权限时阻止开启 TUN，保留现有代理。请勿以 root 身份启动应用。')}
             </span>
           </div>
         </Section>
 
         <Section
           icon="network"
-          title="本机端口与测速"
-          description="混合端口、局域网访问与默认延迟测试地址保存在本机引擎设置中。"
-          actions={saving ? <Badge tone="accent" dot>正在保存…</Badge> : undefined}
+          title={t('本机端口与测速')}
+          description={t('混合端口、局域网访问与默认延迟测试地址保存在本机引擎设置中。')}
+          actions={saving ? <Badge tone="accent" dot>{t('正在保存…')}</Badge> : undefined}
         >
           <div className="pb-setting-line pb-setting-line-stack">
             <div>
-              <strong>混合代理端口</strong>
+              <strong>{t('混合代理端口')}</strong>
               <small>
-                HTTP 与 SOCKS5 共用的本机端口（1024–65535）。macOS / Windows 的系统代理会指向 127.0.0.1 的这个端口；修改后若正在连接，核心会短暂重启。
+                {t('HTTP 与 SOCKS5 共用的本机端口（1024–65535）。macOS / Windows 的系统代理会指向 127.0.0.1 的这个端口；修改后若正在连接，核心会短暂重启。')}
               </small>
             </div>
             <div className="pb-inline-form pb-port-form">
@@ -1005,7 +1062,7 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
                   if (event.key === 'Enter') void savePort()
                 }}
                 placeholder="7890"
-                aria-label="混合代理端口"
+                aria-label={t('混合代理端口')}
                 aria-invalid={!!portError}
                 aria-describedby={portError ? 'pb-port-error' : undefined}
                 spellCheck={false}
@@ -1017,7 +1074,7 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
                 onClick={() => void savePort()}
                 disabled={portButtonDisabled}
               >
-                {portSaving ? '应用中…' : '应用端口'}
+                {portSaving ? t('应用中…') : t('应用端口')}
               </ActionButton>
             </div>
             {portError && (
@@ -1031,19 +1088,22 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
           <div className="pb-setting-line">
             <div>
               <strong>
-                允许局域网连接
-                {allowLan && <Badge tone="warn">已开放局域网</Badge>}
+                {t('允许局域网连接')}
+                {allowLan && <Badge tone="warn">{t('已开放局域网')}</Badge>}
               </strong>
               <small>
                 {allowLan
-                  ? `已开启：同一局域网设备可通过本机 IP 访问混合端口 ${effectivePort ?? '—'} 及已启用的本地 HTTP / SOCKS5 端口；未启用端口认证，请只在可信网络开启。`
-                  : '关闭时仅本机 127.0.0.1 可访问；混合端口与已启用的本地 HTTP / SOCKS5 端口均不暴露给局域网设备。'}
+                  ? t(
+                      '已开启：同一局域网设备可通过本机 IP 访问混合端口 {port} 及已启用的本地 HTTP / SOCKS5 端口；未启用端口认证，请只在可信网络开启。',
+                      { port: effectivePort ?? '—' },
+                    )
+                  : t('关闭时仅本机 127.0.0.1 可访问；混合端口与已启用的本地 HTTP / SOCKS5 端口均不暴露给局域网设备。')}
               </small>
             </div>
             <SwitchControl
               checked={allowLan}
               onChange={() => void toggleAllowLan()}
-              label="允许局域网连接"
+              label={t('允许局域网连接')}
               disabled={engineLocked}
             />
           </div>
@@ -1051,9 +1111,9 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
 
           <div className="pb-setting-line pb-setting-line-stack">
             <div>
-              <strong>默认延迟测试地址</strong>
+              <strong>{t('默认延迟测试地址')}</strong>
               <small>
-                节点测速与健康检查共用的 URL，仅支持 http:// 或 https://。保存后同时写入界面偏好与本机引擎，确保测速使用同一地址。
+                {t('节点测速与健康检查共用的 URL，仅支持 http:// 或 https://。保存后同时写入界面偏好与本机引擎，确保测速使用同一地址。')}
               </small>
             </div>
             <div className="pb-inline-form">
@@ -1070,7 +1130,7 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
                   if (event.key === 'Enter') void saveTestUrl()
                 }}
                 placeholder={DEFAULT_TEST_URL}
-                aria-label="默认延迟测试地址"
+                aria-label={t('默认延迟测试地址')}
                 aria-invalid={!!shownTestUrlError}
                 aria-describedby={shownTestUrlError ? 'pb-testurl-error' : undefined}
                 spellCheck={false}
@@ -1081,7 +1141,7 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
                 onClick={() => void saveTestUrl()}
                 disabled={testUrlButtonDisabled}
               >
-                {testUrlSaving ? '保存中…' : '保存地址'}
+                {testUrlSaving ? t('保存中…') : t('保存地址')}
               </ActionButton>
             </div>
             {shownTestUrlError && (
@@ -1097,23 +1157,25 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
       <Section
         className="pb-settings-listeners"
         icon="server"
-        title="本地 HTTP / SOCKS5 代理入口"
-        description="除混合端口外，可分别开启独立的本地 HTTP 与 SOCKS5 代理入口，端口可自定义；与混合端口共用当前节点、模式与分流规则，均受「允许局域网连接」影响。"
+        title={t('本地 HTTP / SOCKS5 代理入口')}
+        description={t('除混合端口外，可分别开启独立的本地 HTTP 与 SOCKS5 代理入口，端口可自定义；与混合端口共用当前节点、模式与分流规则，均受「允许局域网连接」影响。')}
         actions={
           <Badge tone={localEnabledCount > 0 ? 'good' : 'neutral'} dot>
-            {localEnabledCount > 0 ? `已启用 ${localEnabledCount} / 2` : '可选 · 默认关闭'}
+            {localEnabledCount > 0
+              ? t('已启用 {n} / 2', { n: localEnabledCount })
+              : t('可选 · 默认关闭')}
           </Badge>
         }
       >
-        <div className="pb-local-proxy is-wide" role="group" aria-label="本地 HTTP 与 SOCKS5 代理服务器">
+        <div className="pb-local-proxy is-wide" role="group" aria-label={t('本地 HTTP 与 SOCKS5 代理服务器')}>
           <div className="pb-local-proxy-list is-wide">
 
               <LocalProxyRow
                 kind="http"
                 icon="globe"
-                title="本地 HTTP 代理"
-                description="独立 HTTP 代理入口，适合浏览器或只接受 HTTP 代理的客户端。"
-                switchLabel="启用本地 HTTP 代理"
+                title={t('本地 HTTP 代理')}
+                description={t('独立 HTTP 代理入口，适合浏览器或只接受 HTTP 代理的客户端。')}
+                switchLabel={t('启用本地 HTTP 代理')}
                 inputId="pb-http-port"
                 errorId="pb-http-port-error"
                 addressId="pb-http-address"
@@ -1139,9 +1201,9 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
               <LocalProxyRow
                 kind="socks"
                 icon="network"
-                title="本地 SOCKS5 代理"
-                description="独立 SOCKS5 代理入口，适合终端工具或支持 SOCKS5 的客户端。"
-                switchLabel="启用本地 SOCKS5 代理"
+                title={t('本地 SOCKS5 代理')}
+                description={t('独立 SOCKS5 代理入口，适合终端工具或支持 SOCKS5 的客户端。')}
+                switchLabel={t('启用本地 SOCKS5 代理')}
                 inputId="pb-socks-port"
                 errorId="pb-socks-port-error"
                 addressId="pb-socks-address"
@@ -1170,70 +1232,76 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
 
       <Section
         icon="cpu"
-        title="引擎状态"
-        description="本机独立引擎与代理核心的实时状态。管理 API 与核心 API 只监听 127.0.0.1，不向局域网暴露。"
+        title={t('引擎状态')}
+        description={t('本机独立引擎与代理核心的实时状态。管理 API 与核心 API 只监听 127.0.0.1，不向局域网暴露。')}
         actions={
           <ActionButton
             icon="refresh-cw"
             onClick={() => void refreshAll()}
             disabled={refreshing || loading}
           >
-            {refreshing ? '刷新中…' : '刷新状态'}
+            {refreshing ? t('刷新中…') : t('刷新状态')}
           </ActionButton>
         }
       >
         <div className="pb-stat-row">
-          <MiniStat icon="server" label="本机引擎" value={engineLabel} hint={engineHint} tone={engineTone} />
+          <MiniStat
+            icon="server"
+            label={t('本机引擎')}
+            value={engineLabel}
+            hint={engineHint}
+            tone={engineTone}
+          />
           <MiniStat
             icon="cpu"
-            label="代理核心"
+            label={t('代理核心')}
             value={proxyCoreValue}
             hint={proxyCoreHint}
             tone={proxyCoreTone}
           />
           <MiniStat
             icon="route"
-            label="代理模式"
-            value={`${MODE_NAMES[modeRaw] || modeRaw}模式`}
-            hint={MODE_HINTS[modeValue]}
+            label={t('代理模式')}
+            value={t('{mode}模式', { mode: t(MODE_NAMES[modeRaw] || modeRaw) })}
+            hint={t(MODE_HINTS[modeValue])}
           />
           <MiniStat
             icon="network"
-            label="混合端口"
+            label={t('混合端口')}
             value={effectivePort ? String(effectivePort) : '—'}
-            hint={allowLan ? '局域网可访问' : '仅 127.0.0.1'}
+            hint={allowLan ? t('局域网可访问') : t('仅 127.0.0.1')}
           />
         </div>
         <div className="pb-kv-list pb-settings-status-list">
           <div>
-            <span>核心版本</span>
+            <span>{t('核心版本')}</span>
             <strong>
-              {PBOX_CORE_NAME}
+              {t(PBOX_CORE_NAME)}
               {coreVersion !== '—' ? ` ${coreVersion}` : ''}
             </strong>
           </div>
           <div>
-            <span>引擎版本</span>
+            <span>{t('引擎版本')}</span>
             <strong>{systemInfo?.version ? `P-BOX ${systemInfo.version}` : '—'}</strong>
           </div>
           <div>
-            <span>运行时长</span>
+            <span>{t('运行时长')}</span>
             <strong>{status?.running ? formatDuration(uptime) : '—'}</strong>
           </div>
           <div>
-            <span>系统代理</span>
-            <strong>{systemProxyOn ? '已开启' : '未开启'}</strong>
+            <span>{t('系统代理')}</span>
+            <strong>{systemProxyOn ? t('已开启') : t('未开启')}</strong>
           </div>
           <div>
-            <span>TUN 模式</span>
+            <span>{t('TUN 模式')}</span>
             <strong>
-              {tunOn ? '已开启' : '未开启'}
-              {!tunSupported ? ' · 当前权限不可用' : ''}
+              {tunOn ? t('已开启') : t('未开启')}
+              {!tunSupported ? t(' · 当前权限不可用') : ''}
             </strong>
           </div>
           <div>
-            <span>管理 API</span>
-            <strong>仅监听 127.0.0.1</strong>
+            <span>{t('管理 API')}</span>
+            <strong>{t('仅监听 127.0.0.1')}</strong>
           </div>
         </div>
       </Section>
@@ -1241,21 +1309,21 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
       <div className="pb-grid-2">
         <Section
           icon="hard-drive"
-          title="本机数据与诊断"
-          description="节点、订阅、规则、日志与每日流量都保存在本机应用数据目录；复制出的诊断信息不包含管理口令、节点密钥与订阅地址。"
+          title={t('本机数据与诊断')}
+          description={t('节点、订阅、规则、日志与每日流量都保存在本机应用数据目录；复制出的诊断信息不包含管理口令、节点密钥与订阅地址。')}
         >
           {loading ? (
             <div className="pb-settings-loading">
               <Icon name="refresh-cw" size={15} />
-              正在读取本机引擎设置与目录…
+              {t('正在读取本机引擎设置与目录…')}
             </div>
           ) : pathRows.length > 0 ? (
-            <div className="pb-path-list" aria-label="本机数据目录">
+            <div className="pb-path-list" aria-label={t('本机数据目录')}>
               {pathRows.map((row) => (
                 <div key={row.key} className={cn('pb-path-row', copiedKey === row.key && 'is-copied')}>
                   <span className="pb-path-label">
                     <Icon name={row.icon} size={14} />
-                    {row.label}
+                    {t(row.label)}
                   </span>
                   <code className="pb-path-value" title={row.value}>
                     {row.value}
@@ -1263,9 +1331,13 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
                   <button
                     type="button"
                     className="pb-path-copy no-drag"
-                    onClick={() => void copyPath(row.key, row.label, row.value)}
-                    aria-label={`复制${row.label}路径`}
-                    title={copiedKey === row.key ? '已复制' : `复制${row.label}路径`}
+                    onClick={() => void copyPath(row.key, t(row.label), row.value)}
+                    aria-label={t('复制{label}路径', { label: t(row.label) })}
+                    title={
+                      copiedKey === row.key
+                        ? t('已复制')
+                        : t('复制{label}路径', { label: t(row.label) })
+                    }
                   >
                     <Icon name={copiedKey === row.key ? 'check' : 'copy'} size={14} />
                   </button>
@@ -1275,7 +1347,7 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
           ) : (
             <div className="pb-settings-loading">
               <Icon name="circle-alert" size={15} />
-              未读取到本机数据目录，请先重试刷新引擎设置。
+              {t('未读取到本机数据目录，请先重试刷新引擎设置。')}
             </div>
           )}
 
@@ -1284,14 +1356,14 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
               icon={copiedDiag ? 'check' : 'copy'}
               onClick={() => void copyDiagnostics()}
             >
-              {copiedDiag ? '已复制诊断' : '复制诊断信息'}
+              {copiedDiag ? t('已复制诊断') : t('复制诊断信息')}
             </ActionButton>
             <ActionButton
               icon="rotate-cw"
               onClick={() => setConfirm('restart')}
               disabled={!!busy || refreshing}
             >
-              {busy === 'restart' ? '正在重载…' : '重载本机引擎'}
+              {busy === 'restart' ? t('正在重载…') : t('重载本机引擎')}
             </ActionButton>
             <ActionButton
               icon="rotate-ccw"
@@ -1299,13 +1371,13 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
               onClick={() => setConfirm('reset')}
               disabled={appearanceIsDefault}
             >
-              重置界面设置
+              {t('重置界面设置')}
             </ActionButton>
           </div>
           <div className="pb-setting-note">
             <Icon name="shield-check" size={14} />
             <span>
-              所有数据只保存在本机应用数据目录；无需账号，也不会上传到云服务。界面仅通过 127.0.0.1 回环 API 与本机核心通信。
+              {t('所有数据只保存在本机应用数据目录；无需账号，也不会上传到云服务。界面仅通过 127.0.0.1 回环 API 与本机核心通信。')}
             </span>
           </div>
         </Section>
@@ -1313,17 +1385,19 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
         <Maintenance />
         <Section
           icon="shield-check"
-          title="关于 P-BOX 桌面端"
-          description={`独立桌面端，随应用内置 ${PBOX_CORE_NAME} 核心；所有功能都在本机完成。`}
+          title={t('关于 P-BOX 桌面端')}
+          description={t('独立桌面端，随应用内置 {core} 核心；所有功能都在本机完成。', {
+            core: t(PBOX_CORE_NAME),
+          })}
         >
           <div className="pb-about-block">
             <div>
-              <small>应用版本</small>
+              <small>{t('应用版本')}</small>
               <strong>P-BOX {appVersion}</strong>
-              <span>{runtime?.isDev ? '开发模式' : '独立桌面端'}</span>
+              <span>{runtime?.isDev ? t('开发模式') : t('独立桌面端')}</span>
             </div>
             <div>
-              <small>运行平台</small>
+              <small>{t('运行平台')}</small>
               <strong>{platformLabel(platformRaw)}</strong>
               <span>
                 {platformRaw || '—'}
@@ -1331,38 +1405,38 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
               </span>
             </div>
             <div>
-              <small>当前外观</small>
+              <small>{t('当前外观')}</small>
               <strong>
-                {currentSkin.name} <em>{currentSkin.latin}</em>
+                {t(currentSkin.name)} <em>{currentSkin.latin}</em>
               </strong>
-              <span>{currentSkin.tagline}</span>
+              <span>{t(currentSkin.tagline)}</span>
             </div>
             <div>
-              <small>当前核心</small>
+              <small>{t('当前核心')}</small>
               <strong>
-                {PBOX_CORE_NAME}
+                {t(PBOX_CORE_NAME)}
                 {coreVersion !== '—' ? ` ${coreVersion}` : ''}
               </strong>
               <span>
                 {proxyCoreValue}
-                {coreInfo ? (coreInfo.installed ? ' · 已就绪' : ' · 未检测到') : ''}
+                {coreInfo ? (coreInfo.installed ? t(' · 已就绪') : t(' · 未检测到')) : ''}
               </span>
             </div>
           </div>
           <div className="pb-kv-list pb-settings-core-list">
             <div>
-              <span>核心来源</span>
-              <strong>{PBOX_CORE_SOURCE}</strong>
+              <span>{t('核心来源')}</span>
+              <strong>{t(PBOX_CORE_SOURCE)}</strong>
             </div>
             <div>
-              <span>更新方式</span>
-              <strong>随 P-BOX 桌面端应用发布</strong>
+              <span>{t('更新方式')}</span>
+              <strong>{t('随 P-BOX 桌面端应用发布')}</strong>
             </div>
           </div>
           <div className="pb-setting-note">
             <Icon name="shield" size={14} />
             <span>
-              核心以当前系统用户运行；TUN 模式可能需要管理员 / root 权限。P-BOX 无需账号或云服务，节点、规则与流量数据都留在本机。
+              {t('核心以当前系统用户运行；TUN 模式可能需要管理员 / root 权限。P-BOX 无需账号或云服务，节点、规则与流量数据都留在本机。')}
             </span>
           </div>
         </Section>
@@ -1370,32 +1444,35 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
 
       <div className="pb-footnote">
         <Icon name="info" size={14} />
-        <span>以上设置都保存在这台电脑上；P-BOX 不会把节点、规则或流量数据发送到远程服务器。</span>
+        <span>
+          {t('以上设置都保存在这台电脑上；P-BOX 不会把节点、规则或流量数据发送到远程服务器。')}
+        </span>
       </div>
 
       {confirm === 'reset' && (
         <Modal
-          title="恢复默认外观？"
-          subtitle="只重置界面外观，不会改动节点、规则与测速地址。"
+          title={t('恢复默认外观？')}
+          subtitle={t('只重置界面外观，不会改动节点、规则与测速地址。')}
           onClose={closeConfirm}
           size="sm"
           footer={
             <div className="help-actions">
               <button type="button" className="btn ghost" onClick={closeConfirm}>
-                取消
+                {t('取消')}
               </button>
               <button type="button" className="btn primary" onClick={resetAppearance}>
-                恢复默认外观
+                {t('恢复默认外观')}
               </button>
             </div>
           }
         >
           <div className="pb-confirm-body">
             <p>
-              将皮肤恢复为 <strong>{defaultSkinName}</strong>，并关闭「减少动态效果」；窗口外观会自动跟随当前系统。
+              {t('将皮肤恢复为')} <strong>{t(defaultSkinName)}</strong>
+              {t('，并关闭「减少动态效果」；窗口外观会自动跟随当前系统。')}
             </p>
             <p>
-              只重置界面外观：收藏节点、最近使用的节点、启动时自动连接、系统代理、TUN 与延迟测试地址都会保持不变。
+              {t('只重置界面外观：收藏节点、最近使用的节点、启动时自动连接、系统代理、TUN 与延迟测试地址都会保持不变。')}
             </p>
           </div>
         </Modal>
@@ -1403,28 +1480,28 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
 
       {confirm === 'restart' && (
         <Modal
-          title="重载本机引擎？"
-          subtitle="会重启本机引擎并短暂中断当前代理连接。"
+          title={t('重载本机引擎？')}
+          subtitle={t('会重启本机引擎并短暂中断当前代理连接。')}
           onClose={closeConfirm}
           size="sm"
           footer={
             <div className="help-actions">
               <button type="button" className="btn ghost" onClick={closeConfirm}>
-                取消
+                {t('取消')}
               </button>
               <button type="button" className="btn primary" onClick={() => void doRestart()}>
                 <Icon name="rotate-cw" size={15} />
-                重载引擎
+                {t('重载引擎')}
               </button>
             </div>
           }
         >
           <div className="pb-confirm-body">
             <p>
-              重载会重启 P-BOX 的本机引擎进程，并重新建立界面与本机引擎的连接。当前代理连接与实时流量会短暂中断，随后界面会自动同步状态。
+              {t('重载会重启 P-BOX 的本机引擎进程，并重新建立界面与本机引擎的连接。当前代理连接与实时流量会短暂中断，随后界面会自动同步状态。')}
             </p>
             <p>
-              节点、订阅、规则与设置都保存在本机应用数据目录，不会丢失；重载完成后如需继续代理，请确认连接状态。
+              {t('节点、订阅、规则与设置都保存在本机应用数据目录，不会丢失；重载完成后如需继续代理，请确认连接状态。')}
             </p>
           </div>
         </Modal>

@@ -1,4 +1,5 @@
 import { formatBytes, formatDateTime } from './format'
+import { translate } from '../i18n'
 
 /** A download throughput in Mbps is only meaningful when it is a positive finite number. */
 export function normalizeDownloadMbps(value: number | null | undefined): number | null {
@@ -24,8 +25,8 @@ export function formatDownloadSpeed(mbps: number | null | undefined): string | n
 export function formatDownloadBroadband(mbps: number | null | undefined): string | null {
   const value = normalizeDownloadMbps(mbps)
   if (value === null) return null
-  if (value < 1) return '<1M 宽带'
-  return `≈${Math.round(value)}M 宽带`
+  if (value < 1) return translate('overview', '<1M 宽带')
+  return translate('overview', '≈{n}M 宽带', { n: Math.round(value) })
 }
 
 export function formatDownloadMbps(mbps: number | null | undefined): string | null {
@@ -55,19 +56,19 @@ export function buildDownloadSpeedTitle(input: DownloadSpeedTitleInput): string 
     typeof input.bytes === 'number' && Number.isFinite(input.bytes) && input.bytes > 0
       ? Math.round(input.bytes)
       : null
-  if (rawBytes !== null) parts.push(`${formatBytes(rawBytes)}（${rawBytes} 字节）`)
+  if (rawBytes !== null) parts.push(translate('overview', '{size}（{bytes} 字节）', { size: formatBytes(rawBytes), bytes: rawBytes }))
 
   const durationMs =
     typeof input.durationMs === 'number' && Number.isFinite(input.durationMs) && input.durationMs > 0
       ? input.durationMs
       : null
   if (durationMs !== null) {
-    parts.push(`用时 ${(durationMs / 1000).toFixed(1)} 秒（${Math.round(durationMs)} ms）`)
+    parts.push(translate('overview', '用时 {seconds} 秒（{ms} ms）', { seconds: (durationMs / 1000).toFixed(1), ms: Math.round(durationMs) }))
   }
 
   if (input.testedAt) {
     const at = new Date(input.testedAt)
-    if (!Number.isNaN(at.getTime())) parts.push(`测于 ${formatDateTime(at)}`)
+    if (!Number.isNaN(at.getTime())) parts.push(translate('overview', '测于 {at}', { at: formatDateTime(at) }))
   }
 
   if (input.url) parts.push(input.url)

@@ -12,6 +12,8 @@
  *   - `''` / undefined         → no logo (UI renders a first-letter monogram)
  */
 
+import { translate } from '../../i18n'
+
 export interface SiteLogoOption {
   /** Built-in site id; also the suffix of the `builtin:<key>` logo value. */
   key: string
@@ -62,6 +64,23 @@ export const BUILTIN_LOGOS: SiteLogoOption[] = SITE_LOGO_SEEDS.map(({ key, label
   label,
   src: `./site-logos/${key}.png`,
 }))
+
+/**
+ * Localised display label for a built-in logo (or a raw site label string).
+ *
+ * `BUILTIN_LOGOS` keeps the Chinese source labels so the strings stay stable
+ * keys; callers translate at render time with their own `t` (e.g.
+ * `useT('tools-sitecheck')`) or let this helper read the current locale from
+ * the shared `tools-guide` dictionary (which carries all 24 names).
+ */
+export function logoLabel(
+  logo: Pick<SiteLogoOption, 'label'> | string | null | undefined,
+  t?: (source: string) => string,
+): string {
+  const label = typeof logo === 'string' ? logo : logo?.label ?? ''
+  if (!label) return ''
+  return t ? t(label) : translate('tools-guide', label)
+}
 
 const LOGO_BY_KEY: ReadonlyMap<string, SiteLogoOption> = new Map(BUILTIN_LOGOS.map((item) => [item.key, item]))
 

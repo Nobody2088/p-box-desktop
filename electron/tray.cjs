@@ -12,6 +12,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { Menu, Tray, nativeImage } = require('electron');
+const { normalizeLang, tr } = require('./native-i18n.cjs');
 
 // 32x32 black+alpha rounded square with a "P" — a valid menu-bar template icon.
 const FALLBACK_TRAY_PNG_BASE64 =
@@ -76,6 +77,7 @@ function buildTrayImage(brandDir, platform) {
  * @param {() => void} opts.onRestartEngine
  * @param {() => void} opts.onQuit
  * @param {(msg: string) => void} [opts.onLog]
+ * @param {string} [opts.language]  'zh' | 'en' (native menu / tooltip)
  */
 function createTray(opts) {
   const {
@@ -83,70 +85,91 @@ function createTray(opts) {
     platform = process.platform,
     version = '',
     onShow,
-    onQuick=onShow,
+    onQuick = onShow,
     onRestartEngine,
     onQuit,
     onLog = () => {},
+    language: initialLanguage = 'zh',
   } = opts;
 
   const image = buildTrayImage(brandDir, platform);
   const tray = new Tray(image);
-  tray.setToolTip(`P-BOX ${version}`.trim());
+  let language = normalizeLang(initialLanguage);
+  let current = { running: false, error: '', transition: '', blocked: false };
+  let transitioning = false;
+  let contextMenu;
+  const T = (key, vars) => tr(language, key, vars);
 
-  let statusText = '代理未连接';
+  function statusInfo() {
+    if (current.transition) {
+      const key = current.transition === 'connecting' ? 'connecting'
+        : current.transition === 'disconnecting' ? 'disconnecting' : 'reloading';
+      const text = T(key);
+      return { status: T('proxyCoreStatus', { status: text }), tooltip: `P-BOX ${version} — ${text}`.trim() };
+    }
+    if (current.error) {
+      return { status: T('proxyCoreStatus', { status: T('error') }), tooltip: `P-BOX ${version} — ${T('trayCoreError')}`.trim() };
+    }
+    if (current.running) {
+      return { status: T('proxyCoreStatus', { status: T('running') }), tooltip: T('trayTooltipRunning', { version }).trim() };
+    }
+    return { status: T('proxyNotConnected'), tooltip: T('trayTooltipIdle', { version }).trim() };
+  }
 
-  let transitioning = false
-  let contextMenu
-  function rebuildMenu() {
+  function rebuildMenu(statusText) {
     if (tray.isDestroyed()) return;
     const template = [
-      { label: '显示 P-BOX', click: () => onShow() },
+      { label: T('trayShow'), click: () => onShow() },
       { type: 'separator' },
       { label: statusText, enabled: false },
-      { label: '重载本机代理核心', enabled: !transitioning, click: () => onRestartEngine() },
+      { label: T('trayRestart'), enabled: !transitioning, click: () => onRestartEngine() },
       { type: 'separator' },
-      { label: '退出 P-BOX', click: () => onQuit() },
+      { label: T('trayQuit'), click: () => onQuit() },
     ];
     try {
-      contextMenu=Menu.buildFromTemplate(template)
-      if(platform!=='darwin')tray.setContextMenu(contextMenu)
+      contextMenu = Menu.buildFromTemplate(template);
+      if (platform !== 'darwin') tray.setContextMenu(contextMenu);
     } catch (err) {
       onLog(`warn: failed to set tray menu: ${err && err.message ? err.message : err}`);
     }
   }
 
-  function update({ running, error, transition, blocked } = {}) {
+  function refresh() {
     if (tray.isDestroyed()) return;
-    transitioning = !!transition || !!blocked
-    if (transition) {
-      const text = transition === 'connecting' ? '正在连接' : transition === 'disconnecting' ? '正在断开连接' : '正在重载'
-      statusText = '代理核心：' + text
-      tray.setToolTip(('P-BOX ' + version + ' — ' + text).trim())
-    } else if (error) {
-      statusText = '代理核心：发生错误';
-      tray.setToolTip(`P-BOX ${version} — ${String(error).slice(0, 100)}`);
-    } else if (running) {
-      statusText = '代理核心：运行中';
-      tray.setToolTip(`P-BOX ${version} — 代理核心运行中`.trim());
-    } else {
-      statusText = '代理核心：未连接';
-      tray.setToolTip(`P-BOX ${version} — 独立桌面代理客户端`.trim());
-    }
-    rebuildMenu();
+    const info = statusInfo();
+    tray.setToolTip(info.tooltip);
+    rebuildMenu(info.status);
   }
 
-  if(platform==='darwin')tray.setIgnoreDoubleClickEvents(true)
-  tray.on('click', () => onQuick())
-  tray.on('right-click', () => {
-    if(platform==='darwin'&&contextMenu)tray.popUpContextMenu(contextMenu)
-  })
+  function update(next = {}) {
+    if (tray.isDestroyed()) return;
+    current = {
+      running: next.running !== undefined ? !!next.running : current.running,
+      error: next.error !== undefined ? next.error : current.error,
+      transition: next.transition !== undefined ? (next.transition || '') : current.transition,
+      blocked: next.blocked !== undefined ? !!next.blocked : current.blocked,
+    };
+    transitioning = !!current.transition || !!current.blocked;
+    refresh();
+  }
 
-  rebuildMenu();
+  function setLanguage(next) {
+    language = normalizeLang(next);
+    refresh();
+  }
+
+  if (platform === 'darwin') tray.setIgnoreDoubleClickEvents(true);
+  tray.on('click', () => onQuick());
+  tray.on('right-click', () => {
+    if (platform === 'darwin' && contextMenu) tray.popUpContextMenu(contextMenu);
+  });
+
   update({ running: false });
 
   return {
     tray,
     update,
+    setLanguage,
     destroy() {
       try {
         if (!tray.isDestroyed()) tray.destroy();

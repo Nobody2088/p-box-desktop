@@ -10,6 +10,7 @@ import {
   normalizeDownloadMbps,
 } from '../lib/speed'
 import { usePbox } from '../lib/usePbox'
+import { localizeBackendText, translate, useI18n, useT } from '../i18n'
 import type {
   NodeDeleteBatchResponse,
   NodeDownloadSpeedResult,
@@ -24,6 +25,7 @@ import { Modal } from '../components/Modal'
 import { RegionFlag } from '../components/RegionFlag'
 import { SwitchControl } from '../components/controls'
 import '../styles/pages-nodes.css'
+import '../styles/i18n-nodes.css'
 
 type NodesTab = 'nodes' | 'subscriptions'
 type NodeFilter = 'all' | 'enabled' | 'favorite'
@@ -63,9 +65,22 @@ const NODE_FILTERS: { value: NodeFilter; label: string }[] = [
 ]
 
 function errorMessage(err: unknown): string {
-  if (err instanceof Error && err.message.trim()) return err.message.trim()
-  if (typeof err === 'string' && err.trim()) return err.trim()
-  return '操作失败，请稍后重试'
+  if (err instanceof Error && err.message.trim()) return localizeBackendText(err.message.trim())
+  if (typeof err === 'string' && err.trim()) return localizeBackendText(err.trim())
+  return translate('nodes', '操作失败，请稍后重试')
+}
+
+/** Wrap the `token` inside a translated sentence with <strong>, keeping zh/en word order. */
+function emphasize(text: string, token: string): ReactNode {
+  const at = token ? text.lastIndexOf(token) : -1
+  if (at < 0) return text
+  return (
+    <>
+      {text.slice(0, at)}
+      <strong>{token}</strong>
+      {text.slice(at + token.length)}
+    </>
+  )
 }
 
 function clipText(value: string, max: number): string {
@@ -141,8 +156,8 @@ function nodeSource(node: NodeItem): '订阅' | '手动' {
   return node.subscriptionId || node.isManual === false ? '订阅' : '手动'
 }
 
-function formatSubscriptionTime(value?: string): string {
-  if (!value) return '尚未同步'
+function formatSubscriptionTime(value?: string): string | null {
+  if (!value) return null
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   const pad = (part: number) => String(part).padStart(2, '0')
@@ -166,19 +181,20 @@ function validateSubscriptionUrl(raw: string): string | null {
 }
 
 function FormError({ message, details }: { message?: string | null; details?: string[] }) {
+  const t = useT('nodes')
   const list = (details ?? []).filter(Boolean)
   if (!message && list.length === 0) return null
   return (
     <div className="pb-nodes-form-error" role="alert">
       <Icon name="circle-alert" size={15} />
       <div>
-        {message && (list.length > 0 ? <strong>{message}</strong> : <span>{message}</span>)}
+        {message && (list.length > 0 ? <strong>{t(message)}</strong> : <span>{t(message)}</span>)}
         {list.length > 0 && (
           <ul>
             {list.slice(0, 6).map((item, index) => (
-              <li key={`${index}-${item}`}>{item}</li>
+              <li key={`${index}-${item}`}>{t(item)}</li>
             ))}
-            {list.length > 6 && <li>另有 {list.length - 6} 条错误未显示</li>}
+            {list.length > 6 && <li>{t('另有 {n} 条错误未显示', { n: list.length - 6 })}</li>}
           </ul>
         )}
       </div>
@@ -237,6 +253,7 @@ function AddNodeModal({
   onSynced: (res: NodeMutationResponse) => Promise<void>
 }) {
   const { nodes, notify } = usePbox()
+  const { t } = useI18n('nodes')
   const [text, setText] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -278,27 +295,41 @@ function AddNodeModal({
       const skipped = typeof res.skipped === 'number' ? res.skipped : 0
 
       if (added <= 0 && failures.length > 0) {
-        setError(`没有导入任何节点${skipped > 0 ? `（已跳过 ${skipped} 条）` : ''}，请检查以下链接：`)
+        setError(
+          skipped > 0
+            ? t('没有导入任何节点（已跳过 {n} 条），请检查以下链接：', { n: skipped })
+            : t('没有导入任何节点，请检查以下链接：'),
+        )
         setDetails(failures)
-        notify('error', '导入失败', failures[0])
+        notify('error', t('导入失败'), localizeBackendText(failures[0]))
         return
       }
       if (added <= 0) {
         await onSynced(res)
-        notify('info', skipped > 0 ? '没有新增节点' : '没有可导入的节点', skipped > 0 ? `已跳过 ${skipped} 条重复或无效链接` : '请检查分享链接后重试')
+        notify(
+          'info',
+          t(skipped > 0 ? '没有新增节点' : '没有可导入的节点'),
+          skipped > 0 ? t('已跳过 {n} 条重复或无效链接', { n: skipped }) : t('请检查分享链接后重试'),
+        )
         return
       }
 
       await onSynced(res)
       const parts: string[] = []
-      if (skipped > 0) parts.push(`跳过 ${skipped} 条`)
-      if (failures.length > 0) parts.push(`${failures.length} 条失败：${clipText(failures[0], 64)}`)
-      notify('success', `已导入 ${added} 个节点`, parts.length > 0 ? parts.join(' · ') : '节点已保存到本机，可直接测速与切换')
+      if (skipped > 0) parts.push(t('跳过 {n} 条', { n: skipped }))
+      if (failures.length > 0) {
+        parts.push(t('{n} 条失败：{message}', { n: failures.length, message: clipText(localizeBackendText(failures[0]), 64) }))
+      }
+      notify(
+        'success',
+        t('已导入 {n} 个节点', { n: added }),
+        parts.length > 0 ? parts.join(' · ') : t('节点已保存到本机，可直接测速与切换'),
+      )
     } catch (err) {
       const message = errorMessage(err)
       setError(message)
       setDetails([])
-      notify('error', '导入节点失败', message)
+      notify('error', t('导入节点失败'), message)
     } finally {
       pendingRef.current = false
       setPending(false)
@@ -307,15 +338,15 @@ function AddNodeModal({
 
   return (
     <Modal
-      title="添加节点"
-      subtitle="协议链接导入：粘贴一条或多条协议分享链接，由本机引擎解析并保存到本地节点列表。"
+      title={t('添加节点')}
+      subtitle={t('协议链接导入：粘贴一条或多条协议分享链接，由本机引擎解析并保存到本地节点列表。')}
       onClose={handleClose}
       size="md"
       className="pb-nodes-modal"
       footer={
         <div className="pb-nodes-modal-actions">
           <button type="button" className="btn ghost" onClick={handleClose} disabled={pending}>
-            取消
+            {t('取消')}
           </button>
           <button
             type="submit"
@@ -325,7 +356,7 @@ function AddNodeModal({
             aria-busy={pending || undefined}
           >
             {pending ? <span className="pb-nodes-spinner" aria-hidden="true" /> : <Icon name="plus" size={15} />}
-            <span>{pending ? '正在导入…' : '导入节点'}</span>
+            <span>{pending ? t('正在导入…') : t('导入节点')}</span>
           </button>
         </div>
       }
@@ -340,8 +371,8 @@ function AddNodeModal({
       >
         <div className="pb-nodes-field">
           <label className="pb-nodes-field-label" htmlFor="pb-import-links">
-            <span>分享链接</span>
-            <em>每行一条 · 可一次粘贴多条</em>
+            <span>{t('分享链接')}</span>
+            <em>{t('每行一条 · 可一次粘贴多条')}</em>
           </label>
           <textarea
             ref={textareaRef}
@@ -367,12 +398,12 @@ function AddNodeModal({
           />
           <div className="pb-nodes-hint" id="pb-import-hint">
             <Icon name="info" size={13} />
-            <span>节点名称取自链接中的备注；重复或无法解析的链接会跳过并提示。按 ⌘/Ctrl + Enter 可快速导入。</span>
+            <span>{t('节点名称取自链接中的备注；重复或无法解析的链接会跳过并提示。按 ⌘/Ctrl + Enter 可快速导入。')}</span>
           </div>
         </div>
 
         <div className="pb-nodes-protocols">
-          <span className="pb-nodes-protocols-label">支持协议</span>
+          <span className="pb-nodes-protocols-label">{t('支持协议')}</span>
           <div className="pb-nodes-proto-chips">
             {IMPORT_PROTOCOLS.map((name) => (
               <span key={name} className="pb-nodes-proto-chip">
@@ -398,6 +429,7 @@ function AddSubscriptionModal({
   onSynced: (res: NodeMutationResponse) => Promise<void>
 }) {
   const { notify } = usePbox()
+  const { t } = useI18n('nodes')
   const [url, setUrl] = useState('')
   const [name, setName] = useState('')
   const [pending, setPending] = useState(false)
@@ -439,18 +471,24 @@ function AddSubscriptionModal({
       const failure = created?.lastError ? String(created.lastError) : ''
       const count =
         typeof created?.nodeCount === 'number' ? created.nodeCount : Array.isArray(res.nodes) ? res.nodes.length : 0
-      const label = created?.name || cleanName || '新订阅'
+      const label = created?.name || cleanName || t('新订阅')
       await onSynced(res)
       if (failure) {
-        notify('error', '订阅已保存，但拉取失败', clipText(failure, 120))
+        notify('error', t('订阅已保存，但拉取失败'), clipText(localizeBackendText(failure), 120))
         return
       }
-      notify('success', '订阅已添加', count > 0 ? `${label} · 获取到 ${count} 个节点` : `${label} · 订阅已保存，暂未发现可用节点`)
+      notify(
+        'success',
+        t('订阅已添加'),
+        count > 0
+          ? t('{name} · 获取到 {n} 个节点', { name: label, n: count })
+          : t('{name} · 订阅已保存，暂未发现可用节点', { name: label }),
+      )
     } catch (err) {
       const message = errorMessage(err)
       setError(message)
       setUrlInvalid(false)
-      notify('error', '添加订阅失败', message)
+      notify('error', t('添加订阅失败'), message)
     } finally {
       pendingRef.current = false
       setPending(false)
@@ -459,15 +497,15 @@ function AddSubscriptionModal({
 
   return (
     <Modal
-      title="添加订阅"
-      subtitle="订阅地址导入：由本机直接拉取订阅地址并解析节点，保存到本地节点列表。"
+      title={t('添加订阅')}
+      subtitle={t('订阅地址导入：由本机直接拉取订阅地址并解析节点，保存到本地节点列表。')}
       onClose={handleClose}
       size="md"
       className="pb-nodes-modal"
       footer={
         <div className="pb-nodes-modal-actions">
           <button type="button" className="btn ghost" onClick={handleClose} disabled={pending}>
-            取消
+            {t('取消')}
           </button>
           <button
             type="submit"
@@ -477,7 +515,7 @@ function AddSubscriptionModal({
             aria-busy={pending || undefined}
           >
             {pending ? <span className="pb-nodes-spinner" aria-hidden="true" /> : <Icon name="download" size={15} />}
-            <span>{pending ? '正在拉取…' : '拉取并添加'}</span>
+            <span>{pending ? t('正在拉取…') : t('拉取并添加')}</span>
           </button>
         </div>
       }
@@ -492,8 +530,8 @@ function AddSubscriptionModal({
       >
         <div className="pb-nodes-field">
           <label className="pb-nodes-field-label" htmlFor="pb-sub-url">
-            <span>订阅地址</span>
-            <em>必填</em>
+            <span>{t('订阅地址')}</span>
+            <em>{t('必填')}</em>
           </label>
           <input
             ref={urlRef}
@@ -516,14 +554,14 @@ function AddSubscriptionModal({
           />
           <div className="pb-nodes-hint" id="pb-sub-url-hint">
             <Icon name="info" size={13} />
-            <span>支持 http(s) 订阅地址，本机会直接拉取并解析其中的节点，可能需要几秒钟。</span>
+            <span>{t('支持 http(s) 订阅地址，本机会直接拉取并解析其中的节点，可能需要几秒钟。')}</span>
           </div>
         </div>
 
         <div className="pb-nodes-field">
           <label className="pb-nodes-field-label" htmlFor="pb-sub-name">
-            <span>名称</span>
-            <em>可选</em>
+            <span>{t('名称')}</span>
+            <em>{t('可选')}</em>
           </label>
           <input
             id="pb-sub-name"
@@ -533,7 +571,7 @@ function AddSubscriptionModal({
             maxLength={60}
             value={name}
             disabled={pending}
-            placeholder="给订阅起个名字，便于识别"
+            placeholder={t('给订阅起个名字，便于识别')}
             onChange={(event) => setName(event.target.value)}
           />
         </div>
@@ -886,6 +924,7 @@ function ManualAddNodeModal({
   onSynced: (res: NodeMutationResponse) => Promise<void>
 }) {
   const { notify } = usePbox()
+  const { t } = useI18n('nodes')
   const [form, setForm] = useState<ManualNodeForm>(() => manualFormDefaults('vless'))
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1012,13 +1051,17 @@ function ManualAddNodeModal({
       })
       const created = res?.node
       const label = created?.name || name || `${server}:${serverPort}`
-      notify('success', '已添加节点', `${clipText(label, 40)} 已保存到本机，可直接测速与切换`)
+      notify(
+        'success',
+        t('已添加节点'),
+        t('{name} 已保存到本机，可直接测速与切换', { name: clipText(label, 40) }),
+      )
       await onSynced(res)
     } catch (err) {
       const message = errorMessage(err)
       setError(message)
       setInvalidField(null)
-      notify('error', '添加节点失败', message)
+      notify('error', t('添加节点失败'), message)
     } finally {
       pendingRef.current = false
       setPending(false)
@@ -1027,15 +1070,15 @@ function ManualAddNodeModal({
 
   return (
     <Modal
-      title="手动添加节点"
-      subtitle="不粘贴分享链接，直接填写协议、服务器与凭证；由本机引擎校验后保存为手动节点。"
+      title={t('手动添加节点')}
+      subtitle={t('不粘贴分享链接，直接填写协议、服务器与凭证；由本机引擎校验后保存为手动节点。')}
       onClose={handleClose}
       size="lg"
       className="pb-nodes-modal pb-nodes-manual-modal"
       footer={
         <div className="pb-nodes-modal-actions">
           <button type="button" className="btn ghost" onClick={handleClose} disabled={pending}>
-            取消
+            {t('取消')}
           </button>
           <button
             type="submit"
@@ -1046,7 +1089,7 @@ function ManualAddNodeModal({
             aria-busy={pending || undefined}
           >
             {pending ? <span className="pb-nodes-spinner" aria-hidden="true" /> : <Icon name="check" size={15} />}
-            <span>{pending ? '正在保存…' : '保存节点'}</span>
+            <span>{pending ? t('正在保存…') : t('保存节点')}</span>
           </button>
         </div>
       }
@@ -1064,7 +1107,7 @@ function ManualAddNodeModal({
         <FormError message={error} />
 
         <div className="pb-nodes-grid-2">
-          <ManualField id="pb-manual-name" label="节点名称" note="可选">
+          <ManualField id="pb-manual-name" label={t('节点名称')} note={t('可选')}>
             <input
               id="pb-manual-name"
               className="pb-nodes-text-input"
@@ -1073,11 +1116,11 @@ function ManualAddNodeModal({
               maxLength={60}
               value={form.name}
               disabled={pending}
-              placeholder="如：美国节点 01"
+              placeholder={t('如：美国节点 01')}
               onChange={(event) => updateField('name', event.target.value)}
             />
           </ManualField>
-          <ManualField id="pb-manual-type" label="协议类型">
+          <ManualField id="pb-manual-type" label={t('协议类型')}>
             <ManualSelectWrap>
               <select
                 id="pb-manual-type"
@@ -1087,7 +1130,7 @@ function ManualAddNodeModal({
               >
                 {MANUAL_PROTOCOL_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
-                    {option.label}
+                    {t(option.label)}
                   </option>
                 ))}
               </select>
@@ -1096,7 +1139,7 @@ function ManualAddNodeModal({
         </div>
 
         <div className="pb-nodes-grid-server">
-          <ManualField id="pb-manual-server" label="服务器地址" note="必填">
+          <ManualField id="pb-manual-server" label={t('服务器地址')} note={t('必填')}>
             <input
               ref={serverRef}
               id="pb-manual-server"
@@ -1109,12 +1152,12 @@ function ManualAddNodeModal({
               required
               value={form.server}
               disabled={pending}
-              placeholder="example.com 或 1.2.3.4"
+              placeholder={t('example.com 或 1.2.3.4')}
               aria-invalid={invalidField === 'pb-manual-server' || undefined}
               onChange={(event) => updateField('server', event.target.value)}
             />
           </ManualField>
-          <ManualField id="pb-manual-port" label="端口" note="必填">
+          <ManualField id="pb-manual-port" label={t('端口')} note={t('必填')}>
             <input
               id="pb-manual-port"
               type="number"
@@ -1135,13 +1178,13 @@ function ManualAddNodeModal({
         <div className="pb-nodes-section">
           <div className="pb-nodes-section-title">
             <Icon name="key" size={13} />
-            <span>协议凭证</span>
+            <span>{t('协议凭证')}</span>
             <em>{protocolLabel}</em>
           </div>
 
           {type === 'vless' && (
             <div className="pb-nodes-grid-2">
-              <ManualField id="pb-manual-uuid" label="UUID" note="必填">
+              <ManualField id="pb-manual-uuid" label="UUID" note={t('必填')}>
                 <input
                   id="pb-manual-uuid"
                   type="text"
@@ -1156,7 +1199,7 @@ function ManualAddNodeModal({
                   onChange={(event) => updateField('uuid', event.target.value)}
                 />
               </ManualField>
-              <ManualField id="pb-manual-flow" label="流控 Flow">
+              <ManualField id="pb-manual-flow" label={t('流控 Flow')}>
                 <ManualSelectWrap>
                   <select
                     id="pb-manual-flow"
@@ -1166,7 +1209,7 @@ function ManualAddNodeModal({
                   >
                     {MANUAL_FLOW_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.label}
+                        {t(option.label)}
                       </option>
                     ))}
                   </select>
@@ -1177,7 +1220,7 @@ function ManualAddNodeModal({
 
           {type === 'vmess' && (
             <div className="pb-nodes-grid-2">
-              <ManualField id="pb-manual-uuid" label="UUID" note="必填" className="pb-nodes-span-all">
+              <ManualField id="pb-manual-uuid" label="UUID" note={t('必填')} className="pb-nodes-span-all">
                 <input
                   id="pb-manual-uuid"
                   type="text"
@@ -1192,7 +1235,7 @@ function ManualAddNodeModal({
                   onChange={(event) => updateField('uuid', event.target.value)}
                 />
               </ManualField>
-              <ManualField id="pb-manual-alter-id" label="Alter ID" note="默认 0">
+              <ManualField id="pb-manual-alter-id" label="Alter ID" note={t('默认 0')}>
                 <input
                   id="pb-manual-alter-id"
                   type="number"
@@ -1206,7 +1249,7 @@ function ManualAddNodeModal({
                   onChange={(event) => updateField('alterId', event.target.value)}
                 />
               </ManualField>
-              <ManualField id="pb-manual-security" label="加密方式">
+              <ManualField id="pb-manual-security" label={t('加密方式')}>
                 <ManualSelectWrap>
                   <select
                     id="pb-manual-security"
@@ -1216,7 +1259,7 @@ function ManualAddNodeModal({
                   >
                     {MANUAL_SECURITY_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.label}
+                        {t(option.label)}
                       </option>
                     ))}
                   </select>
@@ -1226,7 +1269,7 @@ function ManualAddNodeModal({
           )}
 
           {type === 'trojan' && (
-            <ManualField id="pb-manual-password" label="密码" note="必填">
+            <ManualField id="pb-manual-password" label={t('密码')} note={t('必填')}>
               <input
                 id="pb-manual-password"
                 type="password"
@@ -1235,7 +1278,7 @@ function ManualAddNodeModal({
                 required
                 value={form.password}
                 disabled={pending}
-                placeholder="Trojan 密码"
+                placeholder={t('Trojan 密码')}
                 aria-invalid={invalidField === 'pb-manual-password' || undefined}
                 onChange={(event) => updateField('password', event.target.value)}
               />
@@ -1244,7 +1287,7 @@ function ManualAddNodeModal({
 
           {type === 'ss' && (
             <div className="pb-nodes-grid-2">
-              <ManualField id="pb-manual-method" label="加密方法" note="必填">
+              <ManualField id="pb-manual-method" label={t('加密方法')} note={t('必填')}>
                 <ManualSelectWrap>
                   <select
                     id="pb-manual-method"
@@ -1255,13 +1298,13 @@ function ManualAddNodeModal({
                   >
                     {MANUAL_SS_METHOD_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.label}
+                        {t(option.label)}
                       </option>
                     ))}
                   </select>
                 </ManualSelectWrap>
               </ManualField>
-              <ManualField id="pb-manual-password" label="密码" note="必填">
+              <ManualField id="pb-manual-password" label={t('密码')} note={t('必填')}>
                 <input
                   id="pb-manual-password"
                   type="password"
@@ -1270,7 +1313,7 @@ function ManualAddNodeModal({
                   required
                   value={form.password}
                   disabled={pending}
-                  placeholder="Shadowsocks 密码"
+                  placeholder={t('Shadowsocks 密码')}
                   aria-invalid={invalidField === 'pb-manual-password' || undefined}
                   onChange={(event) => updateField('password', event.target.value)}
                 />
@@ -1280,7 +1323,7 @@ function ManualAddNodeModal({
 
           {type === 'hysteria2' && (
             <div className="pb-nodes-grid-2">
-              <ManualField id="pb-manual-password" label="密码" note="必填">
+              <ManualField id="pb-manual-password" label={t('密码')} note={t('必填')}>
                 <input
                   id="pb-manual-password"
                   type="password"
@@ -1289,12 +1332,12 @@ function ManualAddNodeModal({
                   required
                   value={form.password}
                   disabled={pending}
-                  placeholder="Hysteria2 密码"
+                  placeholder={t('Hysteria2 密码')}
                   aria-invalid={invalidField === 'pb-manual-password' || undefined}
                   onChange={(event) => updateField('password', event.target.value)}
                 />
               </ManualField>
-              <ManualField id="pb-manual-obfs" label="混淆">
+              <ManualField id="pb-manual-obfs" label={t('混淆')}>
                 <ManualSelectWrap>
                   <select
                     id="pb-manual-obfs"
@@ -1304,14 +1347,14 @@ function ManualAddNodeModal({
                   >
                     {MANUAL_OBFS_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.label}
+                        {t(option.label)}
                       </option>
                     ))}
                   </select>
                 </ManualSelectWrap>
               </ManualField>
               {form.obfs === 'salamander' && (
-                <ManualField id="pb-manual-obfs-password" label="混淆密码" note="必填" className="pb-nodes-span-all">
+                <ManualField id="pb-manual-obfs-password" label={t('混淆密码')} note={t('必填')} className="pb-nodes-span-all">
                   <input
                     id="pb-manual-obfs-password"
                     type="password"
@@ -1320,7 +1363,7 @@ function ManualAddNodeModal({
                     required
                     value={form.obfsPassword}
                     disabled={pending}
-                    placeholder="salamander 混淆密码"
+                    placeholder={t('salamander 混淆密码')}
                     aria-invalid={invalidField === 'pb-manual-obfs-password' || undefined}
                     onChange={(event) => updateField('obfsPassword', event.target.value)}
                   />
@@ -1331,7 +1374,7 @@ function ManualAddNodeModal({
 
           {type === 'tuic' && (
             <div className="pb-nodes-grid-2">
-              <ManualField id="pb-manual-uuid" label="UUID" note="必填">
+              <ManualField id="pb-manual-uuid" label="UUID" note={t('必填')}>
                 <input
                   id="pb-manual-uuid"
                   type="text"
@@ -1346,7 +1389,7 @@ function ManualAddNodeModal({
                   onChange={(event) => updateField('uuid', event.target.value)}
                 />
               </ManualField>
-              <ManualField id="pb-manual-password" label="密码" note="必填">
+              <ManualField id="pb-manual-password" label={t('密码')} note={t('必填')}>
                 <input
                   id="pb-manual-password"
                   type="password"
@@ -1355,12 +1398,12 @@ function ManualAddNodeModal({
                   required
                   value={form.password}
                   disabled={pending}
-                  placeholder="TUIC 密码"
+                  placeholder={t('TUIC 密码')}
                   aria-invalid={invalidField === 'pb-manual-password' || undefined}
                   onChange={(event) => updateField('password', event.target.value)}
                 />
               </ManualField>
-              <ManualField id="pb-manual-congestion" label="拥塞控制">
+              <ManualField id="pb-manual-congestion" label={t('拥塞控制')}>
                 <ManualSelectWrap>
                   <select
                     id="pb-manual-congestion"
@@ -1370,13 +1413,13 @@ function ManualAddNodeModal({
                   >
                     {MANUAL_CONGESTION_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.label}
+                        {t(option.label)}
                       </option>
                     ))}
                   </select>
                 </ManualSelectWrap>
               </ManualField>
-              <ManualField id="pb-manual-udp-relay" label="UDP 中继模式">
+              <ManualField id="pb-manual-udp-relay" label={t('UDP 中继模式')}>
                 <ManualSelectWrap>
                   <select
                     id="pb-manual-udp-relay"
@@ -1386,7 +1429,7 @@ function ManualAddNodeModal({
                   >
                     {MANUAL_UDP_RELAY_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.label}
+                        {t(option.label)}
                       </option>
                     ))}
                   </select>
@@ -1400,14 +1443,14 @@ function ManualAddNodeModal({
           <div className="pb-nodes-section">
             <div className="pb-nodes-section-title">
               <Icon name="network" size={13} />
-              <span>传输设置</span>
+              <span>{t('传输设置')}</span>
               <em>{networkLabel}</em>
             </div>
             <div className="pb-nodes-grid-2">
               <ManualField
                 id="pb-manual-network"
-                label="传输协议"
-                hint={form.network === 'tcp' ? 'TCP 直连，无需额外传输参数。' : undefined}
+                label={t('传输协议')}
+                hint={form.network === 'tcp' ? t('TCP 直连，无需额外传输参数。') : undefined}
               >
                 <ManualSelectWrap>
                   <select
@@ -1418,7 +1461,7 @@ function ManualAddNodeModal({
                   >
                     {MANUAL_NETWORK_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.label}
+                        {t(option.label)}
                       </option>
                     ))}
                   </select>
@@ -1427,7 +1470,7 @@ function ManualAddNodeModal({
 
               {form.network === 'ws' && (
                 <>
-                  <ManualField id="pb-manual-ws-path" label="WebSocket 路径" note="可选" hint="路径支持 ?ed=2048 早数据">
+                  <ManualField id="pb-manual-ws-path" label={t('WebSocket 路径')} note={t('可选')} hint={t('路径支持 ?ed=2048 早数据')}>
                     <input
                       id="pb-manual-ws-path"
                       className="pb-nodes-text-input"
@@ -1442,7 +1485,7 @@ function ManualAddNodeModal({
                       onChange={(event) => updateField('wsPath', event.target.value)}
                     />
                   </ManualField>
-                  <ManualField id="pb-manual-ws-host" label="WebSocket Host" note="可选">
+                  <ManualField id="pb-manual-ws-host" label="WebSocket Host" note={t('可选')}>
                     <input
                       id="pb-manual-ws-host"
                       className="pb-nodes-text-input"
@@ -1460,7 +1503,7 @@ function ManualAddNodeModal({
               )}
 
               {form.network === 'grpc' && (
-                <ManualField id="pb-manual-grpc-service" label="gRPC 服务名" note="可选">
+                <ManualField id="pb-manual-grpc-service" label={t('gRPC 服务名')} note={t('可选')}>
                   <input
                     id="pb-manual-grpc-service"
                     className="pb-nodes-text-input"
@@ -1470,7 +1513,7 @@ function ManualAddNodeModal({
                     spellCheck={false}
                     value={form.grpcService}
                     disabled={pending}
-                    placeholder="如：my-service"
+                    placeholder={t('如：my-service')}
                     onChange={(event) => updateField('grpcService', event.target.value)}
                   />
                 </ManualField>
@@ -1478,7 +1521,7 @@ function ManualAddNodeModal({
 
               {form.network === 'http' && (
                 <>
-                  <ManualField id="pb-manual-http-path" label="HTTP/2 路径" note="可选">
+                  <ManualField id="pb-manual-http-path" label={t('HTTP/2 路径')} note={t('可选')}>
                     <input
                       id="pb-manual-http-path"
                       className="pb-nodes-text-input"
@@ -1492,7 +1535,7 @@ function ManualAddNodeModal({
                       onChange={(event) => updateField('httpPath', event.target.value)}
                     />
                   </ManualField>
-                  <ManualField id="pb-manual-http-host" label="HTTP/2 Host" note="可选" hint="多个 Host 用逗号分隔">
+                  <ManualField id="pb-manual-http-host" label="HTTP/2 Host" note={t('可选')} hint={t('多个 Host 用逗号分隔')}>
                     <input
                       id="pb-manual-http-host"
                       className="pb-nodes-text-input"
@@ -1512,7 +1555,7 @@ function ManualAddNodeModal({
 
               {form.network === 'httpupgrade' && (
                 <>
-                  <ManualField id="pb-manual-httpupgrade-path" label="HTTPUpgrade 路径" note="可选">
+                  <ManualField id="pb-manual-httpupgrade-path" label={t('HTTPUpgrade 路径')} note={t('可选')}>
                     <input
                       id="pb-manual-httpupgrade-path"
                       className="pb-nodes-text-input"
@@ -1526,7 +1569,7 @@ function ManualAddNodeModal({
                       onChange={(event) => updateField('httpupgradePath', event.target.value)}
                     />
                   </ManualField>
-                  <ManualField id="pb-manual-httpupgrade-host" label="HTTPUpgrade Host" note="可选">
+                  <ManualField id="pb-manual-httpupgrade-host" label="HTTPUpgrade Host" note={t('可选')}>
                     <input
                       id="pb-manual-httpupgrade-host"
                       className="pb-nodes-text-input"
@@ -1545,7 +1588,7 @@ function ManualAddNodeModal({
 
               {form.network === 'xhttp' && (
                 <>
-                  <ManualField id="pb-manual-xhttp-path" label="XHTTP 路径" note="可选">
+                  <ManualField id="pb-manual-xhttp-path" label={t('XHTTP 路径')} note={t('可选')}>
                     <input
                       id="pb-manual-xhttp-path"
                       className="pb-nodes-text-input"
@@ -1559,7 +1602,7 @@ function ManualAddNodeModal({
                       onChange={(event) => updateField('xhttpPath', event.target.value)}
                     />
                   </ManualField>
-                  <ManualField id="pb-manual-xhttp-host" label="XHTTP Host" note="可选">
+                  <ManualField id="pb-manual-xhttp-host" label="XHTTP Host" note={t('可选')}>
                     <input
                       id="pb-manual-xhttp-host"
                       className="pb-nodes-text-input"
@@ -1583,27 +1626,29 @@ function ManualAddNodeModal({
           <div className="pb-nodes-section">
             <div className="pb-nodes-section-title">
               <Icon name="shield-check" size={13} />
-              <span>TLS 与安全</span>
-              <em>{tlsLocked ? 'TLS 强制开启' : tlsOn ? 'TLS 已开启' : 'TLS 未开启'}</em>
+              <span>{t('TLS 与安全')}</span>
+              <em>{t(tlsLocked ? 'TLS 强制开启' : tlsOn ? 'TLS 已开启' : 'TLS 未开启')}</em>
             </div>
             <div className="pb-nodes-toggle-row">
               <ManualToggle
                 id="pb-manual-tls-enabled"
-                label="启用 TLS"
+                label={t('启用 TLS')}
                 checked={tlsOn}
                 disabled={pending || tlsLocked}
                 onChange={handleTlsToggle}
               />
               <span className="pb-nodes-toggle-note">
-                {tlsLocked
-                  ? 'Hysteria2 / TUIC 基于 TLS，始终开启'
-                  : '关闭后不发送 SNI、ALPN 等 TLS 参数，由协议与引擎决定最终连接方式'}
+                {t(
+                  tlsLocked
+                    ? 'Hysteria2 / TUIC 基于 TLS，始终开启'
+                    : '关闭后不发送 SNI、ALPN 等 TLS 参数，由协议与引擎决定最终连接方式',
+                )}
               </span>
             </div>
             {tlsOn && (
               <>
                 <div className="pb-nodes-grid-3">
-                  <ManualField id="pb-manual-tls-sni" label="TLS SNI" note="可选">
+                  <ManualField id="pb-manual-tls-sni" label="TLS SNI" note={t('可选')}>
                     <input
                       id="pb-manual-tls-sni"
                       className="pb-nodes-text-input"
@@ -1613,11 +1658,11 @@ function ManualAddNodeModal({
                       spellCheck={false}
                       value={form.tlsSni}
                       disabled={pending}
-                      placeholder="如 example.com"
+                      placeholder={t('如 example.com')}
                       onChange={(event) => updateField('tlsSni', event.target.value)}
                     />
                   </ManualField>
-                  <ManualField id="pb-manual-alpn" label="ALPN" note="可选" hint="多个值用逗号分隔">
+                  <ManualField id="pb-manual-alpn" label="ALPN" note={t('可选')} hint={t('多个值用逗号分隔')}>
                     <input
                       id="pb-manual-alpn"
                       className="pb-nodes-text-input"
@@ -1632,7 +1677,7 @@ function ManualAddNodeModal({
                       onChange={(event) => updateField('alpn', event.target.value)}
                     />
                   </ManualField>
-                  <ManualField id="pb-manual-fingerprint" label="uTLS 指纹" note="可选">
+                  <ManualField id="pb-manual-fingerprint" label={t('uTLS 指纹')} note={t('可选')}>
                     <ManualSelectWrap>
                       <select
                         id="pb-manual-fingerprint"
@@ -1642,7 +1687,7 @@ function ManualAddNodeModal({
                       >
                         {MANUAL_FINGERPRINT_OPTIONS.map((option) => (
                           <option key={option.value} value={option.value}>
-                            {option.label}
+                            {t(option.label)}
                           </option>
                         ))}
                       </select>
@@ -1653,12 +1698,12 @@ function ManualAddNodeModal({
                 <div className="pb-nodes-toggle-row">
                   <ManualToggle
                     id="pb-manual-tls-insecure"
-                    label="跳过证书验证"
+                    label={t('跳过证书验证')}
                     checked={form.tlsInsecure}
                     disabled={pending}
                     onChange={(checked) => updateField('tlsInsecure', checked)}
                   />
-                  <span className="pb-nodes-toggle-note">跳过服务器证书校验，仅建议在自签证书测试时使用</span>
+                  <span className="pb-nodes-toggle-note">{t('跳过服务器证书校验，仅建议在自签证书测试时使用')}</span>
                 </div>
 
                 {isVless && (
@@ -1666,17 +1711,17 @@ function ManualAddNodeModal({
                     <div className="pb-nodes-toggle-row">
                       <ManualToggle
                         id="pb-manual-reality-enabled"
-                        label="启用 REALITY"
+                        label={t('启用 REALITY')}
                         checked={form.realityEnabled}
                         disabled={pending}
                         onChange={(checked) => updateField('realityEnabled', checked)}
                       />
-                      <span className="pb-nodes-toggle-note">VLESS 专属：借用真实站点证书伪装 TLS 握手</span>
+                      <span className="pb-nodes-toggle-note">{t('VLESS 专属：借用真实站点证书伪装 TLS 握手')}</span>
                     </div>
                     {form.realityEnabled && (
                       <div className="pb-nodes-reality-body">
                         <div className="pb-nodes-grid-2">
-                          <ManualField id="pb-manual-reality-public-key" label="REALITY 公钥" note="必填">
+                          <ManualField id="pb-manual-reality-public-key" label={t('REALITY 公钥')} note={t('必填')}>
                             <input
                               id="pb-manual-reality-public-key"
                               type="text"
@@ -1686,12 +1731,12 @@ function ManualAddNodeModal({
                               required
                               value={form.realityPublicKey}
                               disabled={pending}
-                              placeholder="粘贴服务端 REALITY 公钥"
+                              placeholder={t('粘贴服务端 REALITY 公钥')}
                               aria-invalid={invalidField === 'pb-manual-reality-public-key' || undefined}
                               onChange={(event) => updateField('realityPublicKey', event.target.value)}
                             />
                           </ManualField>
-                          <ManualField id="pb-manual-reality-short-id" label="Short ID" note="可选">
+                          <ManualField id="pb-manual-reality-short-id" label="Short ID" note={t('可选')}>
                             <input
                               id="pb-manual-reality-short-id"
                               type="text"
@@ -1700,14 +1745,14 @@ function ManualAddNodeModal({
                               spellCheck={false}
                               value={form.realityShortId}
                               disabled={pending}
-                              placeholder="可留空，如 abcd"
+                              placeholder={t('可留空，如 abcd')}
                               onChange={(event) => updateField('realityShortId', event.target.value)}
                             />
                           </ManualField>
                           <ManualField
                             id="pb-manual-reality-pqv"
-                            label="REALITY 后量子验证 (pqv)"
-                            note="可选"
+                            label={t('REALITY 后量子验证 (pqv)')}
+                            note={t('可选')}
                             className="pb-nodes-span-all"
                           >
                             <input
@@ -1718,14 +1763,14 @@ function ManualAddNodeModal({
                               spellCheck={false}
                               value={form.realityPqv}
                               disabled={pending}
-                              placeholder="ML-DSA-65 verify key，可留空"
+                              placeholder={t('ML-DSA-65 verify key，可留空')}
                               onChange={(event) => updateField('realityPqv', event.target.value)}
                             />
                           </ManualField>
                         </div>
                         <div className="pb-nodes-hint">
                           <Icon name="info" size={13} />
-                          <span>公钥必填，指纹建议 Chrome（若留空引擎会自动用 chrome）。</span>
+                          <span>{t('公钥必填，指纹建议 Chrome（若留空引擎会自动用 chrome）。')}</span>
                         </div>
                       </div>
                     )}
@@ -1739,8 +1784,7 @@ function ManualAddNodeModal({
         <div className="pb-nodes-hint pb-nodes-manual-note" id="pb-manual-note">
           <Icon name="shield-check" size={14} />
           <span>
-            手动节点只保存在本机，不会上传；保存后可在节点列表测速、启用、切换。支持 VLESS / VMess / Trojan / Shadowsocks / Hysteria2 /
-            TUIC。
+            {t('手动节点只保存在本机，不会上传；保存后可在节点列表测速、启用、切换。支持 VLESS / VMess / Trojan / Shadowsocks / Hysteria2 / TUIC。')}
           </span>
         </div>
       </form>
@@ -1762,6 +1806,7 @@ function DeleteNodeModal({
   onSynced: (res: NodeMutationResponse) => Promise<void>
 }) {
   const { notify, nodeLabels } = usePbox()
+  const { t } = useI18n('nodes')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const pendingRef = useRef(false)
@@ -1782,13 +1827,15 @@ function DeleteNodeModal({
       await onSynced(res)
       notify(
         'success',
-        '节点已删除',
-        subscriptionName ? `${label} 已移除；对应订阅下次刷新时可能重新导入` : `${label} 已从本机移除`,
+        t('节点已删除'),
+        subscriptionName
+          ? t('{name} 已移除；对应订阅下次刷新时可能重新导入', { name: label })
+          : t('{name} 已从本机移除', { name: label }),
       )
     } catch (err) {
       const message = errorMessage(err)
       setError(message)
-      notify('error', '删除节点失败', message)
+      notify('error', t('删除节点失败'), message)
     } finally {
       pendingRef.current = false
       setPending(false)
@@ -1797,15 +1844,15 @@ function DeleteNodeModal({
 
   return (
     <Modal
-      title="删除节点"
-      subtitle="删除后无法恢复，并会立即刷新当前核心配置。"
+      title={t('删除节点')}
+      subtitle={t('删除后无法恢复，并会立即刷新当前核心配置。')}
       onClose={handleClose}
       size="sm"
       className="pb-nodes-modal"
       footer={
         <div className="pb-nodes-modal-actions">
           <button type="button" className="btn ghost" onClick={handleClose} disabled={pending}>
-            取消
+            {t('取消')}
           </button>
           <button
             type="submit"
@@ -1815,7 +1862,7 @@ function DeleteNodeModal({
             aria-busy={pending || undefined}
           >
             {pending ? <span className="pb-nodes-spinner" aria-hidden="true" /> : <Icon name="trash-2" size={15} />}
-            <span>{pending ? '删除中…' : '删除节点'}</span>
+            <span>{pending ? t('删除中…') : t('删除节点')}</span>
           </button>
         </div>
       }
@@ -1829,7 +1876,7 @@ function DeleteNodeModal({
         }}
       >
         <p className="pb-nodes-confirm-lead">
-          确定要删除节点 <strong>{label}</strong> 吗？
+          {emphasize(t('确定要删除节点 {name} 吗？', { name: label }), label)}
         </p>
         <div className="pb-nodes-confirm-target">
           <RegionFlag code={code} />
@@ -1843,12 +1890,12 @@ function DeleteNodeModal({
         </div>
         <div className="pb-nodes-confirm-note">
           <Icon name="info" size={14} />
-          <span>节点将从本机节点列表和当前核心配置中移除，无法恢复；已测得的延迟记录也会一并清除。</span>
+          <span>{t('节点将从本机节点列表和当前核心配置中移除，无法恢复；已测得的延迟记录也会一并清除。')}</span>
         </div>
         {subscriptionName && (
           <div className="pb-nodes-confirm-note pb-nodes-confirm-note-warn">
             <Icon name="link-2" size={14} />
-            <span>该节点来自订阅「{subscriptionName}」，下次刷新该订阅时可能会重新出现；如需彻底移除，请删除对应订阅。</span>
+            <span>{t('该节点来自订阅「{name}」，下次刷新该订阅时可能会重新出现；如需彻底移除，请删除对应订阅。', { name: subscriptionName })}</span>
           </div>
         )}
         <FormError message={error} />
@@ -1869,11 +1916,12 @@ function DeleteSubscriptionModal({
   onSynced: (res: NodeMutationResponse) => Promise<void>
 }) {
   const { notify } = usePbox()
+  const { t } = useI18n('nodes')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const pendingRef = useRef(false)
 
-  const label = subscription.name || '未命名订阅'
+  const label = subscription.name || t('未命名订阅')
   const count = Number.isFinite(subscription.nodeCount) ? Math.max(0, subscription.nodeCount) : 0
   const handleClose = useCallback(() => {
     if (!pendingRef.current) onClose()
@@ -1889,13 +1937,15 @@ function DeleteSubscriptionModal({
       await onSynced(res)
       notify(
         'success',
-        '订阅已删除',
-        count > 0 ? `${label} 及其 ${count} 个节点已从本机移除` : `${label} 已从本机移除`,
+        t('订阅已删除'),
+        count > 0
+          ? t('{name} 及其 {n} 个节点已从本机移除', { name: label, n: count })
+          : t('{name} 已从本机移除', { name: label }),
       )
     } catch (err) {
       const message = errorMessage(err)
       setError(message)
-      notify('error', '删除订阅失败', message)
+      notify('error', t('删除订阅失败'), message)
     } finally {
       pendingRef.current = false
       setPending(false)
@@ -1904,15 +1954,15 @@ function DeleteSubscriptionModal({
 
   return (
     <Modal
-      title="删除订阅"
-      subtitle="删除订阅会一并移除它导入的节点，操作无法恢复。"
+      title={t('删除订阅')}
+      subtitle={t('删除订阅会一并移除它导入的节点，操作无法恢复。')}
       onClose={handleClose}
       size="sm"
       className="pb-nodes-modal"
       footer={
         <div className="pb-nodes-modal-actions">
           <button type="button" className="btn ghost" onClick={handleClose} disabled={pending}>
-            取消
+            {t('取消')}
           </button>
           <button
             type="submit"
@@ -1922,7 +1972,7 @@ function DeleteSubscriptionModal({
             aria-busy={pending || undefined}
           >
             {pending ? <span className="pb-nodes-spinner" aria-hidden="true" /> : <Icon name="trash-2" size={15} />}
-            <span>{pending ? '删除中…' : '删除订阅'}</span>
+            <span>{pending ? t('删除中…') : t('删除订阅')}</span>
           </button>
         </div>
       }
@@ -1936,7 +1986,7 @@ function DeleteSubscriptionModal({
         }}
       >
         <p className="pb-nodes-confirm-lead">
-          确定要删除订阅 <strong>{label}</strong> 吗？
+          {emphasize(t('确定要删除订阅 {name} 吗？', { name: label }), label)}
         </p>
         <div className="pb-nodes-confirm-target">
           <span className="pb-nodes-confirm-sub-icon" aria-hidden="true">
@@ -1950,7 +2000,7 @@ function DeleteSubscriptionModal({
         <div className="pb-nodes-confirm-note pb-nodes-confirm-note-danger">
           <Icon name="circle-alert" size={14} />
           <span>
-            将同时移除该订阅导入的 {count} 个节点，无法恢复；其他订阅和手动添加的节点不受影响。
+            {t('将同时移除该订阅导入的 {n} 个节点，无法恢复；其他订阅和手动添加的节点不受影响。', { n: count })}
           </span>
         </div>
         <FormError message={error} />
@@ -1971,6 +2021,7 @@ function DeleteBatchNodesModal({
   onSynced: (res: NodeDeleteBatchResponse) => Promise<void>
 }) {
   const { notify, nodeLabels } = usePbox()
+  const { t } = useI18n('nodes')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const pendingRef = useRef(false)
@@ -1999,13 +2050,15 @@ function DeleteBatchNodesModal({
       const deleted = typeof res.deleted === 'number' ? res.deleted : ids.length
       notify(
         'success',
-        `已删除 ${deleted} 个节点`,
-        subscriptionCount > 0 ? '订阅记录未改变，刷新对应订阅时可能重新导入' : '所选节点已从本机移除',
+        t('已删除 {n} 个节点', { n: deleted }),
+        subscriptionCount > 0
+          ? t('订阅记录未改变，刷新对应订阅时可能重新导入')
+          : t('所选节点已从本机移除'),
       )
     } catch (err) {
       const message = errorMessage(err)
       setError(message)
-      notify('error', '删除所选节点失败', message)
+      notify('error', t('删除所选节点失败'), message)
     } finally {
       pendingRef.current = false
       setPending(false)
@@ -2014,15 +2067,15 @@ function DeleteBatchNodesModal({
 
   return (
     <Modal
-      title="删除所选节点"
-      subtitle={`将删除选中的 ${count} 个节点，删除后无法恢复。`}
+      title={t('删除所选节点')}
+      subtitle={t('将删除选中的 {n} 个节点，删除后无法恢复。', { n: count })}
       onClose={handleClose}
       size="sm"
       className="pb-nodes-modal"
       footer={
         <div className="pb-nodes-modal-actions">
           <button type="button" className="btn ghost" onClick={handleClose} disabled={pending}>
-            取消
+            {t('取消')}
           </button>
           <button
             type="submit"
@@ -2032,7 +2085,7 @@ function DeleteBatchNodesModal({
             aria-busy={pending || undefined}
           >
             {pending ? <span className="pb-nodes-spinner" aria-hidden="true" /> : <Icon name="trash-2" size={15} />}
-            <span>{pending ? '删除中…' : `删除 ${count} 个节点`}</span>
+            <span>{pending ? t('删除中…') : t('删除 {n} 个节点', { n: count })}</span>
           </button>
         </div>
       }
@@ -2046,9 +2099,9 @@ function DeleteBatchNodesModal({
         }}
       >
         <p className="pb-nodes-confirm-lead">
-          确定要删除选中的 <strong>{count}</strong> 个节点吗？
+          {emphasize(t('确定要删除选中的 {n} 个节点吗？', { n: count }), String(count))}
         </p>
-        <ul className="pb-nodes-delete-list" aria-label="将删除的节点">
+        <ul className="pb-nodes-delete-list" aria-label={t('将删除的节点')}>
           {preview.map((node) => {
             const label = nodeLabels[node.id]?.label || node.name
             return (
@@ -2058,12 +2111,17 @@ function DeleteBatchNodesModal({
               </li>
             )
           })}
-          {hiddenCount > 0 && <li className="pb-nodes-delete-more">另有 {hiddenCount} 个节点未显示</li>}
+          {hiddenCount > 0 && <li className="pb-nodes-delete-more">{t('另有 {n} 个节点未显示', { n: hiddenCount })}</li>}
         </ul>
         {subscriptionCount > 0 && (
           <div className="pb-nodes-confirm-note pb-nodes-confirm-note-warn">
             <Icon name="circle-alert" size={14} />
-            <span>{`其中 ${subscriptionCount} 个节点来自订阅，删除后刷新对应订阅时可能重新导入；如需彻底移除整个订阅组，请使用分组上的「删除本组」并同时删除订阅。`}</span>
+            <span>
+              {t(
+                '其中 {n} 个节点来自订阅，删除后刷新对应订阅时可能重新导入；如需彻底移除整个订阅组，请使用分组上的「删除本组」并同时删除订阅。',
+                { n: subscriptionCount },
+              )}
+            </span>
           </div>
         )}
         <FormError message={error} />
@@ -2084,6 +2142,7 @@ function DeleteNodeGroupModal({
   onSynced: (res: NodeDeleteBatchResponse) => Promise<void>
 }) {
   const { notify } = usePbox()
+  const { t } = useI18n('nodes')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [deleteSubscription, setDeleteSubscription] = useState(true)
@@ -2094,13 +2153,13 @@ function DeleteNodeGroupModal({
   const subscription = group.subscription
   const isSubscriptionGroup = !!subscription
   const title = isSubscriptionGroup
-    ? `删除分组「${group.label}」`
+    ? t('删除分组「{name}」', { name: group.label })
     : group.isManual
-      ? '删除手动节点分组'
-      : `删除分组「${group.label}」`
+      ? t('删除手动节点分组')
+      : t('删除分组「{name}」', { name: group.label })
   const subtitle = isSubscriptionGroup
-    ? '可只删除当前分组的节点，或同时移除订阅记录；删除后无法恢复。'
-    : '删除后无法恢复，并会立即刷新当前核心配置。'
+    ? t('可只删除当前分组的节点，或同时移除订阅记录；删除后无法恢复。')
+    : t('删除后无法恢复，并会立即刷新当前核心配置。')
 
   const handleClose = useCallback(() => {
     if (!pendingRef.current) onClose()
@@ -2121,21 +2180,32 @@ function DeleteNodeGroupModal({
         if (deleteSubscription || res.subscriptionDeleted) {
           notify(
             'success',
-            '订阅已删除',
-            `订阅「${group.label}」及其 ${removed} 个节点已移除，刷新或重新拉取不会恢复`,
+            t('订阅已删除'),
+            t('订阅「{name}」及其 {n} 个节点已移除，刷新或重新拉取不会恢复', {
+              name: group.label,
+              n: removed,
+            }),
           )
         } else {
-          notify('success', `已删除 ${removed} 个节点`, `订阅「${group.label}」保留，下次刷新订阅时会重新导入`)
+          notify(
+            'success',
+            t('已删除 {n} 个节点', { n: removed }),
+            t('订阅「{name}」保留，下次刷新订阅时会重新导入', { name: group.label }),
+          )
         }
       } else if (group.isManual) {
-        notify('success', `已删除 ${removed} 个节点`, '手动添加分组中的节点已从本机移除')
+        notify('success', t('已删除 {n} 个节点', { n: removed }), t('手动添加分组中的节点已从本机移除'))
       } else {
-        notify('success', `已删除 ${removed} 个节点`, `分组「${group.label}」中的节点已从本机移除`)
+        notify(
+          'success',
+          t('已删除 {n} 个节点', { n: removed }),
+          t('分组「{name}」中的节点已从本机移除', { name: group.label }),
+        )
       }
     } catch (err) {
       const message = errorMessage(err)
       setError(message)
-      notify('error', '删除分组失败', message)
+      notify('error', t('删除分组失败'), message)
     } finally {
       pendingRef.current = false
       setPending(false)
@@ -2152,7 +2222,7 @@ function DeleteNodeGroupModal({
       footer={
         <div className="pb-nodes-modal-actions">
           <button type="button" className="btn ghost" onClick={handleClose} disabled={pending}>
-            取消
+            {t('取消')}
           </button>
           <button
             type="submit"
@@ -2162,7 +2232,7 @@ function DeleteNodeGroupModal({
             aria-busy={pending || undefined}
           >
             {pending ? <span className="pb-nodes-spinner" aria-hidden="true" /> : <Icon name="trash-2" size={15} />}
-            <span>{pending ? '删除中…' : `删除 ${count} 个节点`}</span>
+            <span>{pending ? t('删除中…') : t('删除 {n} 个节点', { n: count })}</span>
           </button>
         </div>
       }
@@ -2177,10 +2247,10 @@ function DeleteNodeGroupModal({
       >
         <p className="pb-nodes-confirm-lead">
           {isSubscriptionGroup
-            ? `该分组包含 ${count} 个节点，来自订阅「${group.label}」。`
+            ? t('该分组包含 {n} 个节点，来自订阅「{name}」。', { n: count, name: group.label })
             : group.isManual
-              ? `确定要删除手动添加分组中的 ${count} 个节点吗？`
-              : `该分组包含 ${count} 个节点，来自已移除的订阅。`}
+              ? t('确定要删除手动添加分组中的 {n} 个节点吗？', { n: count })
+              : t('该分组包含 {n} 个节点，来自已移除的订阅。', { n: count })}
         </p>
         <div className="pb-nodes-confirm-target">
           <span className="pb-nodes-confirm-sub-icon" aria-hidden="true">
@@ -2192,17 +2262,17 @@ function DeleteNodeGroupModal({
               {subscription
                 ? subscription.url
                 : group.isManual
-                  ? `手动添加 · ${count} 个节点`
-                  : `已移除订阅${group.unknownSubscriptionId ? ` · ${group.unknownSubscriptionId}` : ''}`}
+                  ? t('手动添加 · {n} 个节点', { n: count })
+                  : `${t('已移除订阅')}${group.unknownSubscriptionId ? ` · ${group.unknownSubscriptionId}` : ''}`}
             </small>
           </span>
-          <Badge tone="accent">{count} 个节点</Badge>
+          <Badge tone="accent">{t('{n} 个节点', { n: count })}</Badge>
         </div>
         {isSubscriptionGroup ? (
           <div className="pb-nodes-group-delete-option">
             <ManualToggle
               id="pb-delete-subscription-toggle"
-              label="同时删除订阅记录"
+              label={t('同时删除订阅记录')}
               checked={deleteSubscription}
               onChange={(checked) => {
                 if (!pendingRef.current) setDeleteSubscription(checked)
@@ -2211,8 +2281,8 @@ function DeleteNodeGroupModal({
             />
             <p className="pb-nodes-group-delete-hint" aria-live="polite">
               {deleteSubscription
-                ? '将同时删除订阅及其节点，刷新或重新拉取不会恢复。'
-                : `仅删除当前 ${count} 个节点；订阅记录保留，下次刷新订阅时会重新导入。`}
+                ? t('将同时删除订阅及其节点，刷新或重新拉取不会恢复。')
+                : t('仅删除当前 {n} 个节点；订阅记录保留，下次刷新订阅时会重新导入。', { n: count })}
             </p>
           </div>
         ) : (
@@ -2220,8 +2290,8 @@ function DeleteNodeGroupModal({
             <Icon name="info" size={14} />
             <span>
               {group.isManual
-                ? '仅删除手动添加分组中的这些节点，不影响订阅节点。'
-                : '本组的来源订阅记录已不存在，删除时只移除这些节点。'}
+                ? t('仅删除手动添加分组中的这些节点，不影响订阅节点。')
+                : t('本组的来源订阅记录已不存在，删除时只移除这些节点。')}
             </span>
           </div>
         )}
@@ -2253,6 +2323,7 @@ export function NodesPage() {
     toggleFavorite,
     notify,
   } = usePbox()
+  const { t, isEn, lang } = useI18n('nodes')
 
   const [tab, setTab] = useState<NodesTab>('nodes')
   const [query, setQuery] = useState('')
@@ -2398,15 +2469,18 @@ export function NodesPage() {
     const q = query.trim().toLowerCase()
     const labelFor = (node: NodeItem) => nodeLabels[node.id]?.label || node.name
     return [...nodes]
-      .sort((a, b) => labelFor(a).localeCompare(labelFor(b), 'zh-CN') || a.name.localeCompare(b.name))
+      .sort(
+        (a, b) =>
+          labelFor(a).localeCompare(labelFor(b), lang === 'en' ? 'en' : 'zh-CN') || a.name.localeCompare(b.name),
+      )
       .filter((node) => {
         if (filter === 'favorite' && !prefs.favorites.includes(node.name)) return false
         if (filter === 'enabled' && !node.enabled) return false
         if (!q) return true
-        const hay = `${labelFor(node)} ${node.name} ${node.type} ${protocolLabel(node)} ${node.server} ${node.serverPort} ${nodeSource(node)}`
+        const hay = `${labelFor(node)} ${node.name} ${node.type} ${protocolLabel(node)} ${node.server} ${node.serverPort} ${nodeSource(node)} ${t(nodeSource(node))}`
         return hay.toLowerCase().includes(q)
       })
-  }, [filter, nodeLabels, nodes, prefs.favorites, query])
+  }, [filter, lang, nodeLabels, nodes, prefs.favorites, query, t])
 
   const selectedCount = useMemo(() => {
     let count = 0
@@ -2437,14 +2511,14 @@ export function NodesPage() {
           const subscription = subById.get(sid)
           group = {
             id: groupId,
-            label: subscription ? subscription.name || '未命名订阅' : '已移除订阅',
+            label: subscription ? subscription.name || t('未命名订阅') : t('已移除订阅'),
             nodes: [],
             isManual: false,
             subscription,
             unknownSubscriptionId: subscription ? undefined : sid,
           }
         } else {
-          group = { id: 'manual', label: '手动添加', nodes: [], isManual: true }
+          group = { id: 'manual', label: t('手动添加'), nodes: [], isManual: true }
         }
         byId.set(groupId, group)
         ordered.push(group)
@@ -2452,7 +2526,7 @@ export function NodesPage() {
       group.nodes.push(node)
     }
     return ordered
-  }, [groupMode, list, subscriptions])
+  }, [groupMode, list, subscriptions, t])
 
   const subNodeCount = useMemo(
     () => subscriptions.reduce((sum, sub) => sum + (Number.isFinite(sub.nodeCount) ? Math.max(0, sub.nodeCount) : 0), 0),
@@ -2465,21 +2539,26 @@ export function NodesPage() {
   const noFavorites = nodes.length > 0 && !trimmedQuery && filter === 'favorite' && favCount === 0
   const noEnabled = nodes.length > 0 && !trimmedQuery && filter === 'enabled' && enabledCount === 0
 
+  const connectionState = isConnected ? t('已连接') : t('未连接')
   const currentText = currentNodeName
-    ? `${isConnected ? '当前出口' : '上次节点'}：${currentLabel.label}（${isConnected ? '已连接' : '未连接'}）`
-    : `尚未选择节点（${isConnected ? '已连接' : '未连接'}）`
+    ? t('{kind}：{name}（{state}）', {
+        kind: isConnected ? t('当前出口') : t('上次节点'),
+        name: currentLabel.label,
+        state: connectionState,
+      })
+    : t('尚未选择节点（{state}）', { state: connectionState })
   const nodesDescription =
     nodes.length === 0
       ? ''
-      : `${nodes.length} 个节点 · ${enabledCount} 个已启用 · ${currentText}`
+      : `${t('{n} 个节点', { n: nodes.length })} · ${t('{n} 个已启用', { n: enabledCount })} · ${currentText}`
   const subsDescription =
     subsLoading && subscriptions.length === 0
-      ? '正在读取本机订阅…'
+      ? t('正在读取本机订阅…')
       : subsError && subscriptions.length === 0
-        ? '订阅列表读取失败'
+        ? t('订阅列表读取失败')
         : subscriptions.length === 0
-          ? '尚未添加订阅；添加地址后，拉取到的节点会自动保存到本机并加入节点列表。'
-          : `${subscriptions.length} 个订阅 · ${subNodeCount} 个节点来自订阅${subsError ? ' · 列表可能不是最新' : ''}`
+          ? t('尚未添加订阅；添加地址后，拉取到的节点会自动保存到本机并加入节点列表。')
+          : `${t('{n} 个订阅', { n: subscriptions.length })} · ${t('{n} 个节点来自订阅', { n: subNodeCount })}${subsError ? ` · ${t('列表可能不是最新')}` : ''}`
 
   const refreshPage = async () => {
     if (rowLocked || pendingRef.current || subsLoading) return
@@ -2487,9 +2566,9 @@ export function NodesPage() {
     try {
       await refreshNodes()
       await loadSubscriptions({ silent: true })
-      notify('success', '已刷新', '节点与订阅列表已同步')
+      notify('success', t('已刷新'), t('节点与订阅列表已同步'))
     } catch (err) {
-      notify('error', '刷新失败', `订阅列表读取失败：${errorMessage(err)}`)
+      notify('error', t('刷新失败'), t('订阅列表读取失败：{message}', { message: errorMessage(err) }))
     } finally {
       setRefreshing(false)
     }
@@ -2500,14 +2579,14 @@ export function NodesPage() {
     try {
       await loadSubscriptions()
     } catch (err) {
-      notify('error', '读取订阅失败', errorMessage(err))
+      notify('error', t('读取订阅失败'), errorMessage(err))
     }
   }
 
   const runTestAll = async () => {
     if (rowLocked || pendingRef.current) return
     if (enabledCount === 0) {
-      notify('info', '没有可测速的节点', '先启用至少一个节点')
+      notify('info', t('没有可测速的节点'), t('先启用至少一个节点'))
       return
     }
     await testAll()
@@ -2517,8 +2596,8 @@ export function NodesPage() {
     if (rowLocked || pendingRef.current || testing.has(node.name) || !node.enabled) return
     const label = nodeLabels[node.id]?.label || node.name
     const delay = await testNode(node.name)
-    if (delay > 0) notify('success', '测速完成', `${label} · ${delay} ms`)
-    else notify('error', '测速失败', `${label} 没有响应或超时`)
+    if (delay > 0) notify('success', t('测速完成'), `${label} · ${delay} ms`)
+    else notify('error', t('测速失败'), t('{name} 没有响应或超时', { name: label }))
   }
 
   const useNode = async (node: NodeItem) => {
@@ -2542,11 +2621,13 @@ export function NodesPage() {
       const label = nodeLabels[node.id]?.label || node.name
       notify(
         'success',
-        next ? '节点已启用' : '节点已停用',
-        next ? `${label} 现在可用于测速与切换` : `${label} 已从代理与节点选择器中隐藏`,
+        next ? t('节点已启用') : t('节点已停用'),
+        next
+          ? t('{name} 现在可用于测速与切换', { name: label })
+          : t('{name} 已从代理与节点选择器中隐藏', { name: label }),
       )
     } catch (err) {
-      notify('error', next ? '启用节点失败' : '停用节点失败', errorMessage(err))
+      notify('error', next ? t('启用节点失败') : t('停用节点失败'), errorMessage(err))
     } finally {
       pendingRef.current = null
       setPending(null)
@@ -2564,17 +2645,20 @@ export function NodesPage() {
       const latest =
         res.subscription ?? (Array.isArray(res.subscriptions) ? res.subscriptions.find((item) => item.id === sub.id) : undefined)
       if (latest?.lastError) {
-        notify('error', '订阅刷新失败', clipText(String(latest.lastError), 140))
+        notify('error', t('订阅刷新失败'), clipText(localizeBackendText(String(latest.lastError)), 140))
       } else {
         const count = latest?.nodeCount
+        const subscriptionName = latest?.name || sub.name
         notify(
           'success',
-          '订阅已刷新',
-          `${latest?.name || sub.name}${typeof count === 'number' ? ` · ${count} 个节点` : ''}`,
+          t('订阅已刷新'),
+          typeof count === 'number'
+            ? t('{name} · {n} 个节点', { name: subscriptionName, n: count })
+            : subscriptionName,
         )
       }
     } catch (err) {
-      notify('error', '刷新订阅失败', errorMessage(err))
+      notify('error', t('刷新订阅失败'), errorMessage(err))
       // Engine records lastError on the subscription before failing the request.
       try {
         await loadSubscriptions({ silent: true })
@@ -2691,13 +2775,13 @@ export function NodesPage() {
       setSpeedErrors((prev) => withoutId(prev, node.id))
       const speedText = formatDownloadSpeed(result.downloadMbps) ?? '—'
       const broadband = formatDownloadBroadband(result.downloadMbps)
-      notify('success', '下载测速完成', `${label} · ${speedText}${broadband ? ` · ${broadband}` : ''}`)
+      notify('success', t('下载测速完成'), `${label} · ${speedText}${broadband ? ` · ${broadband}` : ''}`)
     } catch (err) {
       if (!mountedRef.current) return
       const message = errorMessage(err)
       setSpeedResults((prev) => withoutId(prev, node.id))
       setSpeedErrors((prev) => ({ ...prev, [node.id]: message }))
-      notify('error', '下载测速失败', `${label} · ${message}`)
+      notify('error', t('下载测速失败'), `${label} · ${message}`)
     } finally {
       if (mountedRef.current) {
         // Mirror the engine's cleared/saved value; local session state stays authoritative.
@@ -2727,14 +2811,14 @@ export function NodesPage() {
     }
     const targets = list.filter((node) => node.enabled)
     if (targets.length === 0) {
-      notify('info', '没有可测速的节点', '当前列表没有已启用的节点')
+      notify('info', t('没有可测速的节点'), t('当前列表没有已启用的节点'))
       return
     }
     speedLockRef.current = true
     speedBatchRef.current = true
     stopQueued.current = false
     setStoppingBatch(false)
-    notify('info', '依次测速中', '点击停止或离开节点页会取消排队任务，当前节点将测完。')
+    notify('info', t('依次测速中'), t('点击停止或离开节点页会取消排队任务，当前节点将测完。'))
     setSpeedBatch({ total: targets.length, done: 0 })
     let success = 0
     let failed = 0
@@ -2756,7 +2840,7 @@ export function NodesPage() {
           if (!mountedRef.current) break
           failed += 1
           const message = errorMessage(err)
-          failures.push(`${nodeLabels[target.id]?.label || target.name}：${message}`)
+          failures.push(t('{name}：{message}', { name: nodeLabels[target.id]?.label || target.name, message }))
           setSpeedResults((prev) => withoutId(prev, target.id))
           setSpeedErrors((prev) => ({ ...prev, [target.id]: message }))
         } finally {
@@ -2776,10 +2860,12 @@ export function NodesPage() {
         if (mountedRef.current) {
           notify(
             failed > 0 || completed < targets.length ? 'info' : 'success',
-            `下载测速${completed < targets.length ? '已停止' : '完成'}：成功 ${success}，失败 ${failed}`,
+            completed < targets.length
+              ? t('下载测速已停止：成功 {success}，失败 {failed}', { success, failed })
+              : t('下载测速完成：成功 {success}，失败 {failed}', { success, failed }),
             failed > 0
-              ? clipText(failures.slice(0, 2).join('；'), 160) || '部分节点下载测速失败'
-              : `已更新 ${success} 个节点的下载速度`,
+              ? clipText(failures.slice(0, 2).join(isEn ? '; ' : '；'), 160) || t('部分节点下载测速失败')
+              : t('已更新 {n} 个节点的下载速度', { n: success }),
           )
         }
       }
@@ -2795,24 +2881,26 @@ export function NodesPage() {
 
   const testAllTitle =
     enabledCount === 0
-      ? '启用至少一个节点后可测速'
+      ? t('启用至少一个节点后可测速')
       : testingAll
-        ? '正在测试全部已启用节点…'
+        ? t('正在测试全部已启用节点…')
         : speedRunning
-          ? '下载测速进行中，请稍候'
+          ? t('下载测速进行中，请稍候')
           : isConnected
-            ? '测试全部已启用节点的延迟'
-            : '测试全部已启用节点（未连接时使用 TCP 探测）'
+            ? t('测试全部已启用节点的延迟')
+            : t('测试全部已启用节点（未连接时使用 TCP 探测）')
 
   const downloadAllTitle = speedBatch
-    ? stoppingBatch ? '当前节点测完后停止' : '停止后续测速，当前节点将测完'
+    ? stoppingBatch
+      ? t('当前节点测完后停止')
+      : t('停止后续测速，当前节点将测完')
     : enabledListCount === 0
-      ? '当前列表没有已启用的节点'
+      ? t('当前列表没有已启用的节点')
       : anyLatencyTesting
-        ? '其他测速进行中，请稍候'
+        ? t('其他测速进行中，请稍候')
         : rowLocked
-          ? '当前操作进行中，请稍候'
-          : `依次测试当前列表中的 ${enabledListCount} 个已启用节点；离开节点页将停止后续测速`
+          ? t('当前操作进行中，请稍候')
+          : t('依次测试当前列表中的 {n} 个已启用节点；离开节点页将停止后续测速', { n: enabledListCount })
 
   const renderNodeRow = (node: NodeItem) => {
     const label = nodeLabels[node.id]
@@ -2834,26 +2922,26 @@ export function NodesPage() {
             : 'is-good'
     const testDisabled = rowLocked || isTesting || !node.enabled
     const testTitle = !node.enabled
-      ? '节点已停用，启用后可测速'
+      ? t('节点已停用，启用后可测速')
       : isTesting
-        ? '正在测速…'
+        ? t('正在测速…')
         : testingAll
-          ? '全部测速进行中'
+          ? t('全部测速进行中')
           : isConnected
-            ? '测试该节点延迟'
-            : '测试该节点延迟（未连接时使用 TCP 探测）'
+            ? t('测试该节点延迟')
+            : t('测试该节点延迟（未连接时使用 TCP 探测）')
     const useDisabled = rowLocked || isTesting || !node.enabled || active
     const useTitle = !node.enabled
-      ? '节点已停用，启用后可切换'
+      ? t('节点已停用，启用后可切换')
       : active
-        ? '当前正在使用'
+        ? t('当前正在使用')
         : isTesting
-          ? '测速进行中'
+          ? t('测速进行中')
           : testingAll
-            ? '全部测速进行中'
+            ? t('全部测速进行中')
             : isConnected
-              ? `切换到 ${label?.label || node.name}`
-              : `设为下次连接使用的节点（${label?.label || node.name}）`
+              ? t('切换到 {name}', { name: label?.label || node.name })
+              : t('设为下次连接使用的节点（{name}）', { name: label?.label || node.name })
 
     // Resolve the speed cell: in-flight test → local error → local session result →
     // engine value (same app session) → never tested. An error never falls back to a
@@ -2866,10 +2954,10 @@ export function NodesPage() {
     let speedTip = ''
     if (isSpeedTesting) {
       speedState = 'testing'
-      speedTip = '正在下载测速…'
+      speedTip = t('正在下载测速…')
     } else if (speedError) {
       speedState = 'error'
-      speedTip = `下载测速失败：${speedError}`
+      speedTip = t('下载测速失败：{message}', { message: speedError })
     } else if (speedLocal) {
       speedMbps = normalizeDownloadMbps(speedLocal.downloadMbps)
       if (speedMbps !== null) {
@@ -2898,18 +2986,18 @@ export function NodesPage() {
     const speedBroadband = speedState === 'success' ? formatDownloadBroadband(speedMbps) : null
     const downloadDisabled = rowLocked || anyLatencyTesting || !node.enabled
     const downloadTitle = !node.enabled
-      ? '节点已停用，启用后可测速'
+      ? t('节点已停用，启用后可测速')
       : isSpeedTesting
-        ? '正在测速…'
+        ? t('正在测速…')
         : speedBatch
-          ? '批量下载测速进行中'
+          ? t('批量下载测速进行中')
           : speedRunning
-            ? '下载测速进行中，请稍候'
+            ? t('下载测速进行中，请稍候')
             : anyLatencyTesting
-              ? '延迟测速进行中，请稍候'
+              ? t('延迟测速进行中，请稍候')
               : rowLocked
-                ? '当前操作进行中，请稍候'
-                : '下载测速'
+                ? t('当前操作进行中，请稍候')
+                : t('下载测速')
 
     return (
       <div
@@ -2928,11 +3016,11 @@ export function NodesPage() {
       >
         <div className="pb-node-select">
           <NodeSelectionCheckbox
-            label={`选择节点 ${node.name}`}
+            label={t('选择节点 {name}', { name: node.name })}
             checked={selected}
             disabled={rowLocked}
             onChange={(checked) => setNodesSelected([node.id], checked)}
-            title={selected ? `取消选择 ${node.name}` : `选择 ${node.name}`}
+            title={selected ? t('取消选择 {name}', { name: node.name }) : t('选择 {name}', { name: node.name })}
           />
         </div>
 
@@ -2941,9 +3029,13 @@ export function NodesPage() {
             type="button"
             className={cn('pb-star', fav && 'is-on')}
             onClick={() => toggleFavorite(node.name)}
-            aria-label={fav ? `取消收藏 ${node.name}` : `收藏节点 ${node.name}`}
+            aria-label={
+              fav
+                ? t('取消收藏 {name}', { name: node.name })
+                : t('收藏节点 {name}', { name: node.name })
+            }
             aria-pressed={fav}
-            title={fav ? '取消收藏' : '收藏节点'}
+            title={fav ? t('取消收藏') : t('收藏节点')}
           >
             <Icon name="star" size={16} />
           </button>
@@ -2954,11 +3046,11 @@ export function NodesPage() {
           <div className="pb-nodes-id">
             <div className="pb-nodes-title">
               <strong title={node.name}>{label?.label || node.name}</strong>
-              {active && <Badge tone="accent">当前</Badge>}
-              {!node.enabled && <Badge tone="warn">已停用</Badge>}
+              {active && <Badge tone="accent">{t('当前')}</Badge>}
+              {!node.enabled && <Badge tone="warn">{t('已停用')}</Badge>}
             </div>
             <div className="pb-nodes-meta">
-              <span className={cn('pb-nodes-source', source === '订阅' && 'is-sub')}>{source}</span>
+              <span className={cn('pb-nodes-source', source === '订阅' && 'is-sub')}>{t(source)}</span>
               {label && label.label !== node.name && (
                 <span className="pb-nodes-raw" title={node.name}>
                   {node.name}
@@ -2979,7 +3071,7 @@ export function NodesPage() {
 
         <div className="pb-node-delay">
           <span className={cn('pb-latency', latencyClass)}>
-            {latencyText(delay, { testing: isTesting, placeholder: '未测速' })}
+            {latencyText(delay, { testing: isTesting, placeholder: t('未测速') })}
           </span>
           <button
             type="button"
@@ -2987,7 +3079,7 @@ export function NodesPage() {
             onClick={() => void testOne(node)}
             disabled={testDisabled}
             title={testTitle}
-            aria-label={`测试 ${node.name} 延迟`}
+            aria-label={t('测试 {name} 延迟', { name: node.name })}
           >
             {isTesting ? (
               <span className="pb-nodes-spinner" aria-hidden="true" />
@@ -3007,10 +3099,10 @@ export function NodesPage() {
             {speedState === 'testing' ? (
               <span className="pb-download-main is-testing">
                 <span className="pb-nodes-spinner" aria-hidden="true" />
-                <span>测速中…</span>
+                <span>{t('测速中…')}</span>
               </span>
             ) : speedState === 'error' ? (
-              <span className="pb-download-main is-error">测速失败</span>
+              <span className="pb-download-main is-error">{isEn ? t('Test failed') : t('测速失败')}</span>
             ) : speedState === 'success' && speedText ? (
               <>
                 <span className="pb-download-main">{speedText}</span>
@@ -3025,7 +3117,7 @@ export function NodesPage() {
             className="pb-nodes-icon-btn pb-download-btn"
             onClick={() => void runDownloadSpeedTest(node)}
             disabled={downloadDisabled}
-            aria-label={`下载测速 ${node.name}`}
+            aria-label={t('下载测速 {name}', { name: node.name })}
             title={downloadTitle}
           >
             {isSpeedTesting ? (
@@ -3038,19 +3130,19 @@ export function NodesPage() {
 
         <div className="pb-nodes-enable" aria-busy={pendingToggle || undefined}>
           {pendingToggle ? (
-            <span className="pb-nodes-spinner" role="status" aria-label="正在更新节点状态" />
+            <span className="pb-nodes-spinner" role="status" aria-label={t('正在更新节点状态')} />
           ) : (
             <SwitchControl
               checked={node.enabled}
               onChange={() => void toggleNodeEnabled(node)}
-              label={`启用节点 ${node.name}`}
+              label={t('启用节点 {name}', { name: node.name })}
               disabled={rowLocked || isTesting}
               title={
                 isTesting
-                  ? '测速进行中，暂不能修改启用状态'
+                  ? t('测速进行中，暂不能修改启用状态')
                   : node.enabled
-                    ? '停用节点，停用后不参与代理与切换'
-                    : '启用节点，启用后可测速与切换'
+                    ? t('停用节点，停用后不参与代理与切换')
+                    : t('启用节点，启用后可测速与切换')
               }
             />
           )}
@@ -3064,15 +3156,15 @@ export function NodesPage() {
             disabled={useDisabled}
             title={useTitle}
           >
-            {active ? '使用中' : '使用'}
+            {active ? t('使用中') : t('使用')}
           </ActionButton>
           <button
             type="button"
             className="pb-nodes-icon-btn"
             onClick={() => openDeleteNode(node)}
             disabled={rowLocked || isTesting}
-            aria-label={`删除节点 ${node.name}`}
-            title="删除节点"
+            aria-label={t('删除节点 {name}', { name: node.name })}
+            title={t('删除节点')}
           >
             <Icon name="trash-2" size={15} />
           </button>
@@ -3081,13 +3173,15 @@ export function NodesPage() {
     )
   }
 
+  const manualAddLabel = isEn ? t('Add manually') : t('手动添加')
+
   return (
     <div className="pb-page pb-page-nodes">
       <PageHeader
         eyebrow="NODES"
         icon="globe"
-        title="节点"
-        description="管理本机出口、订阅和延迟测试。"
+        title={t('节点列表')}
+        description={t('管理本机出口、订阅和延迟测试。')}
         actions={
           <>
             <button
@@ -3102,33 +3196,33 @@ export function NodesPage() {
               ) : (
                 <Icon name="gauge" size={15} />
               )}
-              {testingAll ? '测速中…' : '全部测速'}
+              {testingAll ? t('测速中…') : t('全部测速')}
             </button>
             <ActionButton
               icon="link-2"
               onClick={openAddSubscription}
               disabled={headerLocked}
-              title={testingAll ? '测速进行中，请稍候' : '通过订阅地址批量导入节点'}
+              title={testingAll ? t('测速进行中，请稍候') : t('通过订阅地址批量导入节点')}
             >
-              添加订阅
+              {t('添加订阅')}
             </ActionButton>
             <ActionButton
               icon="edit-3"
               variant="soft"
               onClick={openAddManualNode}
               disabled={headerLocked}
-              title="手动填写协议参数添加节点"
+              title={t('手动填写协议参数添加节点')}
             >
-              手动添加
+              {manualAddLabel}
             </ActionButton>
             <ActionButton
               icon="plus"
               variant="primary"
               onClick={openAddNode}
               disabled={headerLocked}
-              title={testingAll ? '测速进行中，请稍候' : '粘贴分享链接添加节点'}
+              title={testingAll ? t('测速进行中，请稍候') : t('粘贴分享链接添加节点')}
             >
-              添加节点
+              {t('添加节点')}
             </ActionButton>
           </>
         }
@@ -3136,33 +3230,44 @@ export function NodesPage() {
 
       <EgressPanel disabled={rowLocked}/>
       <div className="pb-stat-row">
-        <MiniStat icon="server" label="节点总数" value={nodes.length} hint={`${enabledCount} 个已启用`} />
+        <MiniStat
+          icon="server"
+          label={t('节点总数')}
+          value={nodes.length}
+          hint={t('{n} 个已启用', { n: enabledCount })}
+        />
         <MiniStat
           icon="shield-check"
-          label="已启用"
+          label={t('已启用')}
           value={enabledCount}
-          hint={nodes.length === 0 ? '尚未添加节点' : enabledCount === nodes.length ? '全部节点已启用' : `${nodes.length - enabledCount} 个已停用`}
+          hint={
+            nodes.length === 0
+              ? t('尚未添加节点')
+              : enabledCount === nodes.length
+                ? t('全部节点已启用')
+                : t('{n} 个已停用', { n: nodes.length - enabledCount })
+          }
           tone="good"
         />
         <MiniStat
           icon="activity"
-          label="可用节点"
+          label={t('可用节点')}
           value={latencyStats.measured > 0 ? latencyStats.alive : '—'}
-          hint={latencyStats.measured > 0 ? `${latencyStats.measured} 个已测速` : '尚未测速'}
+          hint={latencyStats.measured > 0 ? t('{n} 个已测速', { n: latencyStats.measured }) : t('尚未测速')}
           tone={latencyStats.alive > 0 ? 'good' : undefined}
         />
         <MiniStat
           icon="link-2"
-          label="订阅数"
+          label={t('订阅数')}
           value={subsLoading && subscriptions.length === 0 ? '—' : subscriptions.length}
           hint={
             subsLoading && subscriptions.length === 0
-              ? '正在读取…'
+              ? t('正在读取…')
               : subsError && subscriptions.length === 0
-                ? '读取失败'
+                ? t('读取失败')
                 : subscriptions.length === 0
-                  ? '尚未添加订阅'
-                  : `${enabledSubCount} 个启用 · ${subNodeCount} 个节点`
+                  ? t('尚未添加订阅')
+                  : `${t('{n} 个启用', { n: enabledSubCount })} · ${t('{n} 个节点', { n: subNodeCount })}`
           }
           tone="accent"
         />
@@ -3171,11 +3276,11 @@ export function NodesPage() {
       <Section
         className="pb-nodes-card"
         icon="server"
-        title="节点与订阅"
+        title={t('节点与订阅')}
         description={tab === 'nodes' ? nodesDescription : subsDescription}
         actions={
           <div className="pb-nodes-head-actions">
-            <div className="pb-tabs pb-nodes-tabs" role="tablist" aria-label="节点与订阅视图">
+            <div className="pb-tabs pb-nodes-tabs" role="tablist" aria-label={t('节点与订阅视图')}>
               <button
                 type="button"
                 role="tab"
@@ -3186,7 +3291,7 @@ export function NodesPage() {
                 onClick={() => setTab('nodes')}
               >
                 <Icon name="server" size={14} />
-                节点列表
+                {t('节点列表')}
                 <span className="pb-nodes-tab-count" aria-hidden="true">
                   {nodes.length}
                 </span>
@@ -3198,11 +3303,11 @@ export function NodesPage() {
                 aria-selected={tab === 'subscriptions'}
                 aria-controls="pb-nodes-panel-subs"
                 className={tab === 'subscriptions' ? 'is-active' : ''}
-                title={hasSubError ? '有订阅刷新失败或列表读取失败' : undefined}
+                title={hasSubError ? t('有订阅刷新失败或列表读取失败') : undefined}
                 onClick={() => setTab('subscriptions')}
               >
                 <Icon name="link-2" size={14} />
-                订阅管理
+                {t('订阅管理')}
                 <span className="pb-nodes-tab-count" aria-hidden="true">
                   {subscriptions.length}
                 </span>
@@ -3217,16 +3322,16 @@ export function NodesPage() {
               aria-busy={refreshing || undefined}
               title={
                 refreshing
-                  ? '正在刷新…'
+                  ? t('正在刷新…')
                   : testingAll
-                    ? '测速进行中，暂不能刷新'
+                    ? t('测速进行中，暂不能刷新')
                     : speedRunning
-                      ? '下载测速进行中，暂不能刷新'
-                      : '刷新节点与订阅列表'
+                      ? t('下载测速进行中，暂不能刷新')
+                      : t('刷新节点与订阅列表')
               }
             >
               <Icon name="refresh-cw" size={15} className={refreshing ? 'pb-nodes-spin-icon' : undefined} />
-              <span>{refreshing ? '刷新中…' : '刷新'}</span>
+              <span>{refreshing ? t('刷新中…') : t('刷新')}</span>
             </button>
           </div>
         }
@@ -3245,16 +3350,16 @@ export function NodesPage() {
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜索名称、地区、协议或服务器…"
-                aria-label="搜索节点"
+                placeholder={t('搜索名称、地区、协议或服务器…')}
+                aria-label={t('搜索节点')}
               />
               {query && (
-                <button type="button" onClick={() => setQuery('')} aria-label="清空搜索" title="清空搜索">
+                <button type="button" onClick={() => setQuery('')} aria-label={t('清空搜索')} title={t('清空搜索')}>
                   <Icon name="x" size={14} />
                 </button>
               )}
             </div>
-            <div className="pb-tabs pb-nodes-filters" role="tablist" aria-label="节点筛选">
+            <div className="pb-tabs pb-nodes-filters" role="tablist" aria-label={t('节点筛选')}>
               {NODE_FILTERS.map((item) => (
                 <button
                   key={item.value}
@@ -3264,29 +3369,31 @@ export function NodesPage() {
                   className={filter === item.value ? 'is-active' : ''}
                   onClick={() => setFilter(item.value)}
                 >
-                  {item.label}
+                  {t(item.label)}
                 </button>
               ))}
             </div>
-            <label className="pb-nodes-groupby" htmlFor="pb-nodes-group" title="切换节点列表的分组方式">
+            <label className="pb-nodes-groupby" htmlFor="pb-nodes-group" title={t('切换节点列表的分组方式')}>
               <Icon name="layers" size={14} />
-              <span className="pb-nodes-groupby-label">分组</span>
+              <span className="pb-nodes-groupby-label">{t('分组')}</span>
               <span className="pb-nodes-groupby-control">
                 <select
                   id="pb-nodes-group"
                   value={groupMode}
                   onChange={(event) => setGroupMode(event.target.value === 'none' ? 'none' : 'source')}
                   disabled={rowLocked}
-                  aria-label="节点分组方式"
+                  aria-label={t('节点分组方式')}
                 >
-                  <option value="source">按来源分组</option>
-                  <option value="none">不分组</option>
+                  <option value="source">{t('按来源分组')}</option>
+                  <option value="none">{t('不分组')}</option>
                 </select>
                 <Icon name="chevron-down" size={13} className="pb-nodes-groupby-chevron" />
               </span>
             </label>
             <span className="pb-nodes-count" aria-live="polite">
-              {list.length === nodes.length ? `共 ${nodes.length} 个` : `显示 ${list.length} / ${nodes.length}`}
+              {list.length === nodes.length
+                ? t('共 {n} 个', { n: nodes.length })
+                : t('显示 {shown} / {total}', { shown: list.length, total: nodes.length })}
             </span>
             <button
               type="button"
@@ -3298,7 +3405,7 @@ export function NodesPage() {
                 setStoppingBatch(true)
               }}
               disabled={speedBatch ? stoppingBatch || speedBatch.done >= speedBatch.total : rowLocked || anyLatencyTesting || enabledListCount === 0}
-              aria-label={speedBatch ? '停止后续下载测速' : '全部下载测速'}
+              aria-label={speedBatch ? t('停止后续下载测速') : t('全部下载测速')}
               aria-busy={speedBatch ? true : undefined}
               title={downloadAllTitle}
             >
@@ -3307,19 +3414,23 @@ export function NodesPage() {
               ) : (
                 <Icon name="download" size={15} />
               )}
-              <span>{speedBatch ? `${stoppingBatch ? '正在停止' : '停止测速'} (${speedBatch.done}/${speedBatch.total})` : '全部下载测速'}</span>
+              <span>
+                {speedBatch
+                  ? `${stoppingBatch ? t('正在停止') : t('停止测速')} (${speedBatch.done}/${speedBatch.total})`
+                  : t('全部下载测速')}
+              </span>
             </button>
           </div>
 
           {selectedCount > 0 && (
-            <div className="pb-nodes-bulk" role="region" aria-label="已选节点批量操作">
+            <div className="pb-nodes-bulk" role="region" aria-label={t('已选节点批量操作')}>
               <span className="pb-nodes-bulk-icon" aria-hidden="true">
                 <Icon name="check" size={13} strokeWidth={2.4} />
               </span>
               <span className="pb-nodes-bulk-count" aria-live="polite">
-                已选 {selectedCount} 个节点
+                {t('已选 {n} 个节点', { n: selectedCount })}
               </span>
-              <span className="pb-nodes-bulk-hint">可批量删除所选节点，或继续勾选其他节点</span>
+              <span className="pb-nodes-bulk-hint">{t('可批量删除所选节点，或继续勾选其他节点')}</span>
               <div className="pb-nodes-bulk-actions">
                 <button
                   type="button"
@@ -3327,7 +3438,7 @@ export function NodesPage() {
                   onClick={clearSelection}
                   disabled={rowLocked}
                 >
-                  取消选择
+                  {t('取消选择')}
                 </button>
                 <button
                   type="button"
@@ -3336,7 +3447,7 @@ export function NodesPage() {
                   disabled={rowLocked || selectedCount === 0}
                 >
                   <Icon name="trash-2" size={14} />
-                  <span>删除所选</span>
+                  <span>{t('删除所选')}</span>
                 </button>
               </div>
             </div>
@@ -3345,24 +3456,24 @@ export function NodesPage() {
           {nodes.length === 0 ? (
             <EmptyBlock
               icon="server"
-              title="还没有代理节点"
-              description="可粘贴分享链接、订阅地址批量导入，或手动填写协议参数添加节点。"
+              title={t('还没有代理节点')}
+              description={t('可粘贴分享链接、订阅地址批量导入，或手动填写协议参数添加节点。')}
               action={
                 <div className="pb-nodes-empty-actions">
                   <ActionButton icon="plus" variant="primary" onClick={openAddNode} disabled={headerLocked}>
-                    添加节点
+                    {t('添加节点')}
                   </ActionButton>
                   <ActionButton
                     icon="edit-3"
                     variant="soft"
                     onClick={openAddManualNode}
                     disabled={headerLocked}
-                    title="手动填写协议参数添加节点"
+                    title={t('手动填写协议参数添加节点')}
                   >
-                    手动添加
+                    {manualAddLabel}
                   </ActionButton>
                   <ActionButton icon="link-2" onClick={openAddSubscription} disabled={headerLocked}>
-                    添加订阅
+                    {t('添加订阅')}
                   </ActionButton>
                 </div>
               }
@@ -3370,15 +3481,23 @@ export function NodesPage() {
           ) : list.length === 0 ? (
             <EmptyBlock
               icon={noFavorites ? 'star' : noEnabled ? 'shield' : 'search'}
-              title={noFavorites ? '还没有收藏节点' : noEnabled ? '没有已启用的节点' : '没有匹配的节点'}
+              title={
+                noFavorites
+                  ? t('还没有收藏节点')
+                  : noEnabled
+                    ? t('没有已启用的节点')
+                    : t('没有匹配的节点')
+              }
               description={
                 noFavorites
-                  ? '点击节点左侧的星标即可收藏，常用节点会集中显示在这里。'
+                  ? t('点击节点左侧的星标即可收藏，常用节点会集中显示在这里。')
                   : noEnabled
-                    ? '打开节点右侧的开关即可启用；停用的节点不会进入代理核心，也不能测速或切换。'
+                    ? t('打开节点右侧的开关即可启用；停用的节点不会进入代理核心，也不能测速或切换。')
                     : trimmedQuery
-                      ? `没有找到与 “${clipText(trimmedQuery, 24)}” 匹配的节点，换个关键词或清空筛选再试。`
-                      : '当前筛选条件下没有节点，清空筛选查看全部节点。'
+                      ? t('没有找到与 “{query}” 匹配的节点，换个关键词或清空筛选再试。', {
+                          query: clipText(trimmedQuery, 24),
+                        })
+                      : t('当前筛选条件下没有节点，清空筛选查看全部节点。')
               }
               action={
                 <ActionButton
@@ -3388,7 +3507,7 @@ export function NodesPage() {
                     setFilter('all')
                   }}
                 >
-                  {noFavorites || noEnabled ? '查看全部节点' : '清空筛选'}
+                  {noFavorites || noEnabled ? t('查看全部节点') : t('清空筛选')}
                 </ActionButton>
               }
             />
@@ -3397,22 +3516,22 @@ export function NodesPage() {
               <div className="pb-nodes-head">
                 <div className="pb-nodes-head-check">
                   <NodeSelectionCheckbox
-                    label="选择全部节点"
+                    label={t('选择全部节点')}
                     checked={allVisibleSelected}
                     indeterminate={someVisibleSelected}
                     disabled={rowLocked || list.length === 0}
                     onChange={(checked) => setNodesSelected(list.map((node) => node.id), checked)}
-                    title={allVisibleSelected ? '取消选择全部可见节点' : '选择全部可见节点'}
+                    title={allVisibleSelected ? t('取消选择全部可见节点') : t('选择全部可见节点')}
                   />
                 </div>
                 <span />
-                <span>节点</span>
-                <span>协议</span>
-                <span>服务器</span>
-                <span>延迟</span>
-                <span>下载</span>
-                <span className="pb-nodes-head-center">启用</span>
-                <span className="pb-nodes-head-end">操作</span>
+                <span>{t('节点')}</span>
+                <span>{t('协议')}</span>
+                <span>{t('服务器')}</span>
+                <span>{t('延迟')}</span>
+                <span>{t('下载')}</span>
+                <span className="pb-nodes-head-center">{t('启用')}</span>
+                <span className="pb-nodes-head-end">{t('操作')}</span>
               </div>
               {groupMode === 'source' ? (
                 <div className="pb-node-groups">
@@ -3429,20 +3548,20 @@ export function NodesPage() {
                         key={group.id}
                         className="pb-node-group"
                         data-group-id={group.id}
-                        aria-label={`${group.label} 分组`}
+                        aria-label={t('{name} 分组', { name: group.label })}
                       >
                         <div className="pb-node-group-head">
                           <span className="pb-node-group-check">
                             <NodeSelectionCheckbox
-                              label={`选择分组 ${group.label}`}
+                              label={t('选择分组 {name}', { name: group.label })}
                               checked={allGroupSelected}
                               indeterminate={someGroupSelected}
                               disabled={rowLocked || group.nodes.length === 0}
                               onChange={(checked) => setNodesSelected(groupIds, checked)}
                               title={
                                 allGroupSelected
-                                  ? `取消选择「${group.label}」分组`
-                                  : `选择「${group.label}」分组`
+                                  ? t('取消选择「{name}」分组', { name: group.label })
+                                  : t('选择「{name}」分组', { name: group.label })
                               }
                             />
                           </span>
@@ -3455,13 +3574,15 @@ export function NodesPage() {
                           <strong className="pb-node-group-label" title={group.label}>
                             {group.label}
                           </strong>
-                          {group.subscription && <Badge tone="accent">订阅</Badge>}
-                          {!group.isManual && !group.subscription && <Badge tone="warn">来源已移除</Badge>}
-                          <span className="pb-node-group-count">{group.nodes.length} 个节点</span>
+                          {group.subscription && <Badge tone="accent">{t('订阅')}</Badge>}
+                          {!group.isManual && !group.subscription && <Badge tone="warn">{t('来源已移除')}</Badge>}
+                          <span className="pb-node-group-count">
+                            {t('{n} 个节点', { n: group.nodes.length })}
+                          </span>
                           {group.unknownSubscriptionId && (
                             <code
                               className="pb-node-group-raw"
-                              title={`原始订阅 ID：${group.unknownSubscriptionId}`}
+                              title={t('原始订阅 ID：{id}', { id: group.unknownSubscriptionId })}
                             >
                               {clipText(group.unknownSubscriptionId, 18)}
                             </code>
@@ -3472,17 +3593,17 @@ export function NodesPage() {
                             className="pb-btn pb-btn-ghost pb-node-group-delete"
                             onClick={() => openDeleteGroup(group)}
                             disabled={rowLocked || group.nodes.length === 0}
-                            aria-label={`删除分组 ${group.label}`}
-                            title="删除本组节点"
+                            aria-label={t('删除分组 {name}', { name: group.label })}
+                            title={t('删除本组节点')}
                           >
                             <Icon name="trash-2" size={14} />
-                            <span>删除本组</span>
+                            <span>{t('删除本组')}</span>
                           </button>
                         </div>
                         <div
                           className="pb-node-list pb-nodes-rows"
                           role="list"
-                          aria-label={`${group.label} 节点列表`}
+                          aria-label={t('{name} 节点列表', { name: group.label })}
                         >
                           <VisibleRows items={group.nodes} height={54}>{renderNodeRow}</VisibleRows>
                         </div>
@@ -3491,7 +3612,7 @@ export function NodesPage() {
                   })}
                 </div>
               ) : (
-                <div className="pb-node-list pb-nodes-rows" role="list" aria-label="节点列表">
+                <div className="pb-node-list pb-nodes-rows" role="list" aria-label={t('节点列表')}>
                   <VisibleRows items={list} height={54}>{renderNodeRow}</VisibleRows>
                 </div>
               )}
@@ -3510,10 +3631,10 @@ export function NodesPage() {
             <div className="pb-nodes-subs-toolbar">
               <div className="pb-nodes-subs-hint">
                 <Icon name="info" size={14} />
-                <span>订阅由本机直接拉取并保存；刷新会重新获取远程节点，并同步更新节点列表。</span>
+                <span>{t('订阅由本机直接拉取并保存；刷新会重新获取远程节点，并同步更新节点列表。')}</span>
               </div>
               <ActionButton icon="plus" variant="soft" onClick={openAddSubscription} disabled={headerLocked}>
-                添加订阅
+                {t('添加订阅')}
               </ActionButton>
             </div>
           )}
@@ -3521,14 +3642,14 @@ export function NodesPage() {
           {subsError && subscriptions.length > 0 && (
             <div className="pb-nodes-banner" role="alert">
               <Icon name="circle-alert" size={15} />
-              <span>读取订阅列表失败：{subsError}。下方显示的是上次读取结果。</span>
+              <span>{t('读取订阅列表失败：{message}。下方显示的是上次读取结果。', { message: subsError })}</span>
               <button
                 type="button"
                 className="pb-btn pb-btn-ghost pb-nodes-banner-btn"
                 onClick={() => void retrySubscriptions()}
                 disabled={subsLoading}
               >
-                重试
+                {t('重试')}
               </button>
             </div>
           )}
@@ -3536,41 +3657,41 @@ export function NodesPage() {
           {subsLoading && subscriptions.length === 0 ? (
             <div className="pb-nodes-subs-loading" role="status" aria-live="polite">
               <span className="pb-nodes-spinner" aria-hidden="true" />
-              <span>正在读取本机订阅…</span>
+              <span>{t('正在读取本机订阅…')}</span>
             </div>
           ) : subsError && subscriptions.length === 0 ? (
             <EmptyBlock
               icon="circle-alert"
-              title="无法读取订阅列表"
+              title={t('无法读取订阅列表')}
               description={subsError}
               action={
                 <ActionButton icon="rotate-ccw" onClick={() => void retrySubscriptions()} disabled={subsLoading}>
-                  重新加载
+                  {t('重新加载')}
                 </ActionButton>
               }
             />
           ) : subscriptions.length === 0 ? (
             <EmptyBlock
               icon="link-2"
-              title="还没有订阅"
-              description="添加订阅地址后，本机会拉取并保存其中的节点；订阅节点会直接出现在节点列表中，并可随时手动刷新。"
+              title={t('还没有订阅')}
+              description={t('添加订阅地址后，本机会拉取并保存其中的节点；订阅节点会直接出现在节点列表中，并可随时手动刷新。')}
               action={
                 <div className="pb-nodes-empty-actions">
                   <ActionButton icon="plus" variant="primary" onClick={openAddSubscription} disabled={headerLocked}>
-                    添加订阅
+                    {t('添加订阅')}
                   </ActionButton>
                   <ActionButton icon="server" onClick={() => setTab('nodes')}>
-                    查看节点列表
+                    {t('查看节点列表')}
                   </ActionButton>
                 </div>
               }
             />
           ) : (
-            <div className="pb-sub-list" role="list" aria-label="订阅列表">
+            <div className="pb-sub-list" role="list" aria-label={t('订阅列表')}>
               {subscriptions.map((sub) => {
                 const refreshingThis = pending?.scope === 'subscription' && pending.id === sub.id
                 const count = Number.isFinite(sub.nodeCount) ? Math.max(0, sub.nodeCount) : 0
-                const name = sub.name || '未命名订阅'
+                const name = sub.name || t('未命名订阅')
                 return (
                   <div
                     key={sub.id}
@@ -3584,9 +3705,9 @@ export function NodesPage() {
                     <div className="pb-sub-main">
                       <div className="pb-sub-title">
                         <strong title={name}>{name}</strong>
-                        <Badge tone="accent">{count} 个节点</Badge>
+                        <Badge tone="accent">{t('{n} 个节点', { n: count })}</Badge>
                         <Badge tone={sub.enabled === false ? 'warn' : 'good'} dot>
-                          {sub.enabled === false ? '已停用' : '已启用'}
+                          {sub.enabled === false ? t('已停用') : t('已启用')}
                         </Badge>
                       </div>
                       <span className="pb-sub-url" title={sub.url}>
@@ -3595,13 +3716,19 @@ export function NodesPage() {
                       <div className="pb-sub-meta">
                         <span>
                           <Icon name="clock" size={12} />
-                          更新于 {formatSubscriptionTime(sub.updatedAt)}
+                          {t('更新于 {time}', {
+                            time: formatSubscriptionTime(sub.updatedAt) ?? t('尚未同步'),
+                          })}
                         </span>
                       </div>
                       {sub.lastError && (
-                        <div className="pb-sub-error" role="alert" title={sub.lastError}>
+                        <div
+                          className="pb-sub-error"
+                          role="alert"
+                          title={localizeBackendText(sub.lastError)}
+                        >
                           <Icon name="circle-alert" size={13} />
-                          <span>{sub.lastError}</span>
+                          <span>{localizeBackendText(sub.lastError)}</span>
                         </div>
                       )}
                     </div>
@@ -3612,22 +3739,22 @@ export function NodesPage() {
                         onClick={() => void refreshSubscriptionRow(sub)}
                         disabled={rowLocked}
                         aria-busy={refreshingThis || undefined}
-                        title={refreshingThis ? '正在刷新订阅…' : '重新拉取订阅并同步节点'}
+                        title={refreshingThis ? t('正在刷新订阅…') : t('重新拉取订阅并同步节点')}
                       >
                         {refreshingThis ? (
                           <span className="pb-nodes-spinner" aria-hidden="true" />
                         ) : (
                           <Icon name="refresh-cw" size={14} />
                         )}
-                        <span>{refreshingThis ? '刷新中…' : '刷新'}</span>
+                        <span>{refreshingThis ? t('刷新中…') : t('刷新')}</span>
                       </button>
                       <button
                         type="button"
                         className="pb-nodes-icon-btn pb-sub-delete"
                         onClick={() => openDeleteSubscription(sub)}
                         disabled={rowLocked}
-                        aria-label={`删除订阅 ${name}`}
-                        title="删除订阅"
+                        aria-label={t('删除订阅 {name}', { name })}
+                        title={t('删除订阅')}
                       >
                         <Icon name="trash-2" size={15} />
                       </button>

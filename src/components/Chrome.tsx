@@ -4,7 +4,10 @@ import { setPrefs } from '../lib/prefs'
 import type { RouteId } from '../lib/types'
 import { usePbox } from '../lib/usePbox'
 import { Icon } from '../art'
+import { useI18n } from '../i18n'
+import { LanguageToggle } from './LanguageToggle'
 import { WindowControls } from './WindowControls'
+import '../styles/i18n-shell.css'
 
 export interface NavItem {
   id: RouteId
@@ -51,6 +54,7 @@ function RailHint({label,anchor}:Hint) {
 
 export function Sidebar({active,onGo,onHelp}:NavProps) {
   const {prefs} = usePbox()
+  const { t } = useI18n('shell')
   const open=prefs.sidebar[prefs.skin]
   // Slide the leading controls, never scale text or transform native drag regions.
   const slide=useRef<Animation|null>(null)
@@ -99,24 +103,26 @@ export function Sidebar({active,onGo,onHelp}:NavProps) {
     return {'aria-label':label,onMouseEnter:show,onMouseLeave:hide,onFocus:show,onBlur:hide,onPointerDown:hide}
   }
   function item({id,icon,label}: Omit<NavItem,'id'>&{id:RouteId|'help'}) {
+    const text = t(label)
     return <button type="button" key={id} className={active===id?'selected no-drag':'no-drag'}
-      aria-current={active===id?'page':undefined} {...hint(label)}
+      aria-current={active===id?'page':undefined} {...hint(text)}
       onClick={()=>{hide();if(id==='help')onHelp();else onGo(id)}}>
-      <Icon name={icon} size={20} /><span>{label}</span>
+      <Icon name={icon} size={20} /><span>{text}</span>
     </button>
   }
-  const toggleLabel=open?'收起侧栏':'展开侧栏'
-  return <aside className="pb-sidebar" aria-label="侧边导航">
+  const toggleLabel=open?t('收起侧栏'):t('展开侧栏')
+  return <aside className="pb-sidebar" aria-label={t('侧边导航')}>
     {prefs.os==='mac' && <WindowControls os="mac" />}
-    <button className="brand pb-brand-btn no-drag" type="button" {...hint('返回概览')} onClick={()=>{hide();onGo('overview')}}>
+    <button className="brand pb-brand-btn no-drag" type="button" {...hint(t('返回概览'))} onClick={()=>{hide();onGo('overview')}}>
       <img src="./logo.svg" alt="" draggable={false} /><span>P-BOX</span>
     </button>
     <div id="rail-content">
-      <nav aria-label="主导航">{PRIMARY_NAV.map(item)}</nav>
-      <nav aria-label="帮助与设置">
+      <nav aria-label={t('主导航')}>{PRIMARY_NAV.map(item)}</nav>
+      <nav aria-label={t('帮助与设置')}>
         {item(SECONDARY_NAV[0])}
-        {item({id:'help',icon:'circle-help',label:'帮助'})}
+        {item({id:'help',icon:'circle-help',label:t('帮助')})}
         {item(SECONDARY_NAV[1])}
+        <LanguageToggle variant="rail" />
       </nav>
     </div>
     <button className="rail-toggle no-drag" type="button" aria-expanded={open} aria-controls="rail-content"
@@ -132,12 +138,13 @@ export function Sidebar({active,onGo,onHelp}:NavProps) {
 
 export function XinghangHeader({active,onGo}: NavProps) {
   const {prefs,systemProxyOn,tunOn}=usePbox()
+  const { t } = useI18n('shell')
   const label=[...PRIMARY_NAV,...SECONDARY_NAV].find(item=>item.id===active)?.label
   return <header className="pb-titlebar pb-star-header">
-    <strong>{active==='overview'&&!prefs.sidebar.b?'P-BOX':label}</strong>
+    <strong>{active==='overview'&&!prefs.sidebar.b?'P-BOX':t(label || '概览')}</strong>
     <div className="grow" />
-    <button className="pb-star-proxy no-drag" type="button" onClick={()=>onGo('settings')} title="连接与代理设置">
-      <Icon name="shield-check" size={16}/>{tunOn?'TUN 模式':systemProxyOn?'系统代理':'手动代理'}<Icon name="chevron-down" size={14}/>
+    <button className="pb-star-proxy no-drag" type="button" onClick={()=>onGo('settings')} title={t('连接与代理设置')}>
+      <Icon name="shield-check" size={16}/>{tunOn?t('TUN 模式'):systemProxyOn?t('系统代理'):t('手动代理')}<Icon name="chevron-down" size={14}/>
     </button>
     {prefs.os==='win' && <WindowControls os="win"/>}
   </header>
@@ -154,17 +161,17 @@ export function ShengboHeader({
   onHelp?: () => void
 }) {
   const { prefs, systemProxyOn, tunOn } = usePbox()
-  const mode = tunOn ? 'TUN 模式' : systemProxyOn ? '系统代理' : '手动代理'
+  const { t } = useI18n('shell')
+  const mode = tunOn ? t('TUN 模式') : systemProxyOn ? t('系统代理') : t('手动代理')
   return (
     <header className="pb-shengbo-header pb-titlebar">
-      <button type="button" className="pb-shengbo-word no-drag" onClick={() => onGo('overview')} title="返回概览">
-        {prefs.sidebar.c?'概览':'P-BOX'}
+      <button type="button" className="pb-shengbo-word no-drag" onClick={() => onGo('overview')} title={t('返回概览')}>
+        {prefs.sidebar.c?t('概览'):'P-BOX'}
       </button>
       {active !== 'overview' && (
         <span className="pb-crumb">
           <Icon name="chevron-right" size={13} />
-          {PRIMARY_NAV.find((n) => n.id === active)?.label ||
-            (active === 'advanced' ? '高级' : '设置')}
+          {t(PRIMARY_NAV.find((n) => n.id === active)?.label || (active === 'advanced' ? '高级' : '设置'))}
         </span>
       )}
       <div className="grow" />
@@ -172,7 +179,7 @@ export function ShengboHeader({
         type="button"
         className="pb-shengbo-pill no-drag"
         onClick={() => onGo('settings')}
-        title="连接与代理设置"
+        title={t('连接与代理设置')}
       >
         <Icon name="shield-check" size={16} />
         <span style={{ display: 'inline' }}>{mode}</span>

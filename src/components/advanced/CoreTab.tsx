@@ -6,12 +6,15 @@ import { PBOX_CORE_NAME, PBOX_CORE_SOURCE } from '../../lib/core'
 import { formatDateTime } from '../../lib/format'
 import type { CoreManageInfo } from '../../lib/types'
 import { usePbox } from '../../lib/usePbox'
+import { useI18n } from '../../i18n'
 import {
   CopyButton,
   ErrorBanner,
   LoadingBlock,
   StateCard,
+  errorClause,
   errorText,
+  translateAdvancedError,
   versionLabel,
 } from './shared'
 
@@ -38,6 +41,7 @@ const CORE_FEATURES: { icon: string; title: string; text: string }[] = [
 /* ───────────────────────────── component ───────────────────────────── */
 
 export function CoreTab() {
+  const { t } = useI18n('advanced')
   const { status, notify } = usePbox()
 
   const [info, setInfo] = useState<CoreManageInfo | null>(null)
@@ -89,12 +93,12 @@ export function CoreTab() {
       if (!aliveRef.current) return
       setInfo(res)
       setFetchedAt(new Date().toISOString())
-      notify('success', '核心信息已刷新', '已重新读取本机 P-BOX 魔改 sing-box 的版本与路径')
+      notify('success', t('核心信息已刷新'), t('已重新读取本机 P-BOX 魔改 sing-box 的版本与路径'))
     } catch (err) {
       if (!aliveRef.current) return
       const message = errorText(err)
       setLoadError(message)
-      notify('error', '刷新核心信息失败', message)
+      notify('error', t('刷新核心信息失败'), translateAdvancedError(t, message))
     } finally {
       if (aliveRef.current) setRefreshing(false)
     }
@@ -104,7 +108,7 @@ export function CoreTab() {
     return (
       <div className="pb-adv-tab pb-adv-tab-core">
         <StateCard>
-          <LoadingBlock label="正在读取本机核心信息…" />
+          <LoadingBlock label={t('正在读取本机核心信息…')} />
         </StateCard>
       </div>
     )
@@ -115,8 +119,10 @@ export function CoreTab() {
       <div className="pb-adv-tab pb-adv-tab-core">
         <StateCard>
           <ErrorBanner
-            title="无法读取核心信息"
-            message={`${loadError || '尚未读取到本机核心信息'}。请确认本机引擎正在运行后重试。`}
+            title={t('无法读取核心信息')}
+            message={t('{error}。请确认本机引擎正在运行后重试。', {
+              error: loadError ? errorClause(t, loadError) : t('尚未读取到本机核心信息'),
+            })}
             onRetry={() => setRetryTick((value) => value + 1)}
             retryDisabled={loading}
           />
@@ -131,8 +137,8 @@ export function CoreTab() {
       <div className="pb-adv-tab pb-adv-tab-core">
         <StateCard>
           <ErrorBanner
-            title="未读取到 P-BOX 魔改 sing-box 的核心信息"
-            message="本机引擎没有返回内置核心信息，请重试或确认本机引擎正在运行。"
+            title={t('未读取到 P-BOX 魔改 sing-box 的核心信息')}
+            message={t('本机引擎没有返回内置核心信息，请重试或确认本机引擎正在运行。')}
             onRetry={() => setRetryTick((value) => value + 1)}
             retryDisabled={loading}
           />
@@ -151,15 +157,17 @@ export function CoreTab() {
   const platform = info.platform
   const platformText = platform ? `${platform.os}-${platform.arch}` : '—'
   const platformHint = platform
-    ? `${platform.label || platform.os} · 核心与当前系统架构匹配`
-    : '正在读取平台信息…'
+    ? t('{platform} · 核心与当前系统架构匹配', { platform: t(platform.label || platform.os) })
+    : t('正在读取平台信息…')
 
   return (
     <div className="pb-adv-tab pb-adv-tab-core">
       {loadError && (
         <ErrorBanner
-          title="刷新核心信息失败"
-          message={`${loadError}。以下为上次读取的核心信息，可能不是最新状态。`}
+          title={t('刷新核心信息失败')}
+          message={t('{error}。以下为上次读取的核心信息，可能不是最新状态。', {
+            error: errorClause(t, loadError),
+          })}
           onRetry={() => setRetryTick((value) => value + 1)}
           retryDisabled={loading}
         />
@@ -168,67 +176,70 @@ export function CoreTab() {
       <div className="pb-adv-stat-row">
         <MiniStat
           icon="cpu"
-          label="当前核心"
+          label={t('当前核心')}
           value="sing-box"
-          hint={`${running ? '运行中' : '已停止'} · P-BOX 魔改`}
+          hint={t('{state} · P-BOX 魔改', { state: t(running ? '运行中' : '已停止') })}
           tone="accent"
         />
         <MiniStat
           icon="layers"
-          label="核心形态"
-          value={installed ? '随包内置' : '未检测到'}
-          hint={isModified ? 'P-BOX Web 魔改版 · 非官方上游' : 'P-BOX 桌面端内置核心'}
+          label={t('核心形态')}
+          value={t(installed ? '随包内置' : '未检测到')}
+          hint={t(isModified ? 'P-BOX Web 魔改版 · 非官方上游' : 'P-BOX 桌面端内置核心')}
           tone={installed ? 'good' : 'warn'}
         />
-        <MiniStat icon="laptop" label="运行平台" value={platformText} hint={platformHint} />
+        <MiniStat icon="laptop" label={t('运行平台')} value={platformText} hint={platformHint} />
         <MiniStat
           icon="clock"
-          label="更新方式"
-          value="随应用发布"
-          hint="不提供官方下载 / 替换"
+          label={t('更新方式')}
+          value={t('随应用发布')}
+          hint={t('不提供官方下载 / 替换')}
         />
       </div>
 
       <Section
         icon="cpu"
-        title={displayName}
-        description="随 P-BOX 桌面端内置的 Web 端魔改 sing-box 核心；当前仅此一个核心，不支持切换，也不从官方上游下载或替换。"
+        title={t(displayName)}
+        description={t('随 P-BOX 桌面端内置的 Web 端魔改 sing-box 核心；当前仅此一个核心，不支持切换，也不从官方上游下载或替换。')}
         actions={
           <>
             {installed ? (
               <Badge tone="accent" dot>
-                随包内置
+                {t('随包内置')}
               </Badge>
             ) : (
-              <Badge tone="bad">未检测到</Badge>
+              <Badge tone="bad">{t('未检测到')}</Badge>
             )}
-            {isModified && <Badge tone="neutral">P-BOX Web 魔改版</Badge>}
+            {isModified && <Badge tone="neutral">{t('P-BOX Web 魔改版')}</Badge>}
             <ActionButton
               icon="refresh-cw"
               onClick={() => void refreshInfo()}
               disabled={refreshing || loading}
-              title="重新读取本机核心信息（仅访问本机引擎，不访问网络）"
+              title={t('重新读取本机核心信息（仅访问本机引擎，不访问网络）')}
             >
-              {refreshing ? '刷新中…' : '刷新信息'}
+              {refreshing ? t('刷新中…') : t('刷新信息')}
             </ActionButton>
           </>
         }
       >
         <div className="pb-adv-ver-grid">
           <div className="pb-adv-ver-cell">
-            <small>当前版本</small>
-            <strong>{version ? versionLabel(version) : '未读取到'}</strong>
+            <small>{t('当前版本')}</small>
+            <strong>{version ? versionLabel(version) : t('未读取到')}</strong>
             <span>
-              {running ? '核心正在运行' : '核心已停止'} · {installed ? '已就绪' : '未检测到核心文件'}
+              {t('{state} · {ready}', {
+                state: t(running ? '核心正在运行' : '核心已停止'),
+                ready: t(installed ? '已就绪' : '未检测到核心文件'),
+              })}
             </span>
           </div>
           <div className="pb-adv-ver-cell">
-            <small>随包内置版本</small>
+            <small>{t('随包内置版本')}</small>
             <strong>{versionLabel(bundledVersion)}</strong>
-            <span>随 P-BOX 桌面端应用一同发布</span>
+            <span>{t('随 P-BOX 桌面端应用一同发布')}</span>
           </div>
           <div className="pb-adv-ver-cell">
-            <small>运行平台</small>
+            <small>{t('运行平台')}</small>
             <strong>{platformText}</strong>
             <span>{platformHint}</span>
           </div>
@@ -238,14 +249,14 @@ export function CoreTab() {
           <div className="pb-adv-path-row">
             <span className="pb-adv-path-label">
               <Icon name="terminal" size={13} />
-              可执行文件
+              {t('可执行文件')}
             </span>
             <code className="pb-adv-path-value" title={singbox.path || ''}>
               {singbox.path || '—'}
             </code>
             <CopyButton
               text={singbox.path || ''}
-              label="P-BOX 魔改 sing-box 可执行文件路径"
+              label={t('P-BOX 魔改 sing-box 可执行文件路径')}
               notify={notify}
               disabled={!singbox.path}
             />
@@ -254,14 +265,14 @@ export function CoreTab() {
             <div className="pb-adv-path-row is-sub">
               <span className="pb-adv-path-label">
                 <Icon name="folder" size={13} />
-                随包路径
+                {t('随包路径')}
               </span>
               <code className="pb-adv-path-value" title={singbox.bundledPath}>
                 {singbox.bundledPath}
               </code>
               <CopyButton
                 text={singbox.bundledPath}
-                label="P-BOX 魔改 sing-box 随包路径"
+                label={t('P-BOX 魔改 sing-box 随包路径')}
                 notify={notify}
               />
             </div>
@@ -271,13 +282,13 @@ export function CoreTab() {
         <div className="pb-adv-note">
           <Icon name="info" size={14} />
           <span>
-            <strong>核心来源：</strong>
-            {source}。非官方上游，随应用打包；不支持替换为官方 sing-box。
+            <strong>{t('核心来源：')}</strong>
+            {t('{source}。非官方上游，随应用打包；不支持替换为官方 sing-box。', { source: t(source) })}
           </span>
         </div>
 
         <div className="pb-adv-core-features">
-          <h4>P-BOX 魔改核心集成</h4>
+          <h4>{t('P-BOX 魔改核心集成')}</h4>
           <ul>
             {CORE_FEATURES.map((feature) => (
               <li key={feature.title}>
@@ -285,8 +296,8 @@ export function CoreTab() {
                   <Icon name={feature.icon} size={15} />
                 </span>
                 <div>
-                  <strong>{feature.title}</strong>
-                  <small>{feature.text}</small>
+                  <strong>{t(feature.title)}</strong>
+                  <small>{t(feature.text)}</small>
                 </div>
               </li>
             ))}
@@ -296,8 +307,8 @@ export function CoreTab() {
         <div className="pb-adv-note">
           <Icon name="shield-check" size={14} />
           <span>
-            <strong>随应用内置，不提供从官方 GitHub 下载 / 替换</strong>
-            （避免误换成非魔改版）；核心更新随 P-BOX 桌面端应用发布。
+            <strong>{t('随应用内置，不提供从官方 GitHub 下载 / 替换')}</strong>
+            {t('（避免误换成非魔改版）；核心更新随 P-BOX 桌面端应用发布。')}
           </span>
         </div>
       </Section>
@@ -305,8 +316,8 @@ export function CoreTab() {
       <div className="pb-adv-note pb-adv-footnote-card">
         <Icon name="shield-check" size={14} />
         <span>
-          P-BOX 桌面端只内置这一份 P-BOX 魔改 sing-box 核心。核心文件只保存在本机应用数据目录，本页信息仅由本机引擎读取，不会访问网络或上传任何数据。
-          {fetchedAt ? ` 本页信息读取于 ${formatDateTime(fetchedAt)}。` : ''}
+          {t('P-BOX 桌面端只内置这一份 P-BOX 魔改 sing-box 核心。核心文件只保存在本机应用数据目录，本页信息仅由本机引擎读取，不会访问网络或上传任何数据。')}
+          {fetchedAt ? ` ${t('本页信息读取于 {time}。', { time: formatDateTime(fetchedAt) })}` : ''}
         </span>
       </div>
     </div>

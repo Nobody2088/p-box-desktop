@@ -1,0 +1,115 @@
+/* i18n (advanced domain) — English labels are wider than the Chinese source.
+   Keep the four advanced tabs inside their own horizontal scroller instead of
+   widening the page on narrow windows (760 / 430). */
+
+.pb-page-advanced .pb-adv-tabbar {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pb-page-advanced .pb-adv-tabs {
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+@media (max-width: 700px) {
+  .pb-page-advanced .pb-adv-tabbar {
+    align-items: stretch;
+  }
+
+  .pb-page-advanced .pb-adv-tabs {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .pb-page-advanced .pb-adv-tab-btn {
+    flex: 0 0 auto;
+    padding: 0 10px;
+  }
+}
+
+/* Keep long English helper labels readable in the narrow action bars. */
+@media (max-width: 560px) {
+  .pb-page-advanced .pb-adv-savebar-actions {
+    flex-wrap: wrap;
+  }
+
+  .pb-page-advanced .pb-adv-savebar-actions .pb-btn {
+    flex: 1 1 140px;
+    min-width: 0;
+    white-space: normal;
+    height: auto;
+    min-height: 34px;
+    line-height: 1.25;
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
+}
+
+/* English stat hints are longer than the Chinese originals: let them wrap
+   instead of truncating with an ellipsis (core tab: "Core matches the current
+   system architecture", "P-BOX Web modified build · Not an official upstream"). */
+.pb-page-advanced .pb-stat span,
+.pb-page-advanced .pb-stat small {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.pb-page-advanced .pb-stat span { line-height: 1.4; }
+
+/* Connections toolbar: give the longer English search placeholder its own row
+   on narrow windows so it is not clipped mid-word. */
+@media (max-width: 900px) {
+  .pb-page-advanced .pb-adv-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+}
+
+/* Connections cards: separate the inline data-label from its value and switch
+   to a single column when the container gets very narrow (430 window with the
+   sidebar still expanded). */
+@container (max-width: 840px) {
+  .pb-page-advanced .pb-adv-conn-duration::before {
+    margin-right: 6px;
+  }
+}
+
+@container (max-width: 360px) {
+  .pb-page-advanced .pb-adv-conn-row {
+    grid-template-columns: minmax(0, 1fr) 32px;
+  }
+
+  .pb-page-advanced .pb-adv-conn-target {
+    grid-column: 1 / 2;
+    grid-row: 1;
+  }
+
+  .pb-page-advanced .pb-adv-conn-close {
+    grid-column: 2 / 3;
+    grid-row: 1;
+  }
+
+  .pb-page-advanced .pb-adv-conn-proc {
+    grid-column: 1 / 2;
+    grid-row: 2;
+  }
+
+  .pb-page-advanced .pb-adv-conn-rule {
+    grid-column: 1 / 2;
+    grid-row: 3;
+  }
+
+  .pb-page-advanced .pb-adv-conn-bytes {
+    grid-column: 1 / 2;
+    grid-row: 4;
+  }
+
+  .pb-page-advanced .pb-adv-conn-duration {
+    grid-column: 1 / 2;
+    grid-row: 5;
+  }
+}

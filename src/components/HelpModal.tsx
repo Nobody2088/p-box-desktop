@@ -1,4 +1,5 @@
 import { Icon } from '../art'
+import { useI18n } from '../i18n'
 import { openExternalUrl } from '../lib/api'
 import { PBOX_CORE_NAME, singboxCoreVersion } from '../lib/core'
 import { usePbox } from '../lib/usePbox'
@@ -53,23 +54,24 @@ function platformName(platform?: string): string {
 }
 
 export function HelpModal({ onClose }: { onClose: () => void }) {
+  const { t } = useI18n('shell')
   const { runtime, systemInfo, status, core, isConnected } = usePbox()
   const mod = runtime?.platform === 'darwin' ? '⌘' : 'Ctrl'
   const platform = runtime?.platform || systemInfo?.platform || ''
   const coreVersion = singboxCoreVersion(core, status?.coreVersion)
-  const coreText = `${PBOX_CORE_NAME}${coreVersion && coreVersion !== '—' ? ` ${coreVersion}` : ''}`
+  const coreText = `${t(PBOX_CORE_NAME)}${coreVersion && coreVersion !== '—' ? ` ${coreVersion}` : ''}`
 
   return (
     <Modal
-      title="帮助与关于"
-      subtitle="独立桌面端 · 本机核心与数据，一套界面完成连接与分流"
+      title={t('帮助与关于')}
+      subtitle={t('独立桌面端 · 本机核心与数据，一套界面完成连接与分流')}
       onClose={onClose}
       size="lg"
       className="help-modal"
       footer={
         <div className="help-actions">
           <button type="button" className="btn primary" onClick={onClose}>
-            知道了
+            {t('知道了')}
           </button>
         </div>
       }
@@ -80,63 +82,63 @@ export function HelpModal({ onClose }: { onClose: () => void }) {
             <span className="help-icon">
               <Icon name={card.icon} size={19} />
             </span>
-            <h4>{card.title}</h4>
-            <p>{card.text}</p>
+            <h4>{t(card.title)}</h4>
+            <p>{t(card.text)}</p>
           </div>
         ))}
       </div>
 
       <div className="help-shortcuts">
-        <h4>快捷键</h4>
+        <h4>{t('快捷键')}</h4>
         <div className="shortcut-grid help-shortcut-grid">
-          <span><kbd>{mod}</kbd><kbd>1</kbd></span><em>概览</em>
-          <span><kbd>{mod}</kbd><kbd>2</kbd></span><em>节点</em>
-          <span><kbd>{mod}</kbd><kbd>3</kbd></span><em>分流规则</em>
-          <span><kbd>{mod}</kbd><kbd>4</kbd></span><em>流量统计</em>
-          <span><kbd>{mod}</kbd><kbd>5</kbd></span><em>连接日志</em>
-          <span><kbd>{mod}</kbd><kbd>6</kbd></span><em>高级</em>
-          <span><kbd>{mod}</kbd><kbd>7</kbd></span><em>网络工具</em>
-          <span><kbd>{mod}</kbd><kbd>,</kbd></span><em>设置</em>
-          <span><kbd>Esc</kbd></span><em>关闭弹窗</em>
+          <span><kbd>{mod}</kbd><kbd>1</kbd></span><em>{t('概览')}</em>
+          <span><kbd>{mod}</kbd><kbd>2</kbd></span><em>{t('节点')}</em>
+          <span><kbd>{mod}</kbd><kbd>3</kbd></span><em>{t('分流规则')}</em>
+          <span><kbd>{mod}</kbd><kbd>4</kbd></span><em>{t('流量统计')}</em>
+          <span><kbd>{mod}</kbd><kbd>5</kbd></span><em>{t('连接日志')}</em>
+          <span><kbd>{mod}</kbd><kbd>6</kbd></span><em>{t('高级')}</em>
+          <span><kbd>{mod}</kbd><kbd>7</kbd></span><em>{t('网络工具')}</em>
+          <span><kbd>{mod}</kbd><kbd>,</kbd></span><em>{t('设置')}</em>
+          <span><kbd>Esc</kbd></span><em>{t('关闭弹窗')}</em>
         </div>
-        <p className="help-shortcut-note">在输入框中输入时不会触发页面快捷键。</p>
+        <p className="help-shortcut-note">{t('在输入框中输入时不会触发页面快捷键。')}</p>
       </div>
 
       <div className="help-about">
         <div>
-          <small>桌面端版本</small>
+          <small>{t('桌面端版本')}</small>
           <strong>P-BOX {runtime?.version || '—'}</strong>
         </div>
         <div>
-          <small>代理核心</small>
+          <small>{t('代理核心')}</small>
           <strong>{coreText}</strong>
         </div>
         <div>
-          <small>运行平台</small>
+          <small>{t('运行平台')}</small>
           <strong>{platformName(platform)}</strong>
         </div>
         <div>
-          <small>当前状态</small>
-          <strong>{isConnected ? '已连接' : '未连接'}</strong>
+          <small>{t('当前状态')}</small>
+          <strong>{isConnected ? t('已连接') : t('未连接')}</strong>
         </div>
       </div>
 
       <div className="help-note help-note-local-proxy">
         <Icon name="server" size={16} />
         <p>
-          <strong>本地 HTTP / SOCKS5 代理服务器：</strong>
-          默认关闭，可在「设置 → 本机端口与测速」开启并自定义端口（默认 HTTP 7892、SOCKS5 7891），与混合端口共用当前节点、模式与分流规则。启用后其它应用可设置{' '}
-          <code>HTTP_PROXY=http://127.0.0.1:7892</code> 或{' '}
+          <strong>{t('本地 HTTP / SOCKS5 代理服务器：')}</strong>
+          {t('默认关闭，可在「设置 → 本机端口与测速」开启并自定义端口（默认 HTTP 7892、SOCKS5 7891），与混合端口共用当前节点、模式与分流规则。启用后其它应用可设置')}{' '}
+          <code>HTTP_PROXY=http://127.0.0.1:7892</code> {t('或')}{' '}
           <code>ALL_PROXY=socks5://127.0.0.1:7891</code>
-          ；开启「允许局域网连接」时，已启用的本地 HTTP / SOCKS5 与混合端口会一并暴露给局域网。
+          {t('；开启「允许局域网连接」时，已启用的本地 HTTP / SOCKS5 与混合端口会一并暴露给局域网。')}
         </p>
       </div>
 
       <div className="help-note">
         <Icon name="shield" size={16} />
         <p>
-          所有数据保存在本机应用数据目录；界面只与本机回环 API（仅监听 127.0.0.1）及核心 API 通信。
-          核心以当前系统用户运行，TUN 模式可能需要管理员 / root 权限。
+          {t('所有数据保存在本机应用数据目录；界面只与本机回环 API（仅监听 127.0.0.1）及核心 API 通信。')}{' '}
+          {t('核心以当前系统用户运行，TUN 模式可能需要管理员 / root 权限。')}
         </p>
       </div>
       <button
@@ -144,7 +146,7 @@ export function HelpModal({ onClose }: { onClose: () => void }) {
         className="text-link help-github"
         onClick={() => void openExternalUrl('https://github.com/Nobody2088/p-box-desktop')}
       >
-        访问 P-BOX 项目主页 <Icon name="arrow-up-right" size={14} />
+        {t('访问 P-BOX 项目主页')} <Icon name="arrow-up-right" size={14} />
       </button>
     </Modal>
   )

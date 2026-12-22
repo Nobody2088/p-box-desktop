@@ -25,7 +25,6 @@ export function PowerButton({ iconSize = 31, showLabel, className }: PowerButton
     >
       <Icon name="power" size={iconSize} />
       <span className={showLabel ? undefined : "sr-only"}>{label}</span>
-      {working && <span className="power-ring" aria-hidden="true" />}
     </button>
   )
 }

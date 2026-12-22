@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom'
 import { Icon } from '../../art'
 import { api } from '../../lib/api'
 import { cn } from '../../lib/format'
+import { translate, useI18n, type TFunction } from '../../i18n'
 import type {
   ToolsMeta,
   ToolsSite,
@@ -25,6 +26,9 @@ import { BUILTIN_LOGOS, resolveSiteLogo } from './siteLogos'
 import { ToolsError, ToolsIdle, ToolsLoading, ToolsSpinner, errorText, formatStamp, normalizeSiteGroups } from './shared'
 import '../../styles/tools-tech.css'
 import '../../styles/tools-tech-sitecheck.css'
+import '../../styles/i18n-tools-sitecheck.css'
+
+const I18N_DOMAIN = 'tools-sitecheck'
 
 /* ════════════════════════════════════════════════════════════════════════
    站点连通 —— 全球节点轨道 · 官方 logo · 自定义分组 / 站点 / logo 管理
@@ -91,22 +95,22 @@ function normalizeSiteResult(item: ToolsSiteCheckItem): SiteCheckState {
   }
 }
 
-function siteStatusText(state: SiteCheckState): string {
+function siteStatusText(state: SiteCheckState, t: TFunction): string {
   switch (state.status) {
     case 'checking':
-      return '检测中…'
+      return t('检测中…')
     case 'success': {
       if (typeof state.latency === 'number' && Number.isFinite(state.latency) && state.latency >= 0) {
         return `${Math.round(state.latency)} ms`
       }
-      return '成功'
+      return t('成功')
     }
     case 'timeout':
-      return '超时'
+      return t('超时')
     case 'error':
-      return '错误'
+      return t('错误')
     default:
-      return '未检测'
+      return t('未检测')
   }
 }
 
@@ -118,11 +122,29 @@ function formatClock(value: string | null): string {
   return match ? match[1] : '—'
 }
 
-function formatShortDay(value: string | null): string {
-  if (!value) return '尚未检测'
+function formatShortDay(value: string | null, t: TFunction): string {
+  if (!value) return t('尚未检测')
   const stamp = formatStamp(value)
   const match = stamp.match(/^\d{4}-(\d{2})-(\d{2})/)
-  return match ? `${match[1]}-${match[2]}` : '尚未检测'
+  return match ? `${match[1]}-${match[2]}` : t('尚未检测')
+}
+
+/** Built-in catalog names/hints come from the engine in Chinese; custom ones are user data. */
+function localizedSiteName(site: Pick<ToolsSite, 'name' | 'custom'>, t: TFunction): string {
+  return site.custom ? site.name : t(site.name)
+}
+
+function localizedGroupLabel(group: Pick<ToolsSiteGroup, 'label' | 'custom'>, t: TFunction): string {
+  return group.custom ? group.label : t(group.label)
+}
+
+function localizedGroupHint(group: Pick<ToolsSiteGroup, 'hint' | 'custom'>, t: TFunction): string {
+  return group.custom ? group.hint : t(group.hint)
+}
+
+/** Unit suffix only, e.g. zh `3 站` → `站`; en `3 sites` → `sites` (or `site` for 1). */
+function countSuffix(t: TFunction, template: string, count: number): string {
+  return t(template, { n: count }).replace(String(count), '').trim()
 }
 
 function deriveCatalog(meta: ToolsMeta): ToolsSiteCatalog {
@@ -204,7 +226,7 @@ function isValidPort(raw: string): number | null {
 /** Read an image file, centre-fit it on a transparent 96×96 canvas and return a compact PNG data URL. */
 function buildLogoDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
-    const fail = (message: string) => reject(new Error(message))
+    const fail = (message: string) => reject(new Error(translate(I18N_DOMAIN, message)))
     const mime = (file.type || '').toLowerCase()
     const filename = file.name || ''
     const extensionOk = /\.(png|jpe?g|webp|svg|ico)$/i.test(filename)
@@ -272,14 +294,14 @@ function buildLogoDataUrl(file: File): Promise<string> {
   })
 }
 
-function logoModeLabel(logo: string): string {
-  if (logo.startsWith('data:image/')) return '自定义上传图片'
+function logoModeLabel(logo: string, t: TFunction): string {
+  if (logo.startsWith('data:image/')) return t('自定义上传图片')
   if (logo.startsWith('builtin:')) {
     const key = logo.slice('builtin:'.length)
     const found = BUILTIN_LOGOS.find((item) => item.key === key)
-    return found ? `官方 logo · ${found.label}` : '官方内置 logo'
+    return found ? t('官方 logo · {name}', { name: t(found.label) }) : t('官方内置 logo')
   }
-  return '自动首字徽标'
+  return t('自动首字徽标')
 }
 
 /* ───────────────────────────── logo ───────────────────────────── */
@@ -391,7 +413,11 @@ function OrbitInstrument({
   const rateLength = (RATE_CIRCUMFERENCE * Math.max(0, Math.min(100, rate))) / 100
 
   return (
-    <div className={cn('pb-sc-orbit', running && 'is-running')} role="img" aria-label={running ? '全球节点轨道，正在扫描' : '全球节点轨道'}>
+    <div
+      className={cn('pb-sc-orbit', running && 'is-running')}
+      role="img"
+      aria-label={running ? translate(I18N_DOMAIN, '全球节点轨道，正在扫描') : translate(I18N_DOMAIN, '全球节点轨道')}
+    >
       <span className="pb-sc-orbit-sweep" aria-hidden="true" />
       <span className="pb-sc-orbit-glow" aria-hidden="true" />
       <svg viewBox="0 0 240 240" aria-hidden="true" focusable="false">
@@ -460,7 +486,7 @@ function OrbitInstrument({
       <div className="pb-sc-orbit-core" aria-hidden="true">
         <span>RATE</span>
         <strong>{completed > 0 ? `${rate}%` : '—'}</strong>
-        <small>{running ? 'SCANNING' : completed > 0 ? '成功率' : '待检测'}</small>
+        <small>{running ? 'SCANNING' : completed > 0 ? translate(I18N_DOMAIN, '成功率') : translate(I18N_DOMAIN, '待检测')}</small>
       </div>
     </div>
   )
@@ -471,6 +497,8 @@ function OrbitInstrument({
    ════════════════════════════════════════════════════════════════════════ */
 
 export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoading: boolean }) {
+  const { t } = useI18n('tools-sitecheck')
+  const trError = useCallback((err: unknown, fallback: string) => t(errorText(err, fallback)), [t])
   const [catalog, setCatalog] = useState<ToolsSiteCatalog>(() => deriveCatalog(meta))
   const [type, setType] = useState<SiteCheckType>('tcp')
   const [checks, setChecks] = useState<Record<string, SiteCheckState>>({})
@@ -482,6 +510,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
   const groups = catalog.groups
   const busy = running !== null
   const typeMeta = SITE_TYPE_OPTIONS.find((item) => item.value === type) || SITE_TYPE_OPTIONS[0]
+  const typeHint = t(typeMeta.hint)
 
   /* ── manager state ── */
   const [managerOpen, setManagerOpen] = useState(false)
@@ -554,42 +583,42 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
 
   const allGood = counts.success > 0 && counts.success === sites.length && sites.length > 0
   const statePill = busy
-    ? { label: '检测运行中', className: 'is-warn' }
+    ? { label: t('检测运行中'), className: 'is-warn' }
     : counts.error > 0
-      ? { label: '存在异常', className: 'is-bad' }
+      ? { label: t('存在异常'), className: 'is-bad' }
       : counts.timeout > 0
-        ? { label: '部分超时', className: 'is-warn' }
+        ? { label: t('部分超时'), className: 'is-warn' }
         : allGood
-          ? { label: '全部连通', className: 'is-good' }
+          ? { label: t('全部连通'), className: 'is-good' }
           : counts.success > 0
-            ? { label: '部分已检', className: 'is-quiet' }
-            : { label: '待命', className: 'is-quiet' }
+            ? { label: t('部分已检'), className: 'is-quiet' }
+            : { label: t('待命'), className: 'is-quiet' }
 
   const headline = busy
     ? running === 'all'
-      ? '全量扫描中 · 正在探测全部站点'
-      : '单点探测中 · 正在检测目标站点'
+      ? t('全量扫描中 · 正在探测全部站点')
+      : t('单点探测中 · 正在检测目标站点')
     : counts.error > 0
-      ? `发现 ${counts.error} 个异常站点`
+      ? t('发现 {n} 个异常站点', { n: counts.error })
       : counts.timeout > 0
-        ? `${counts.timeout} 个站点响应超时`
+        ? t('{n} 个站点响应超时', { n: counts.timeout })
         : allGood
-          ? '全部站点连通正常'
+          ? t('全部站点连通正常')
           : counts.success > 0
-            ? `已完成 ${completed} / ${sites.length} 个站点检测`
-            : '待命 · 尚未发起检测'
+            ? t('已完成 {done} / {total} 个站点检测', { done: completed, total: sites.length })
+            : t('待命 · 尚未发起检测')
 
   const subline = busy
-    ? '正在从本机直连探测目标，轨道节点与读数会随结果实时更新。'
+    ? t('正在从本机直连探测目标，轨道节点与读数会随结果实时更新。')
     : counts.error > 0
-      ? '失败节点已用红色标记；可点击单个站点重试，或切换到另一种探测方式。'
+      ? t('失败节点已用红色标记；可点击单个站点重试，或切换到另一种探测方式。')
       : counts.timeout > 0
-        ? '部分站点在限定时间内没有响应；可点击超时站点单独重试。'
+        ? t('部分站点在限定时间内没有响应；可点击超时站点单独重试。')
         : allGood
-          ? `全部 ${sites.length} 个站点响应正常，整体成功率 ${successRate}%。`
+          ? t('全部 {n} 个站点响应正常，整体成功率 {rate}%。', { n: sites.length, rate: successRate })
           : counts.success > 0
-            ? '已完成部分站点检测；继续一键检测或点击任意站点单独探测。'
-            : `当前使用 ${typeMeta.label} ${typeMeta.hint}；选择站点或一键开始扫描。`
+            ? t('已完成部分站点检测；继续一键检测或点击任意站点单独探测。')
+            : t('当前使用 {type} · {hint}；选择站点或一键开始扫描。', { type: typeMeta.label, hint: typeHint })
 
   const customGroupCount = groups.filter((group) => group.custom).length
   const officialGroupCount = groups.length - customGroupCount
@@ -625,12 +654,12 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
           ...prev,
           [site.id]: item
             ? normalizeSiteResult(item)
-            : { status: 'error', latency: -1, error: '未返回该站点的检测结果' },
+            : { status: 'error', latency: -1, error: t('未返回该站点的检测结果') },
         }
       })
       setLastChecked(data?.checked_at || new Date().toISOString())
     } catch (err) {
-      const message = errorText(err, '站点检测失败，请稍后重试。')
+      const message = trError(err, '站点检测失败，请稍后重试。')
       setError(message)
       setChecks((prev) => ({ ...prev, [site.id]: { status: 'error', latency: -1, error: message } }))
     } finally {
@@ -658,13 +687,13 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
           const item = byId.get(id)
           next[id] = item
             ? normalizeSiteResult(item)
-            : { status: 'error', latency: -1, error: '未返回该站点的检测结果' }
+            : { status: 'error', latency: -1, error: t('未返回该站点的检测结果') }
         }
         return next
       })
       setLastChecked(data?.checked_at || new Date().toISOString())
     } catch (err) {
-      const message = errorText(err, '站点检测失败，请稍后重试。')
+      const message = trError(err, '站点检测失败，请稍后重试。')
       setError(message)
       setChecks((prev) => {
         const next = { ...prev }
@@ -931,20 +960,25 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
     const hint = groupForm.hint.trim()
     const icon = groupForm.icon || 'globe-2'
     if (!name) {
-      setGroupError('请输入分组名称。')
+      setGroupError(t('请输入分组名称。'))
       return
     }
     if (Array.from(name).length > 24) {
-      setGroupError('分组名称不能超过 24 个字符。')
+      setGroupError(t('分组名称不能超过 24 个字符。'))
       return
     }
     if (Array.from(hint).length > 60) {
-      setGroupError('分组说明不能超过 60 个字符。')
+      setGroupError(t('分组说明不能超过 60 个字符。'))
       return
     }
-    const duplicate = groups.some((group) => group.id !== groupForm.id && group.label.trim().toLowerCase() === name.toLowerCase())
+    const duplicate = groups.some(
+      (group) =>
+        group.id !== groupForm.id &&
+        (group.label.trim().toLowerCase() === name.toLowerCase() ||
+          localizedGroupLabel(group, t).trim().toLowerCase() === name.toLowerCase()),
+    )
     if (duplicate) {
-      setGroupError(`已存在同名分组「${name}」，请换一个名称。`)
+      setGroupError(t('已存在同名分组「{name}」，请换一个名称。', { name }))
       return
     }
     setGroupError(null)
@@ -957,20 +991,20 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
           ? await api.toolsSiteGroupCreate(payload)
           : await api.toolsSiteGroupUpdate(groupForm.id || '', payload)
       if (!applyCatalog(response)) {
-        setGroupError('保存分组失败：返回数据格式不正确。')
+        setGroupError(t('保存分组失败：返回数据格式不正确。'))
         return
       }
       if (groupForm.mode === 'create') {
         const created = response.groups.find((group) => group.custom && group.label === name) || response.groups[response.groups.length - 1]
         if (created) setPreferredGroupId(created.id)
-        setNotice(`已创建分组「${name}」`)
+        setNotice(t('已创建分组「{name}」', { name }))
       } else {
-        setNotice(`已保存分组「${name}」`)
+        setNotice(t('已保存分组「{name}」', { name }))
       }
       setGroupForm(null)
       focusSoon('pb-tools-site-add-group')
     } catch (err) {
-      setGroupError(errorText(err, '保存分组失败，请稍后重试。'))
+      setGroupError(trError(err, '保存分组失败，请稍后重试。'))
     } finally {
       setPending(null)
     }
@@ -1021,7 +1055,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
       const dataUrl = await buildLogoDataUrl(file)
       setSiteForm((form) => (form ? { ...form, logo: dataUrl } : form))
     } catch (err) {
-      setSiteError(errorText(err, '图片处理失败，请更换图片后重试。'))
+      setSiteError(trError(err, '图片处理失败，请更换图片后重试。'))
     }
   }
 
@@ -1030,43 +1064,46 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
     if (!siteForm || pending) return
     const name = siteForm.name.trim().replace(/\s+/g, ' ')
     if (!name) {
-      setSiteError('请输入站点名称。')
+      setSiteError(t('请输入站点名称。'))
       return
     }
     if (Array.from(name).length > 30) {
-      setSiteError('站点名称不能超过 30 个字符。')
+      setSiteError(t('站点名称不能超过 30 个字符。'))
       return
     }
     const normalized = normalizeDomainInput(siteForm.domain)
     const domain = normalized.domain
     if (!domain) {
-      setSiteError('请输入站点域名，例如 example.com。')
+      setSiteError(t('请输入站点域名，例如 example.com。'))
       return
     }
     if (!isValidDomain(domain)) {
-      setSiteError('站点域名格式不正确，请输入如 example.com 的域名或 IPv4 地址。')
+      setSiteError(t('站点域名格式不正确，请输入如 example.com 的域名或 IPv4 地址。'))
       return
     }
     const port = isValidPort(siteForm.port || '443')
     if (port === null) {
-      setSiteError('端口需为 1–65535 之间的整数。')
+      setSiteError(t('端口需为 1–65535 之间的整数。'))
       return
     }
     if (!groups.some((group) => group.id === siteForm.groupId)) {
-      setSiteError('请选择所属分组。')
+      setSiteError(t('请选择所属分组。'))
       return
     }
     // Backend enforces globally unique, case-insensitive site names (built-in + custom).
     const duplicate = sites.some(
-      (site) => site.id !== siteForm.id && site.name.trim().toLowerCase() === name.toLowerCase(),
+      (site) =>
+        site.id !== siteForm.id &&
+        (site.name.trim().toLowerCase() === name.toLowerCase() ||
+          localizedSiteName(site, t).trim().toLowerCase() === name.toLowerCase()),
     )
     if (duplicate) {
-      setSiteError(`已存在同名站点「${name}」，请换一个名称。`)
+      setSiteError(t('已存在同名站点「{name}」，请换一个名称。', { name }))
       return
     }
     const logo = siteForm.logo || ''
     if (logo.length > 300_000) {
-      setSiteError('Logo 数据过大，请更换更小的图片。')
+      setSiteError(t('Logo 数据过大，请更换更小的图片。'))
       return
     }
     setSiteError(null)
@@ -1079,14 +1116,14 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
           ? await api.toolsSiteCreate(payload)
           : await api.toolsSiteUpdate(siteForm.id || '', payload)
       if (!applyCatalog(response, siteForm.id)) {
-        setSiteError('保存站点失败：返回数据格式不正确。')
+        setSiteError(t('保存站点失败：返回数据格式不正确。'))
         return
       }
-      setNotice(siteForm.mode === 'create' ? `已添加站点「${name}」` : `已保存站点「${name}」`)
+      setNotice(siteForm.mode === 'create' ? t('已添加站点「{name}」', { name }) : t('已保存站点「{name}」', { name }))
       setSiteForm(null)
       focusSoon('pb-tools-site-add')
     } catch (err) {
-      setSiteError(errorText(err, '保存站点失败，请稍后重试。'))
+      setSiteError(trError(err, '保存站点失败，请稍后重试。'))
     } finally {
       setPending(null)
     }
@@ -1130,7 +1167,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
     try {
       const response = await api.toolsSitesReset()
       if (!applyCatalog(response)) {
-        setManagerError('恢复默认站点失败：返回数据格式不正确。')
+        setManagerError(t('恢复默认站点失败：返回数据格式不正确。'))
         setConfirm(null)
         return
       }
@@ -1143,11 +1180,11 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
       setGroupError(null)
       setSiteError(null)
       setPreferredGroupId(null)
-      setNotice('已恢复默认站点与分组，自定义内容已全部清除')
+      setNotice(t('已恢复默认站点与分组，自定义内容已全部清除'))
       focusSoon('pb-tools-site-add-group')
     } catch (err) {
       setConfirm(null)
-      setManagerError(errorText(err, '恢复默认站点失败，请稍后重试。'))
+      setManagerError(trError(err, '恢复默认站点失败，请稍后重试。'))
     } finally {
       setPending(null)
     }
@@ -1162,17 +1199,17 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
       if (current.kind === 'site' && current.id) {
         const response = await api.toolsSiteDelete(current.id)
         if (!applyCatalog(response, current.id)) {
-          setManagerError('删除站点失败：返回数据格式不正确。')
+          setManagerError(t('删除站点失败：返回数据格式不正确。'))
           setConfirm(null)
           return
         }
         if (siteForm?.id === current.id) setSiteForm(null)
         setConfirm(null)
-        setNotice(`已删除站点「${current.label || ''}」`)
+        setNotice(t('已删除站点「{name}」', { name: current.label || '' }))
       } else if (current.kind === 'group' && current.id) {
         const response = await api.toolsSiteGroupDelete(current.id)
         if (!applyCatalog(response)) {
-          setManagerError('删除分组失败：返回数据格式不正确。')
+          setManagerError(t('删除分组失败：返回数据格式不正确。'))
           setConfirm(null)
           return
         }
@@ -1184,14 +1221,18 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
         if (preferredGroupId === current.id) setPreferredGroupId(null)
         setConfirm(null)
         const removed = typeof response.removedSites === 'number' ? response.removedSites : 0
-        setNotice(`已删除分组「${current.label || ''}」${removed > 0 ? `，同时移除 ${removed} 个自定义站点` : ''}`)
+        setNotice(
+          removed > 0
+            ? t('已删除分组「{name}」，同时移除 {n} 个自定义站点', { name: current.label || '', n: removed })
+            : t('已删除分组「{name}」', { name: current.label || '' }),
+        )
       } else {
         setConfirm(null)
       }
       focusSoon('pb-tools-site-add-group')
     } catch (err) {
       setConfirm(null)
-      setManagerError(errorText(err, '删除失败，请稍后重试。'))
+      setManagerError(trError(err, '删除失败，请稍后重试。'))
     } finally {
       setPending(null)
     }
@@ -1209,18 +1250,18 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
 
   const confirmTitle =
     confirm?.kind === 'reset'
-      ? '恢复默认站点与分组？'
+      ? t('恢复默认站点与分组？')
       : confirm?.kind === 'group'
-        ? `删除分组「${confirm.label || ''}」？`
-        : `删除站点「${confirm?.label || ''}」？`
+        ? t('删除分组「{name}」？', { name: confirm.label || '' })
+        : t('删除站点「{name}」？', { name: confirm?.label || '' })
   const confirmText =
     confirm?.kind === 'reset'
-      ? '将清除全部自定义分组与自定义站点，内置 24 个官方站点与 3 个内置分组会恢复默认；此操作不可恢复。'
+      ? t('将清除全部自定义分组与自定义站点，内置 24 个官方站点与 3 个内置分组会恢复默认；此操作不可恢复。')
       : confirm?.kind === 'group'
         ? confirmGroupSites > 0
-          ? `分组内的 ${confirmGroupSites} 个自定义站点会一并删除，且不可恢复。内置分组与官方站点不受影响。`
-          : '该分组内没有站点；删除后不可恢复，内置分组与官方站点不受影响。'
-        : '该自定义站点将从列表与后续检测中移除；此操作不可恢复，内置站点不受影响。'
+          ? t('分组内的 {n} 个自定义站点会一并删除，且不可恢复。内置分组与官方站点不受影响。', { n: confirmGroupSites })
+          : t('该分组内没有站点；删除后不可恢复，内置分组与官方站点不受影响。')
+        : t('该自定义站点将从列表与后续检测中移除；此操作不可恢复，内置站点不受影响。')
 
   const officialSiteRow = (site: ToolsSite) => (
     <li key={site.id} className="pb-sc-site-row" data-site-row-id={site.id}>
@@ -1228,13 +1269,13 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
         <SiteLogo site={site} size={30} />
       </span>
       <span className="pb-sc-site-row-main">
-        <strong>{site.name}</strong>
+        <strong>{localizedSiteName(site, t)}</strong>
         <small>
           {site.domain}
           {site.port !== 443 ? `:${site.port}` : ''}
         </small>
       </span>
-      <span className="pb-sc-tag is-official">官方</span>
+      <span className="pb-sc-tag is-official">{t('官方')}</span>
     </li>
   )
 
@@ -1245,8 +1286,8 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
       <TechStage
         icon="globe-2"
         kicker="SITE CONNECTIVITY · GLOBAL NODE ORBIT"
-        title="站点连通"
-        description="从本机直连探测常用国际、AI 与国内站点；全球节点轨道实时呈现每一次扫描，默认站点全部使用官方 logo，也支持自建分组、站点与图标。"
+        title={t('站点连通')}
+        description={t('从本机直连探测常用国际、AI 与国内站点；全球节点轨道实时呈现每一次扫描，默认站点全部使用官方 logo，也支持自建分组、站点与图标。')}
         tone={tone}
         badges={
           <>
@@ -1255,7 +1296,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
               {statePill.label}
             </span>
             <span className="pb-tools-stage-pill is-quiet">
-              <Icon name="laptop" size={11} /> 本机直连
+              <Icon name="laptop" size={11} /> {t('本机直连')}
             </span>
           </>
         }
@@ -1269,26 +1310,26 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
             </span>
             <strong className="pb-sc-headline">{headline}</strong>
             <p className="pb-sc-subline">{subline}</p>
-            <div className="pb-sc-legend" aria-label="站点状态图例">
+            <div className="pb-sc-legend" aria-label={t('站点状态图例')}>
               <span className="pb-sc-legend-item is-success">
                 <i aria-hidden="true" />
-                成功 <b>{counts.success}</b>
+                {t('成功')} <b>{counts.success}</b>
               </span>
               <span className="pb-sc-legend-item is-timeout">
                 <i aria-hidden="true" />
-                超时 <b>{counts.timeout}</b>
+                {t('超时')} <b>{counts.timeout}</b>
               </span>
               <span className="pb-sc-legend-item is-error">
                 <i aria-hidden="true" />
-                错误 <b>{counts.error}</b>
+                {t('错误')} <b>{counts.error}</b>
               </span>
               <span className="pb-sc-legend-item is-idle">
                 <i aria-hidden="true" />
-                待检 <b>{pendingSites}</b>
+                {t('待检')} <b>{pendingSites}</b>
               </span>
               <span className="pb-sc-legend-item is-checking">
                 <i aria-hidden="true" />
-                检测中 <b>{counts.checking}</b>
+                {t('检测中')} <b>{counts.checking}</b>
               </span>
             </div>
           </div>
@@ -1298,71 +1339,80 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
           <div className="pb-tools-stage-metrics pb-sc-metrics">
             <div className="pb-tools-stage-metric pb-sc-metric">
               <small>
-                <Icon name="radar" size={11} /> 已检站点
+                <Icon name="radar" size={11} /> {t('已检站点')}
               </small>
               <strong>
                 {completed}
-                <em>/ {sites.length} 站</em>
+                <em>{t('/ {n} 站', { n: sites.length })}</em>
               </strong>
-              <span>{pendingSites > 0 ? `${pendingSites} 个待检测${counts.checking ? ` · ${counts.checking} 检测中` : ''}` : '全部站点已出结果'}</span>
+              <span>
+                {pendingSites > 0
+                  ? `${t('{n} 个待检测', { n: pendingSites })}${counts.checking ? ` · ${t('{n} 检测中', { n: counts.checking })}` : ''}`
+                  : t('全部站点已出结果')}
+              </span>
             </div>
             <div className="pb-tools-stage-metric pb-sc-metric is-success">
               <small>
-                <Icon name="circle-check" size={11} /> 成功
+                <Icon name="circle-check" size={11} /> {t('成功')}
               </small>
               <strong className="is-accent">
                 {counts.success}
-                <em>站</em>
+                <em>{countSuffix(t, '{n} 站', counts.success)}</em>
               </strong>
-              <span>成功率 {completed > 0 ? `${successRate}%` : '—'}</span>
+              <span>{t('成功率 {rate}', { rate: completed > 0 ? `${successRate}%` : '—' })}</span>
             </div>
             <div className="pb-tools-stage-metric pb-sc-metric is-timeout">
               <small>
-                <Icon name="clock-3" size={11} /> 超时
+                <Icon name="clock-3" size={11} /> {t('超时')}
               </small>
               <strong>
                 {counts.timeout}
-                <em>站</em>
+                <em>{countSuffix(t, '{n} 站', counts.timeout)}</em>
               </strong>
-              <span>限定时间内无响应</span>
+              <span>{t('限定时间内无响应')}</span>
             </div>
             <div className="pb-tools-stage-metric pb-sc-metric is-error">
               <small>
-                <Icon name="circle-alert" size={11} /> 错误
+                <Icon name="circle-alert" size={11} /> {t('错误')}
               </small>
               <strong>
                 {counts.error}
-                <em>站</em>
+                <em>{countSuffix(t, '{n} 站', counts.error)}</em>
               </strong>
-              <span>握手 / 解析失败</span>
+              <span>{t('握手 / 解析失败')}</span>
             </div>
             <div className="pb-tools-stage-metric pb-sc-metric">
               <small>
-                <Icon name="layers" size={11} /> 分组
+                <Icon name="layers" size={11} /> {t('分组')}
               </small>
               <strong>
                 {groups.length}
-                <em>组</em>
+                <em>{countSuffix(t, '{n} 组', groups.length)}</em>
               </strong>
-              <span>
-                {officialGroupCount} 官方 · {customGroupCount} 自定义
-              </span>
+              <span>{t('{official} 官方 · {custom} 自定义', { official: officialGroupCount, custom: customGroupCount })}</span>
             </div>
             <div className="pb-tools-stage-metric pb-sc-metric is-clock">
               <small>
-                <Icon name="clock-3" size={11} /> 最近检测
+                <Icon name="clock-3" size={11} /> {t('最近检测')}
               </small>
               <strong>{formatClock(lastChecked)}</strong>
-              <span>{formatShortDay(lastChecked)}</span>
+              <span>{formatShortDay(lastChecked, t)}</span>
             </div>
           </div>
           <div className="pb-sc-progress">
-            <div className={cn('pb-tools-stage-bar', busy && 'is-indeterminate')} role="progressbar" aria-label="检测进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={busy ? undefined : progressPct}>
+            <div className={cn('pb-tools-stage-bar', busy && 'is-indeterminate')} role="progressbar" aria-label={t('检测进度')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={busy ? undefined : progressPct}>
               <i style={{ width: `${progressPct}%` }} />
             </div>
             <div className="pb-sc-progress-meta">
               <span>
-                <b>{typeMeta.short}</b> · {busy ? (running === 'all' ? '全量扫描中' : '单站探测中') : completed > 0 ? `已完成 ${completed} / ${sites.length}` : '等待发起检测'}
+                <b>{typeMeta.short}</b> ·{' '}
+                {busy
+                  ? running === 'all'
+                    ? t('全量扫描中')
+                    : t('单站探测中')
+                  : completed > 0
+                    ? t('已完成 {done} / {total}', { done: completed, total: sites.length })
+                    : t('等待发起检测')}
               </span>
               <span>{progressPct}%</span>
             </div>
@@ -1382,27 +1432,35 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                 <i aria-hidden="true" />
                 PROBE CONSOLE
               </span>
-              <h3 id="pb-sc-console-title">检测控制台</h3>
+              <h3 id="pb-sc-console-title">{t('检测控制台')}</h3>
               <p className="pb-sc-console-sub">
-                {typeMeta.label} 检测 · 共 {sites.length} 个站点 · {lastChecked ? `最近检测 ${formatStamp(lastChecked)}` : '尚未检测'}
+                {t('{type} 检测 · 共 {n} 个站点 · {status}', {
+                  type: typeMeta.label,
+                  n: sites.length,
+                  status: lastChecked ? t('最近检测 {time}', { time: formatStamp(lastChecked) }) : t('尚未检测'),
+                })}
               </p>
             </div>
           </div>
           <div className="pb-tools-site-summary pb-sc-summary" role="status" aria-live="polite" data-site-summary>
             <span className="pb-sc-summary-chip is-success">
               <i aria-hidden="true" />
-              成功 <b>{counts.success}</b>
+              {t('成功')} <b>{counts.success}</b>
             </span>
             <span className="pb-sc-summary-chip is-timeout">
               <i aria-hidden="true" />
-              超时 <b>{counts.timeout}</b>
+              {t('超时')} <b>{counts.timeout}</b>
             </span>
             <span className="pb-sc-summary-chip is-error">
               <i aria-hidden="true" />
-              错误 <b>{counts.error}</b>
+              {t('错误')} <b>{counts.error}</b>
             </span>
             <span className="pb-tools-site-summary-text">
-              成功 {counts.success} · 超时 {counts.timeout} · 错误 {counts.error}
+              {t('成功 {ok} · 超时 {timeout} · 错误 {error}', {
+                ok: counts.success,
+                timeout: counts.timeout,
+                error: counts.error,
+              })}
             </span>
           </div>
         </div>
@@ -1410,7 +1468,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
         <div className="pb-sc-console-controls">
           <div className="pb-sc-method">
             <span className="pb-tools-label" id="pb-tools-sitecheck-type-label">
-              检测方式
+              {t('检测方式')}
             </span>
             <div className="pb-tools-seg pb-sc-seg" role="group" aria-labelledby="pb-tools-sitecheck-type-label">
               {SITE_TYPE_OPTIONS.map((item) => (
@@ -1424,14 +1482,14 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                   onClick={() => changeType(item.value)}
                 >
                   <Icon name={item.icon} size={14} />
-                  {item.label}
+                  {t(item.label)}
                 </button>
               ))}
             </div>
             <small className="pb-tools-field-hint pb-sc-method-hint">
               {type === 'tcp'
-                ? 'TCPing 直接探测目标端口是否可达，更接近真实访问场景；切换到 ICMP 会清空当前结果。'
-                : 'ICMP Ping 通过 Echo 往返估算延迟，部分网络或系统可能屏蔽 ICMP；切换到 TCPing 会清空当前结果。'}
+                ? t('TCPing 直接探测目标端口是否可达，更接近真实访问场景；切换到 ICMP 会清空当前结果。')
+                : t('ICMP Ping 通过 Echo 往返估算延迟，部分网络或系统可能屏蔽 ICMP；切换到 TCPing 会清空当前结果。')}
             </small>
           </div>
 
@@ -1444,11 +1502,11 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
               disabled={busy || metaLoading}
               aria-haspopup="dialog"
               aria-expanded={managerOpen}
-              title={busy ? '检测进行中，暂不可管理站点' : metaLoading ? '站点清单加载中…' : '管理自定义分组、站点与 logo'}
+              title={busy ? t('检测进行中，暂不可管理站点') : metaLoading ? t('站点清单加载中…') : t('管理自定义分组、站点与 logo')}
               onClick={() => openManager()}
             >
               <Icon name="sliders-horizontal" size={15} />
-              <span>管理站点</span>
+              <span>{t('管理站点')}</span>
               <span className="pb-sc-manage-count">{sites.length}</span>
             </button>
             <button
@@ -1460,7 +1518,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
               onClick={() => void checkAll()}
             >
               {busy ? <ToolsSpinner small /> : <Icon name="zap" size={15} />}
-              {busy ? '检测中…' : '一键检测'}
+              {busy ? t('检测中…') : t('一键检测')}
             </button>
           </div>
         </div>
@@ -1468,11 +1526,11 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
         <div className="pb-sc-console-foot">
           <span className="pb-sc-foot-note">
             <Icon name="info" size={13} />
-            检测从本机网络直连发起，不经过当前代理节点；点击任意站点可单独检测，结果仅保留在当前页面。
+            {t('检测从本机网络直连发起，不经过当前代理节点；点击任意站点可单独检测，结果仅保留在当前页面。')}
           </span>
           <span className={cn('pb-sc-foot-state', busy && 'is-busy')}>
             <i aria-hidden="true" />
-            {busy ? '检测运行中 · 站点管理已锁定' : '空闲 · 可管理站点'}
+            {busy ? t('检测运行中 · 站点管理已锁定') : t('空闲 · 可管理站点')}
           </span>
         </div>
 
@@ -1482,19 +1540,19 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
       {/* ── groups ── */}
       {metaLoading && sites.length === 0 ? (
         <section className="pb-card pb-tools-tech-panel pb-sc-empty-card">
-          <ToolsLoading text="正在加载站点清单…" hint="正在从本机引擎读取站点与分组配置。" />
+          <ToolsLoading text={t('正在加载站点清单…')} hint={t('正在从本机引擎读取站点与分组配置。')} />
         </section>
       ) : sites.length === 0 ? (
         <section className="pb-card pb-tools-tech-panel pb-sc-empty-card">
           <ToolsIdle
             icon="globe-2"
-            title="暂无可检测站点"
-            text="本机引擎没有返回站点清单。可点「管理站点」添加自定义站点，或稍后重试。"
+            title={t('暂无可检测站点')}
+            text={t('本机引擎没有返回站点清单。可点「管理站点」添加自定义站点，或稍后重试。')}
             className="pb-tools-result-idle"
           />
         </section>
       ) : (
-        <div className="pb-tools-site-groups pb-sc-groups" aria-label="站点分组列表">
+        <div className="pb-tools-site-groups pb-sc-groups" aria-label={t('站点分组列表')}>
           {groups.map((group, groupIndex) => {
             const groupSites = sites.filter((site) => site.category === group.id)
             const groupCounts = { success: 0, timeout: 0, error: 0, checking: 0, idle: 0 }
@@ -1503,12 +1561,14 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
               groupCounts[state?.status || 'idle'] += 1
             }
             const isCustomGroup = group.custom === true
+            const groupName = localizedGroupLabel(group, t)
+            const groupHintText = localizedGroupHint(group, t)
             return (
               <section
                 key={group.id}
                 className="pb-card pb-tools-tech-panel pb-tools-site-group pb-sc-group-card"
                 data-category={group.id}
-                aria-label={`${group.label}分组`}
+                aria-label={t('{name}分组', { name: groupName })}
               >
                 <div className="pb-tools-site-group-head pb-sc-group-head">
                   <div className="pb-sc-group-id">
@@ -1522,56 +1582,56 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                           SITE GROUP {String(groupIndex + 1).padStart(2, '0')}
                         </span>
                         <span className={cn('pb-sc-tag', isCustomGroup ? 'is-custom' : 'is-official')}>
-                          {isCustomGroup ? '自定义分组' : '内置 · 官方'}
+                          {isCustomGroup ? t('自定义分组') : t('内置 · 官方')}
                         </span>
                       </div>
                       <div className="pb-sc-group-title-row">
-                        <h4>{group.label}</h4>
+                        <h4>{groupName}</h4>
                         <span className="pb-tools-site-group-total" data-category-count={groupSites.length}>
-                          {groupSites.length} 个站点
+                          {t('{n} 个站点', { n: groupSites.length })}
                         </span>
-                        {group.hint ? <span className="pb-tools-site-group-hint">{group.hint}</span> : null}
+                        {groupHintText ? <span className="pb-tools-site-group-hint">{groupHintText}</span> : null}
                       </div>
                     </div>
                   </div>
                   <div className="pb-sc-group-side">
-                    <div className="pb-tools-site-group-stats pb-sc-group-stats" aria-label={`${group.label}检测统计`}>
+                    <div className="pb-tools-site-group-stats pb-sc-group-stats" aria-label={t('{name}检测统计', { name: groupName })}>
                       <span className="is-success">
                         <i aria-hidden="true" />
-                        成功 {groupCounts.success}
+                        {t('成功 {n}', { n: groupCounts.success })}
                       </span>
                       <span className="is-timeout">
                         <i aria-hidden="true" />
-                        超时 {groupCounts.timeout}
+                        {t('超时 {n}', { n: groupCounts.timeout })}
                       </span>
                       <span className="is-error">
                         <i aria-hidden="true" />
-                        错误 {groupCounts.error}
+                        {t('错误 {n}', { n: groupCounts.error })}
                       </span>
                     </div>
                     <div className="pb-sc-group-actions">
                       <button
                         type="button"
                         className="pb-sc-group-btn"
-                        aria-label={`向分组 ${group.label} 添加站点`}
-                        title={`向分组 ${group.label} 添加站点`}
+                        aria-label={t('向分组 {name} 添加站点', { name: groupName })}
+                        title={t('向分组 {name} 添加站点', { name: groupName })}
                         disabled={busy || metaLoading}
                         onClick={() => openManager({ preferredGroup: group.id })}
                       >
                         <Icon name="plus" size={14} />
-                        <span>添加站点</span>
+                        <span>{t('添加站点')}</span>
                       </button>
                       {isCustomGroup && (
                         <button
                           type="button"
                           className="pb-sc-group-btn"
-                          aria-label={`管理分组 ${group.label}`}
-                          title={`在站点管理中编辑分组 ${group.label}`}
+                          aria-label={t('管理分组 {name}', { name: groupName })}
+                          title={t('在站点管理中编辑分组 {name}', { name: groupName })}
                           disabled={busy || metaLoading}
                           onClick={() => openManager({ editGroupId: group.id })}
                         >
                           <Icon name="edit-3" size={14} />
-                          <span>管理</span>
+                          <span>{t('管理')}</span>
                         </button>
                       )}
                     </div>
@@ -1583,8 +1643,9 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                     {groupSites.map((site) => {
                       const state = checks[site.id] || IDLE_SITE
                       const isChecking = state.status === 'checking'
-                      const statusText = siteStatusText(state)
+                      const statusText = siteStatusText(state, t)
                       const isCustomSite = site.custom === true
+                      const siteName = localizedSiteName(site, t)
                       const portSuffix = site.port !== 443 ? `:${site.port}` : ''
                       return (
                         <button
@@ -1595,18 +1656,18 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                           data-status={state.status}
                           data-latency={state.latency !== undefined ? state.latency : undefined}
                           data-logo={site.logo || ''}
-                          aria-label={`检测站点 ${site.name}`}
+                          aria-label={t('检测站点 {name}', { name: siteName })}
                           aria-busy={isChecking || undefined}
                           disabled={busy || metaLoading}
                           onClick={() => void checkOne(site)}
-                          title={`检测 ${site.name}（${site.domain}${portSuffix}）`}
+                          title={t('检测 {name}（{target}）', { name: siteName, target: `${site.domain}${portSuffix}` })}
                         >
                           <span className="pb-sc-site-top">
                             <span className="pb-sc-site-logo">
                               <SiteLogo site={site} size={40} />
                             </span>
                             <span className="pb-tools-site-item-main pb-sc-site-id">
-                              <span className="pb-tools-site-item-name">{site.name}</span>
+                              <span className="pb-tools-site-item-name">{siteName}</span>
                               <span className="pb-tools-site-item-domain">
                                 {site.domain}
                                 {portSuffix}
@@ -1616,13 +1677,13 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                           {state.status === 'error' && state.error ? (
                             <span className="pb-tools-site-item-error pb-sc-site-error">
                               <Icon name="circle-alert" size={12} aria-hidden="true" />
-                              <span>{state.error}</span>
+                              <span>{t(state.error)}</span>
                             </span>
                           ) : null}
                           <span className="pb-sc-site-foot">
                             <span className="pb-sc-site-meta">
                               <span className={cn('pb-sc-site-kind', isCustomSite ? 'is-custom' : 'is-official')}>
-                                {isCustomSite ? '自定义' : '官方'}
+                                {isCustomSite ? t('自定义') : t('官方')}
                               </span>
                               <span className="pb-sc-site-target">
                                 {typeMeta.short} · {site.port}
@@ -1647,17 +1708,17 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                       <Icon name="layers" size={17} />
                     </span>
                     <div>
-                      <strong>这个分组还没有站点</strong>
-                      <small>添加自定义站点后，会立即出现在这里并参与一键检测。</small>
+                      <strong>{t('这个分组还没有站点')}</strong>
+                      <small>{t('添加自定义站点后，会立即出现在这里并参与一键检测。')}</small>
                     </div>
                     <button
                       type="button"
                       className="pb-btn pb-btn-soft pb-sc-btn-sm"
-                      aria-label={`为分组 ${group.label} 添加首个站点`}
+                      aria-label={t('为分组 {name} 添加首个站点', { name: groupName })}
                       disabled={busy || metaLoading}
                       onClick={() => openManager({ preferredGroup: group.id })}
                     >
-                      <Icon name="plus" size={14} /> 添加站点
+                      <Icon name="plus" size={14} /> {t('添加站点')}
                     </button>
                   </div>
                 )}
@@ -1696,17 +1757,19 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                       <i aria-hidden="true" />
                       SITE CATALOG MANAGER
                     </span>
-                    <h3 id="pb-tools-site-manager-title">站点与分组管理</h3>
-                    <p id="pb-tools-site-manager-desc">官方分组与站点只读；自定义分组、站点与 logo 仅保存在本机，保存后立即同步到检测列表。</p>
+                    <h3 id="pb-tools-site-manager-title">{t('站点与分组管理')}</h3>
+                    <p id="pb-tools-site-manager-desc">
+                      {t('官方分组与站点只读；自定义分组、站点与 logo 仅保存在本机，保存后立即同步到检测列表。')}
+                    </p>
                   </div>
                 </div>
                 <div className="pb-sc-manager-head-side">
-                  <div className="pb-sc-manager-chips" aria-label="站点目录概况">
+                  <div className="pb-sc-manager-chips" aria-label={t('站点目录概况')}>
                     <span className="pb-sc-chip">
-                      <Icon name="shield-check" size={12} /> 官方 {officialSiteCount} 站
+                      <Icon name="shield-check" size={12} /> {t('官方 {n} 站', { n: officialSiteCount })}
                     </span>
                     <span className="pb-sc-chip is-custom">
-                      <Icon name="star" size={12} /> 自定义 {customSiteCount} 站 · {customGroupCount} 组
+                      <Icon name="star" size={12} /> {t('自定义 {n} 站', { n: customSiteCount })} · {t('{n} 组', { n: customGroupCount })}
                     </span>
                   </div>
                   <button
@@ -1714,12 +1777,12 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                     id="pb-tools-site-manager-close"
                     ref={closeBtnRef}
                     className="pb-sc-close-btn"
-                    aria-label="关闭站点管理"
+                    aria-label={t('关闭站点管理')}
                     disabled={pending !== null}
                     onClick={closeManager}
                   >
                     <Icon name="x" size={16} />
-                    <span>关闭</span>
+                    <span>{t('关闭')}</span>
                   </button>
                 </div>
               </div>
@@ -1743,7 +1806,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
 
               <div className="pb-sc-manager-body">
                 {/* ── groups pane ── */}
-                <div className="pb-sc-pane pb-sc-pane-groups" role="region" aria-label="分组管理">
+                <div className="pb-sc-pane pb-sc-pane-groups" role="region" aria-label={t('分组管理')}>
                   <div className="pb-sc-pane-head">
                     <div>
                       <span className="pb-tools-tech-eyebrow">
@@ -1751,7 +1814,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                         GROUPS
                       </span>
                       <h4>
-                        分组管理 <span className="pb-sc-pane-count">{groups.length}</span>
+                        {t('分组管理')} <span className="pb-sc-pane-count">{groups.length}</span>
                       </h4>
                     </div>
                     <button
@@ -1761,22 +1824,31 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                       disabled={pending !== null}
                       onClick={openGroupCreate}
                     >
-                      <Icon name="plus" size={14} /> 新增分组
+                      <Icon name="plus" size={14} /> {t('新增分组')}
                     </button>
                   </div>
 
                   {groupForm && (
-                    <form className="pb-sc-form pb-sc-group-form" onSubmit={submitGroup} noValidate aria-label={groupForm.mode === 'create' ? '新增分组表单' : '编辑分组表单'}>
+                    <form
+                      className="pb-sc-form pb-sc-group-form"
+                      onSubmit={submitGroup}
+                      noValidate
+                      aria-label={groupForm.mode === 'create' ? t('新增分组表单') : t('编辑分组表单')}
+                    >
                       <div className="pb-sc-form-head">
                         <strong>
                           <Icon name={groupForm.mode === 'create' ? 'plus' : 'edit-3'} size={14} />
-                          {groupForm.mode === 'create' ? '新增分组' : '编辑分组'}
+                          {groupForm.mode === 'create' ? t('新增分组') : t('编辑分组')}
                         </strong>
-                        <small>{groupForm.mode === 'create' ? '保存后立即出现在站点列表与页面分组卡片' : '内置分组不可编辑；此处仅修改自定义分组'}</small>
+                        <small>
+                          {groupForm.mode === 'create'
+                            ? t('保存后立即出现在站点列表与页面分组卡片')
+                            : t('内置分组不可编辑；此处仅修改自定义分组')}
+                        </small>
                       </div>
                       <label className="pb-sc-field" htmlFor="pb-tools-site-group-name">
                         <span className="pb-sc-field-label">
-                          分组名称 <em>必填 · 1–24 字</em>
+                          {t('分组名称')} <em>{t('必填 · 1–24 字')}</em>
                         </span>
                         <input
                           id="pb-tools-site-group-name"
@@ -1785,7 +1857,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                           className="pb-sc-input"
                           value={groupForm.name}
                           maxLength={24}
-                          placeholder="例如：影音娱乐"
+                          placeholder={t('例如：影音娱乐')}
                           autoComplete="off"
                           spellCheck={false}
                           aria-invalid={groupError ? true : undefined}
@@ -1798,7 +1870,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                       </label>
                       <label className="pb-sc-field" htmlFor="pb-tools-site-group-hint">
                         <span className="pb-sc-field-label">
-                          分组说明 <em>可选 · 最多 60 字</em>
+                          {t('分组说明')} <em>{t('可选 · 最多 60 字')}</em>
                         </span>
                         <input
                           id="pb-tools-site-group-hint"
@@ -1807,7 +1879,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                           className="pb-sc-input"
                           value={groupForm.hint}
                           maxLength={60}
-                          placeholder="一句话说明这个分组"
+                          placeholder={t('一句话说明这个分组')}
                           autoComplete="off"
                           onChange={(event) => {
                             const value = event.target.value
@@ -1818,9 +1890,9 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                       </label>
                       <div className="pb-sc-field">
                         <span className="pb-sc-field-label">
-                          分组图标 <em>从内置图标中选择</em>
+                          {t('分组图标')} <em>{t('从内置图标中选择')}</em>
                         </span>
-                        <div className="pb-sc-icon-pick" role="group" aria-label="分组图标">
+                        <div className="pb-sc-icon-pick" role="group" aria-label={t('分组图标')}>
                           {groupIconChoices.map((option) => {
                             const active = groupForm.icon === option.key
                             return (
@@ -1829,8 +1901,8 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                                 type="button"
                                 className={cn('pb-sc-icon-opt', active && 'is-active')}
                                 aria-pressed={active}
-                                aria-label={`选择分组图标 ${option.label}`}
-                                title={option.label}
+                                aria-label={t('选择分组图标 {name}', { name: t(option.label) })}
+                                title={t(option.label)}
                                 data-group-icon={option.key}
                                 onClick={() => setGroupForm((form) => (form ? { ...form, icon: option.key } : form))}
                               >
@@ -1854,10 +1926,10 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                           disabled={pending !== null}
                           onClick={closeGroupForm}
                         >
-                          取消
+                          {t('取消')}
                         </button>
                         <button type="submit" id="pb-tools-site-group-save" className="pb-btn pb-btn-primary pb-sc-btn-sm" disabled={pending !== null}>
-                          {pending === 'group' ? '保存中…' : groupForm.mode === 'create' ? '保存分组' : '保存修改'}
+                          {pending === 'group' ? t('保存中…') : groupForm.mode === 'create' ? t('保存分组') : t('保存修改')}
                         </button>
                       </div>
                     </form>
@@ -1867,6 +1939,8 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                     {groups.map((group) => {
                       const count = sites.filter((site) => site.category === group.id).length
                       const isCustomGroup = group.custom === true
+                      const groupName = localizedGroupLabel(group, t)
+                      const groupHintText = localizedGroupHint(group, t)
                       return (
                         <li
                           key={group.id}
@@ -1879,23 +1953,23 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                           </span>
                           <span className="pb-sc-group-row-main">
                             <span className="pb-sc-group-row-title">
-                              <strong>{group.label}</strong>
+                              <strong>{groupName}</strong>
                               <span className={cn('pb-sc-tag', isCustomGroup ? 'is-custom' : 'is-official')}>
-                                {isCustomGroup ? '自定义' : '内置 · 官方'}
+                                {isCustomGroup ? t('自定义') : t('内置 · 官方')}
                               </span>
                             </span>
-                            <small>{group.hint || (isCustomGroup ? '未填写说明' : '官方只读分组')}</small>
+                            <small>{groupHintText || (isCustomGroup ? t('未填写说明') : t('官方只读分组'))}</small>
                           </span>
-                          <span className="pb-sc-group-row-count" title={`${count} 个站点`}>
-                            {count} 站
+                          <span className="pb-sc-group-row-count" title={t('{n} 个站点', { n: count })}>
+                            {t('{n} 站', { n: count })}
                           </span>
                           {isCustomGroup && (
                             <span className="pb-sc-row-actions">
                               <button
                                 type="button"
                                 className="pb-sc-row-btn"
-                                aria-label={`编辑分组 ${group.label}`}
-                                title={`编辑分组 ${group.label}`}
+                                aria-label={t('编辑分组 {name}', { name: groupName })}
+                                title={t('编辑分组 {name}', { name: groupName })}
                                 disabled={pending !== null}
                                 onClick={() => openGroupEdit(group)}
                               >
@@ -1904,8 +1978,8 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                               <button
                                 type="button"
                                 className="pb-sc-row-btn is-danger"
-                                aria-label={`删除分组 ${group.label}`}
-                                title={`删除分组 ${group.label}`}
+                                aria-label={t('删除分组 {name}', { name: groupName })}
+                                title={t('删除分组 {name}', { name: groupName })}
                                 disabled={pending !== null}
                                 onClick={() => requestDeleteGroup(group)}
                               >
@@ -1919,12 +1993,12 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                   </ul>
                   <p className="pb-sc-pane-note">
                     <Icon name="info" size={13} />
-                    新建分组会立即出现在站点列表与页面分组卡片中；内置分组不可修改或删除，自定义分组最多可建 24 个。
+                    {t('新建分组会立即出现在站点列表与页面分组卡片中；内置分组不可修改或删除，自定义分组最多可建 24 个。')}
                   </p>
                 </div>
 
                 {/* ── sites pane ── */}
-                <section className="pb-sc-pane pb-sc-pane-sites" aria-label="站点管理">
+                <section className="pb-sc-pane pb-sc-pane-sites" aria-label={t('站点管理')}>
                   <div className="pb-sc-pane-head">
                     <div>
                       <span className="pb-tools-tech-eyebrow">
@@ -1932,7 +2006,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                         SITES
                       </span>
                       <h4>
-                        站点管理 <span className="pb-sc-pane-count">{sites.length}</span>
+                        {t('站点管理')} <span className="pb-sc-pane-count">{sites.length}</span>
                       </h4>
                     </div>
                     <button
@@ -1942,7 +2016,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                       disabled={pending !== null || groups.length === 0}
                       onClick={() => openSiteCreate()}
                     >
-                      <Icon name="plus" size={14} /> 新增站点
+                      <Icon name="plus" size={14} /> {t('新增站点')}
                     </button>
                   </div>
 
@@ -1951,20 +2025,20 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                       className="pb-sc-form pb-sc-site-form"
                       onSubmit={submitSite}
                       noValidate
-                      aria-label={siteForm.mode === 'create' ? '新增站点表单' : '编辑站点表单'}
+                      aria-label={siteForm.mode === 'create' ? t('新增站点表单') : t('编辑站点表单')}
                     >
                       <div className="pb-sc-form-head">
                         <strong>
                           <Icon name={siteForm.mode === 'create' ? 'plus' : 'edit-3'} size={14} />
-                          {siteForm.mode === 'create' ? '新增站点' : '编辑自定义站点'}
+                          {siteForm.mode === 'create' ? t('新增站点') : t('编辑自定义站点')}
                         </strong>
-                        <small>支持粘贴完整 URL 自动规范化；Logo 三选一，未选择时使用名称首字徽标。</small>
+                        <small>{t('支持粘贴完整 URL 自动规范化；Logo 三选一，未选择时使用名称首字徽标。')}</small>
                       </div>
 
                       <div className="pb-sc-form-grid">
                         <label className="pb-sc-field" htmlFor="pb-tools-site-meta-name">
                           <span className="pb-sc-field-label">
-                            站点名称 <em>必填 · 1–30 字</em>
+                            {t('站点名称')} <em>{t('必填 · 1–30 字')}</em>
                           </span>
                           <input
                             id="pb-tools-site-meta-name"
@@ -1973,7 +2047,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                             className="pb-sc-input"
                             value={siteForm.name}
                             maxLength={30}
-                            placeholder="例如：我的博客"
+                            placeholder={t('例如：我的博客')}
                             autoComplete="off"
                             spellCheck={false}
                             aria-invalid={siteError ? true : undefined}
@@ -1986,7 +2060,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                         </label>
                         <label className="pb-sc-field" htmlFor="pb-tools-site-meta-group">
                           <span className="pb-sc-field-label">
-                            所属分组 <em>必填</em>
+                            {t('所属分组')} <em>{t('必填')}</em>
                           </span>
                           <select
                             id="pb-tools-site-meta-group"
@@ -2001,15 +2075,15 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                           >
                             {groups.map((group) => (
                               <option key={group.id} value={group.id}>
-                                {group.label}
-                                {group.custom ? '（自定义）' : ''}
+                                {localizedGroupLabel(group, t)}
+                                {group.custom ? t('（自定义）') : ''}
                               </option>
                             ))}
                           </select>
                         </label>
                         <label className="pb-sc-field pb-sc-field-domain" htmlFor="pb-tools-site-meta-domain">
                           <span className="pb-sc-field-label">
-                            域名 / IP <em>支持粘贴 URL 自动规范化</em>
+                            {t('域名 / IP')} <em>{t('支持粘贴 URL 自动规范化')}</em>
                           </span>
                           <input
                             id="pb-tools-site-meta-domain"
@@ -2017,7 +2091,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                             type="text"
                             className="pb-sc-input"
                             value={siteForm.domain}
-                            placeholder="https://example.com/path 或 example.com"
+                            placeholder={t('https://example.com/path 或 example.com')}
                             autoComplete="off"
                             autoCapitalize="off"
                             spellCheck={false}
@@ -2033,7 +2107,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                         </label>
                         <label className="pb-sc-field pb-sc-field-port" htmlFor="pb-tools-site-meta-port">
                           <span className="pb-sc-field-label">
-                            端口 <em>默认 443 · 1–65535</em>
+                            {t('端口')} <em>{t('默认 443 · 1–65535')}</em>
                           </span>
                           <input
                             id="pb-tools-site-meta-port"
@@ -2058,19 +2132,21 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                       <div className="pb-sc-logo-field">
                         <div className="pb-sc-logo-head">
                           <div>
-                            <span className="pb-sc-field-label">站点 Logo</span>
-                            <small>三选一：上传图片、选择官方内置 logo，或使用名称首字徽标。上传图片会自动居中缩放为 96×96 透明 PNG。</small>
+                            <span className="pb-sc-field-label">{t('站点 Logo')}</span>
+                            <small>
+                              {t('三选一：上传图片、选择官方内置 logo，或使用名称首字徽标。上传图片会自动居中缩放为 96×96 透明 PNG。')}
+                            </small>
                           </div>
                           <div className="pb-sc-logo-preview">
                             <span className="pb-sc-logo-preview-mark">
                               <SiteLogo
-                                site={{ id: siteForm.id || 'preview', name: siteForm.name || '新', logo: siteForm.logo, custom: true }}
+                                site={{ id: siteForm.id || 'preview', name: siteForm.name || t('新'), logo: siteForm.logo, custom: true }}
                                 size={48}
                               />
                             </span>
                             <span>
-                              <small>实时预览 · 48px</small>
-                              <b>{logoModeLabel(siteForm.logo)}</b>
+                              <small>{t('实时预览 · 48px')}</small>
+                              <b>{logoModeLabel(siteForm.logo, t)}</b>
                             </span>
                           </div>
                         </div>
@@ -2078,13 +2154,13 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                         <div className="pb-sc-logo-options">
                           <div className={cn('pb-sc-logo-panel', siteForm.logo.startsWith('data:image/') && 'is-selected')}>
                             <div className="pb-sc-logo-panel-title">
-                              <span className="pb-sc-logo-step">A</span> 上传图片
+                              <span className="pb-sc-logo-step">A</span> {t('上传图片')}
                               <em>PNG / JPG / WebP / SVG / ICO · ≤ 3 MB</em>
                             </div>
                             <div className="pb-sc-logo-actions">
                               <label className="pb-sc-upload" htmlFor="pb-tools-site-logo-upload">
                                 <Icon name="upload" size={15} />
-                                <span>选择图片文件</span>
+                                <span>{t('选择图片文件')}</span>
                                 <input
                                   id="pb-tools-site-logo-upload"
                                   type="file"
@@ -2102,17 +2178,17 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                                     setSiteError(null)
                                   }}
                                 >
-                                  <Icon name="trash-2" size={13} /> 移除图片
+                                  <Icon name="trash-2" size={13} /> {t('移除图片')}
                                 </button>
                               )}
                             </div>
-                            <small className="pb-sc-field-hint">仅接受图片文件；坏文件、超限或处理后超过 120 KB 会在此处提示。</small>
+                            <small className="pb-sc-field-hint">{t('仅接受图片文件；坏文件、超限或处理后超过 120 KB 会在此处提示。')}</small>
                           </div>
 
                           <div className={cn('pb-sc-logo-panel', !siteForm.logo && 'is-selected')}>
                             <div className="pb-sc-logo-panel-title">
-                              <span className="pb-sc-logo-step">B</span> 自动首字徽标
-                              <em>取名称首字，配色随名称变化</em>
+                              <span className="pb-sc-logo-step">B</span> {t('自动首字徽标')}
+                              <em>{t('取名称首字，配色随名称变化')}</em>
                             </div>
                             <button
                               type="button"
@@ -2125,11 +2201,11 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                               }}
                             >
                               <span className="pb-sc-logo-auto-mark">
-                                <SiteLogo site={{ id: 'auto', name: siteForm.name || '新', logo: '', custom: true }} size={34} />
+                                <SiteLogo site={{ id: 'auto', name: siteForm.name || t('新'), logo: '', custom: true }} size={34} />
                               </span>
                               <span className="pb-sc-logo-auto-copy">
-                                <strong>使用名称首字</strong>
-                                <small>{!siteForm.logo ? '当前已选中' : '点击切换为自动徽标'}</small>
+                                <strong>{t('使用名称首字')}</strong>
+                                <small>{!siteForm.logo ? t('当前已选中') : t('点击切换为自动徽标')}</small>
                               </span>
                               <Icon name={!siteForm.logo ? 'circle-check' : 'circle'} size={16} />
                             </button>
@@ -2138,13 +2214,13 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
 
                         <div className={cn('pb-sc-logo-builtin', siteForm.logo.startsWith('builtin:') && 'is-selected')}>
                           <div className="pb-sc-logo-panel-title">
-                            <span className="pb-sc-logo-step">C</span> 官方内置 Logo
-                            <em>{BUILTIN_LOGOS.length} 个可选 · 离线资源 · 点击选中</em>
+                            <span className="pb-sc-logo-step">C</span> {t('官方内置 Logo')}
+                            <em>{t('{n} 个可选 · 离线资源 · 点击选中', { n: BUILTIN_LOGOS.length })}</em>
                             {siteForm.logo.startsWith('builtin:') && (
-                              <span className="pb-sc-logo-picked">已选：{logoModeLabel(siteForm.logo)}</span>
+                              <span className="pb-sc-logo-picked">{t('已选：{name}', { name: logoModeLabel(siteForm.logo, t) })}</span>
                             )}
                           </div>
-                          <div className="pb-sc-builtin-grid" role="group" aria-label="官方内置 logo">
+                          <div className="pb-sc-builtin-grid" role="group" aria-label={t('官方内置 logo')}>
                             {BUILTIN_LOGOS.map((logo) => {
                               const active = siteForm.logo === `builtin:${logo.key}`
                               return (
@@ -2154,8 +2230,8 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                                   type="button"
                                   className={cn('pb-sc-builtin-opt', active && 'is-active')}
                                   aria-pressed={active}
-                                  aria-label={`选择官方 logo ${logo.label}`}
-                                  title={logo.label}
+                                  aria-label={t('选择官方 logo {name}', { name: t(logo.label) })}
+                                  title={t(logo.label)}
                                   onClick={() => {
                                     setSiteForm((form) => (form ? { ...form, logo: `builtin:${logo.key}` } : form))
                                     setSiteError(null)
@@ -2188,10 +2264,10 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                           disabled={pending !== null}
                           onClick={closeSiteForm}
                         >
-                          取消
+                          {t('取消')}
                         </button>
                         <button type="submit" id="pb-tools-site-meta-save" className="pb-btn pb-btn-primary pb-sc-btn-sm" disabled={pending !== null}>
-                          {pending === 'site' ? '保存中…' : siteForm.mode === 'create' ? '保存站点' : '保存修改'}
+                          {pending === 'site' ? t('保存中…') : siteForm.mode === 'create' ? t('保存站点') : t('保存修改')}
                         </button>
                       </div>
                     </form>
@@ -2201,15 +2277,16 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                     {groups.map((group) => {
                       const groupSites = sites.filter((site) => site.category === group.id)
                       const isCustomGroup = group.custom === true
+                      const groupName = localizedGroupLabel(group, t)
                       return (
                         <div key={group.id} className="pb-sc-site-section" data-site-section={group.id}>
                           <div className="pb-sc-site-section-head">
                             <span className="pb-sc-site-section-title">
                               <Icon name={groupIcon(group)} size={13} />
-                              {group.label}
-                              {isCustomGroup && <span className="pb-sc-tag is-custom">自定义分组</span>}
+                              {groupName}
+                              {isCustomGroup && <span className="pb-sc-tag is-custom">{t('自定义分组')}</span>}
                             </span>
-                            <em>{groupSites.length} 个站点</em>
+                            <em>{t('{n} 个站点', { n: groupSites.length })}</em>
                           </div>
                           {groupSites.length > 0 ? (
                             <ul className="pb-sc-site-rows">
@@ -2222,19 +2299,19 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                                       <SiteLogo site={site} size={30} />
                                     </span>
                                     <span className="pb-sc-site-row-main">
-                                      <strong>{site.name}</strong>
+                                      <strong>{localizedSiteName(site, t)}</strong>
                                       <small>
                                         {site.domain}
                                         {site.port !== 443 ? `:${site.port}` : ''}
                                       </small>
                                     </span>
-                                    <span className="pb-sc-tag is-custom">自定义</span>
+                                    <span className="pb-sc-tag is-custom">{t('自定义')}</span>
                                     <span className="pb-sc-row-actions">
                                       <button
                                         type="button"
                                         className="pb-sc-row-btn"
-                                        aria-label={`编辑站点 ${site.name}`}
-                                        title={`编辑站点 ${site.name}`}
+                                        aria-label={t('编辑站点 {name}', { name: localizedSiteName(site, t) })}
+                                        title={t('编辑站点 {name}', { name: localizedSiteName(site, t) })}
                                         disabled={pending !== null}
                                         onClick={() => openSiteEdit(site)}
                                       >
@@ -2243,8 +2320,8 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                                       <button
                                         type="button"
                                         className="pb-sc-row-btn is-danger"
-                                        aria-label={`删除站点 ${site.name}`}
-                                        title={`删除站点 ${site.name}`}
+                                        aria-label={t('删除站点 {name}', { name: localizedSiteName(site, t) })}
+                                        title={t('删除站点 {name}', { name: localizedSiteName(site, t) })}
                                         disabled={pending !== null}
                                         onClick={() => requestDeleteSite(site)}
                                       >
@@ -2258,7 +2335,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                           ) : (
                             <div className="pb-sc-site-empty">
                               <Icon name="layers" size={14} />
-                              这个分组还没有站点，点击右上角「新增站点」把它加入「{group.label}」。
+                              {t('这个分组还没有站点，点击右上角「新增站点」把它加入「{name}」。', { name: groupName })}
                             </div>
                           )}
                         </div>
@@ -2271,10 +2348,10 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
               <div className="pb-sc-manager-foot">
                 <p className="pb-sc-manager-foot-note">
                   <Icon name="shield-check" size={14} />
-                  官方分组与站点只读；自定义内容仅保存在本机，保存后立即同步到页面与后续检测。
+                  {t('官方分组与站点只读；自定义内容仅保存在本机，保存后立即同步到页面与后续检测。')}
                 </p>
                 <div className="pb-sc-manager-foot-actions">
-                  <span className="pb-sc-manager-foot-hint">Esc 关闭 · 检测进行中不可编辑</span>
+                  <span className="pb-sc-manager-foot-hint">{t('Esc 关闭 · 检测进行中不可编辑')}</span>
                   <button
                     type="button"
                     id="pb-tools-site-reset"
@@ -2283,7 +2360,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                     onClick={requestReset}
                   >
                     <Icon name="rotate-ccw" size={14} />
-                    恢复默认站点
+                    {t('恢复默认站点')}
                   </button>
                 </div>
               </div>
@@ -2304,17 +2381,17 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                     <p id="pb-sc-confirm-text">{confirmText}</p>
                     {confirm.kind === 'group' && (
                       <p className="pb-sc-confirm-note">
-                        <Icon name="circle-alert" size={13} /> 仅能删除自定义分组；组内站点会一并级联删除，且无法恢复。
+                        <Icon name="circle-alert" size={13} /> {t('仅能删除自定义分组；组内站点会一并级联删除，且无法恢复。')}
                       </p>
                     )}
                     {confirm.kind === 'site' && confirmSite && (
                       <div className="pb-sc-confirm-target">
                         <SiteLogo site={confirmSite} size={28} />
                         <span>
-                          <strong>{confirmSite.name}</strong>
+                          <strong>{localizedSiteName(confirmSite, t)}</strong>
                           <small>
                             {confirmSite.domain}
-                            {confirmSite.port !== 443 ? `:${confirmSite.port}` : ''} · {groupLabelOf(groups, confirmSite.category)}
+                            {confirmSite.port !== 443 ? `:${confirmSite.port}` : ''} · {groupLabelOf(groups, confirmSite.category, t)}
                           </small>
                         </span>
                       </div>
@@ -2327,7 +2404,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                         disabled={pending !== null}
                         onClick={cancelConfirm}
                       >
-                        取消
+                        {t('取消')}
                       </button>
                       <button
                         type="button"
@@ -2338,12 +2415,12 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
                       >
                         {pending === 'delete' || pending === 'reset' ? (
                           <>
-                            <ToolsSpinner small /> 处理中…
+                            <ToolsSpinner small /> {t('处理中…')}
                           </>
                         ) : confirm.kind === 'reset' ? (
-                          '确认恢复默认'
+                          t('确认恢复默认')
                         ) : (
-                          '确认删除'
+                          t('确认删除')
                         )}
                       </button>
                     </div>
@@ -2358,6 +2435,7 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
   )
 }
 
-function groupLabelOf(groups: ToolsSiteGroup[], id: string): string {
-  return groups.find((group) => group.id === id)?.label || id
+function groupLabelOf(groups: ToolsSiteGroup[], id: string, t: TFunction): string {
+  const group = groups.find((entry) => entry.id === id)
+  return group ? localizedGroupLabel(group, t) : id
 }

@@ -105,3 +105,11 @@ body.still #app > aside.pb-sidebar > *,body.still #app > aside.pb-sidebar::befor
 body.still.c #app .pb-home-c .dive-art {transition:none}
 /* Keep the overscan outside the scrollable area and out of hit-testing. */
 .dive-viewport{position:absolute;inset:0;overflow:clip;z-index:-1;pointer-events:none}
+
+/* Keep the language switch fully visible at the supported minimum height. */
+@media (max-height: 680px) {
+  body #app > aside.pb-sidebar { --row: 37px; }
+  body #app > .pb-sidebar .brand { margin-block: 12px; }
+  body #app > .pb-sidebar #rail-content { gap: 10px; }
+  body #app > .pb-sidebar nav { gap: 3px; }
+}

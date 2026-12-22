@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '../../art'
+import { useI18n } from '../../i18n'
 import { ApiError, api } from '../../lib/api'
 import type {
   NodeItem,
@@ -56,6 +57,11 @@ interface DraftRule {
   value: string
 }
 
+interface FormIssue {
+  source: string
+  vars?: Record<string, string | number>
+}
+
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
 
@@ -71,6 +77,7 @@ export function GroupEditor({
   onClose,
 }: GroupEditorProps) {
   const { notify } = usePbox()
+  const { t, isEn } = useI18n('rules-editor')
   const titleId = useId()
   const nameRef = useRef<HTMLInputElement>(null)
   const urlRef = useRef<HTMLInputElement>(null)
@@ -88,6 +95,11 @@ export function GroupEditor({
 
   const [name, setName] = useState(group?.name || '')
   const [description, setDescription] = useState(group?.description || '')
+  // Built-in presets come back from the API with Chinese copy. Show the localised
+  // text in the form, but only persist it once the user actually edits the field
+  // (so saving an unrelated toggle never renames a preset behind their back).
+  const [nameEdited, setNameEdited] = useState(false)
+  const [descriptionEdited, setDescriptionEdited] = useState(false)
   const [icon, setIcon] = useState(group?.icon || 'route')
   const [enabled, setEnabled] = useState(group?.enabled !== false)
   const [category, setCategory] = useState<RouteGroupCategory>(initialCategory)
@@ -115,7 +127,7 @@ export function GroupEditor({
   const [ruleType, setRuleType] = useState<RouteRuleType>('domain_suffix')
   const [ruleValue, setRuleValue] = useState('')
   const [ruleError, setRuleError] = useState('')
-  const [formError, setFormError] = useState('')
+  const [formError, setFormError] = useState<FormIssue | null>(null)
   const [saving, setSaving] = useState(false)
 
   onCloseRef.current = onClose
@@ -159,7 +171,7 @@ export function GroupEditor({
 
   /* Clear stale validation copy as soon as the user edits anything. */
   useEffect(() => {
-    setFormError('')
+    setFormError(null)
   }, [name, description, icon, enabled, category, outbounds, urltestEnabled, testUrl, interval, tolerance, lbEnabled, lbStrategy, srs, rules])
 
   const nodeMap = useMemo(() => {
@@ -177,46 +189,49 @@ export function GroupEditor({
   /* ── derived: effective mode ─────────────────────────────────────────── */
   const effective: { mode: BindingMode; label: string; sub: string; icon: string } = useMemo(() => {
     if (category === 'direct') {
-      return { mode: 'direct', label: '直连', sub: '匹配流量直接从本机发出，不经过代理节点。', icon: 'arrow-up-right' }
+      return { mode: 'direct', label: t('直连'), sub: t('匹配流量直接从本机发出，不经过代理节点。'), icon: 'arrow-up-right' }
     }
     if (category === 'block') {
-      return { mode: 'block', label: '拦截', sub: '匹配流量直接丢弃 / 拒绝，不建立连接。', icon: 'shield' }
+      return { mode: 'block', label: t('拦截'), sub: t('匹配流量直接丢弃 / 拒绝，不建立连接。'), icon: 'shield' }
     }
     const count = outbounds.length
     if (count === 0) {
-      return { mode: 'main', label: '主代理 · 默认出口', sub: '未绑定节点时，使用主代理当前选中的节点。', icon: 'arrow-up-right' }
+      return { mode: 'main', label: t('主代理 · 默认出口'), sub: t('未绑定节点时，使用主代理当前选中的节点。'), icon: 'arrow-up-right' }
     }
     if (count === 1) {
       return {
         mode: 'manual',
-        label: '指定节点',
-        sub: `匹配流量固定从「${outbounds[0]}」发出。`,
+        label: t('指定节点'),
+        sub: t('匹配流量固定从「{node}」发出。', { node: t(outbounds[0]) }),
         icon: 'circle-dot',
       }
     }
     if (lbEnabled) {
       return {
         mode: 'loadbalance',
-        label: '负载均衡',
-        sub: `在 ${count} 个节点间按「${LB_STRATEGY_LABEL[lbStrategy] || lbStrategy}」策略分配连接。`,
+        label: t('负载均衡'),
+        sub: t('在 {count} 个节点间按「{strategy}」策略分配连接。', {
+          count,
+          strategy: t(LB_STRATEGY_LABEL[lbStrategy] || lbStrategy),
+        }),
         icon: 'gauge',
       }
     }
     if (urltestEnabled) {
       return {
         mode: 'urltest',
-        label: '自动测速',
-        sub: `按测速地址定期探测 ${count} 个节点，自动选择延迟更低的节点。`,
+        label: t('自动测速'),
+        sub: t('按测速地址定期探测 {count} 个节点，自动选择延迟更低的节点。', { count }),
         icon: 'zap',
       }
     }
     return {
       mode: 'failover',
-      label: '故障转移',
-      sub: `按绑定顺序依次尝试 ${count} 个节点，当前节点不可用时自动切换下一个。`,
+      label: t('故障转移'),
+      sub: t('按绑定顺序依次尝试 {count} 个节点，当前节点不可用时自动切换下一个。', { count }),
       icon: 'shuffle',
     }
-  }, [category, outbounds, lbEnabled, urltestEnabled, lbStrategy])
+  }, [category, outbounds, lbEnabled, urltestEnabled, lbStrategy, t])
 
   /* ── node list ───────────────────────────────────────────────────────── */
   const visibleNodes = useMemo(() => {
@@ -355,12 +370,12 @@ export function GroupEditor({
     if (saving) return
     const check = validate()
     if (check.msg) {
-      setFormError(check.msg)
+      setFormError({ source: check.msg })
       check.focus?.focus()
       return
     }
     setSaving(true)
-    setFormError('')
+    setFormError(null)
     const cat = category
     const isProxy = cat === 'proxy'
     const trimmedName = name.trim()
@@ -388,21 +403,23 @@ export function GroupEditor({
       }
       notify(
         'success',
-        mode === 'edit' ? '分组已保存' : '分组已创建',
-        mode === 'edit' ? `「${trimmedName}」的配置已更新` : `「${trimmedName}」已加入分流分组`,
+        mode === 'edit' ? t('分组已保存') : t('分组已创建'),
+        mode === 'edit'
+          ? t('「{name}」的配置已更新', { name: t(trimmedName) })
+          : t('「{name}」已加入分流分组', { name: t(trimmedName) }),
       )
       onSaved(res, { name: trimmedName, created: mode === 'create' })
       setSaving(false)
     } catch (err) {
       const fallback = err instanceof Error ? err.message : String(err)
-      let message = fallback
+      let issue: FormIssue = { source: fallback }
       if (err instanceof ApiError && err.status === 404 && mode === 'edit') {
-        message = `分组不存在或已被删除：${fallback}`
+        issue = { source: '分组不存在或已被删除：{error}', vars: { error: t(fallback) } }
       } else if (err instanceof ApiError && err.status === 409) {
-        message = fallback || '分组名称冲突，请换一个名称后重试'
+        issue = { source: fallback || '分组名称冲突，请换一个名称后重试' }
       }
-      setFormError(message)
-      notify('error', mode === 'edit' ? '保存分组失败' : '创建分组失败', message)
+      setFormError(issue)
+      notify('error', mode === 'edit' ? t('保存分组失败') : t('创建分组失败'), t(issue.source, issue.vars))
       setSaving(false)
     }
   }
@@ -422,7 +439,9 @@ export function GroupEditor({
     if (!saving) onClose()
   }
 
-  const nameLen = name.trim().length
+  const shownName = nameEdited ? name : t(name)
+  const shownDescription = descriptionEdited ? description : t(description)
+  const nameLen = shownName.trim().length
   const totalRules = srs.length + rules.length
   const effectiveTone =
     effective.mode === 'direct'
@@ -459,19 +478,21 @@ export function GroupEditor({
             </span>
             <div>
               <div className="pb-rge-eyebrow">{mode === 'edit' ? 'EDIT ROUTE GROUP' : 'NEW ROUTE GROUP'}</div>
-              <h2 id={titleId}>{mode === 'edit' ? '编辑分流分组' : '新建分流分组'}</h2>
+              <h2 id={titleId}>{mode === 'edit' ? t('编辑分流分组') : t('新建分流分组')}</h2>
               <p>
                 {mode === 'edit'
-                  ? `调整「${group?.name || name || '分组'}」的节点绑定、匹配规则与生效方式。`
-                  : '把一个分类交给指定节点、故障转移、自动测速或负载均衡；也可以设为直连 / 拦截。'}
+                  ? t('调整「{name}」的节点绑定、匹配规则与生效方式。', {
+                      name: t(group?.name || name || '分组'),
+                    })
+                  : t('把一个分类交给指定节点、故障转移、自动测速或负载均衡；也可以设为直连 / 拦截。')}
               </p>
             </div>
           </div>
           <button
             type="button"
             className="pb-rge-close"
-            aria-label="关闭分组编辑器"
-            title="关闭"
+            aria-label={t('关闭分组编辑器')}
+            title={t('关闭')}
             disabled={saving}
             onClick={close}
           >
@@ -487,15 +508,15 @@ export function GroupEditor({
                 01
               </span>
               <div>
-                <h3>基础信息</h3>
-                <p>名称会显示在分流分组列表与自定义规则目标里。</p>
+                <h3>{t('基础信息')}</h3>
+                <p>{t('名称会显示在分流分组列表与自定义规则目标里。')}</p>
               </div>
             </div>
             <div className="pb-rge-secbody">
               <div className="pb-rge-field">
                 <div className="pb-rge-labelrow">
                   <label htmlFor="pb-rg-name">
-                    分组名称 <em>*</em>
+                    {t('分组名称')} <em>*</em>
                   </label>
                   <span className={`pb-rge-counter${nameLen > 40 ? ' is-over' : ''}`}>{nameLen} / 40</span>
                 </div>
@@ -503,27 +524,33 @@ export function GroupEditor({
                   ref={nameRef}
                   id="pb-rg-name"
                   className={`pb-rge-input${nameLen > 40 ? ' is-invalid' : ''}`}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="例如：AI 服务、流媒体、办公协作"
+                  value={shownName}
+                  onChange={(event) => {
+                    setNameEdited(true)
+                    setName(event.target.value)
+                  }}
+                  placeholder={t('例如：AI 服务、流媒体、办公协作')}
                   autoComplete="off"
                   spellCheck={false}
                   aria-invalid={nameLen > 40}
                   aria-describedby="pb-rg-name-hint"
                 />
                 <span id="pb-rg-name-hint" className="pb-rge-hint">
-                  1–40 个字符；建议使用一眼能认出用途的名字。
+                  {t('1–40 个字符；建议使用一眼能认出用途的名字。')}
                 </span>
               </div>
 
               <div className="pb-rge-field">
-                <label htmlFor="pb-rg-description">描述（可选）</label>
+                <label htmlFor="pb-rg-description">{t('描述（可选）')}</label>
                 <textarea
                   id="pb-rg-description"
                   className="pb-rge-textarea"
-                  value={description}
-                  onChange={(event) => setDescription(event.target.value)}
-                  placeholder="说明这个分组会接管哪些流量，例如：OpenAI、Claude 等 AI 服务走日本节点。"
+                  value={shownDescription}
+                  onChange={(event) => {
+                    setDescriptionEdited(true)
+                    setDescription(event.target.value)
+                  }}
+                  placeholder={t('说明这个分组会接管哪些流量，例如：OpenAI、Claude 等 AI 服务走日本节点。')}
                   rows={2}
                   spellCheck={false}
                 />
@@ -531,21 +558,21 @@ export function GroupEditor({
 
               <div className="pb-rge-enable-row">
                 <div>
-                  <strong>启用此分组</strong>
-                  <p>停用后不参与匹配，配置会完整保留，可随时重新启用。</p>
+                  <strong>{t('启用此分组')}</strong>
+                  <p>{t('停用后不参与匹配，配置会完整保留，可随时重新启用。')}</p>
                 </div>
                 <Toggle
                   id="pb-rg-enabled"
                   checked={enabled}
                   onChange={() => setEnabled((v) => !v)}
-                  label={enabled ? '停用此分组' : '启用此分组'}
+                  label={enabled ? t('停用此分组') : t('启用此分组')}
                   disabled={saving}
                 />
               </div>
 
               <div className="pb-rge-field">
-                <span className="pb-rge-fieldlabel">图标</span>
-                <div className="pb-rge-iconrow" role="group" aria-label="选择分组图标">
+                <span className="pb-rge-fieldlabel">{t('图标')}</span>
+                <div className="pb-rge-iconrow" role="group" aria-label={t('选择分组图标')}>
                   <span className={`pb-rge-iconpreview pb-rge-iconpreview-${category}`} aria-hidden="true">
                     <Icon name={icon} size={20} />
                   </span>
@@ -555,9 +582,9 @@ export function GroupEditor({
                         key={item.name}
                         type="button"
                         className={`pb-rge-iconbtn${icon === item.name ? ' is-active' : ''}`}
-                        aria-label={`图标 ${item.label}`}
+                        aria-label={t('图标 {label}', { label: t(item.label) })}
                         aria-pressed={icon === item.name}
-                        title={item.label}
+                        title={t(item.label)}
                         data-icon={item.name}
                         onClick={() => setIcon(item.name)}
                       >
@@ -577,12 +604,12 @@ export function GroupEditor({
                 02
               </span>
               <div>
-                <h3>分组用途</h3>
-                <p>决定命中规则后的动作：走节点、直连，还是拦截。预设分组也可以改用途。</p>
+                <h3>{t('分组用途')}</h3>
+                <p>{t('决定命中规则后的动作：走节点、直连，还是拦截。预设分组也可以改用途。')}</p>
               </div>
             </div>
             <div className="pb-rge-secbody">
-              <div className="pb-rge-cats" role="group" aria-label="分组用途">
+              <div className="pb-rge-cats" role="group" aria-label={t('分组用途')}>
                 {GROUP_CATEGORIES.map((cat) => (
                   <button
                     key={cat.value}
@@ -596,8 +623,8 @@ export function GroupEditor({
                       <Icon name={cat.icon} size={17} />
                     </span>
                     <span className="pb-rge-cat-text">
-                      <strong>{cat.label}</strong>
-                      <small>{cat.desc}</small>
+                      <strong>{t(cat.label)}</strong>
+                      <small>{t(cat.desc)}</small>
                     </span>
                     <span className="pb-rge-cat-check" aria-hidden="true">
                       {category === cat.value && <Icon name="check" size={12} />}
@@ -615,13 +642,13 @@ export function GroupEditor({
                 03
               </span>
               <div>
-                <h3>{category === 'proxy' ? '节点绑定' : '出口方式'}</h3>
+                <h3>{category === 'proxy' ? t('节点绑定') : t('出口方式')}</h3>
                 <p>
                   {category === 'proxy'
-                    ? '按节点名称绑定；不选 = 主代理，1 个 = 指定节点，2 个及以上可故障转移 / 自动测速 / 负载均衡。'
+                    ? t('按节点名称绑定；不选 = 主代理，1 个 = 指定节点，2 个及以上可故障转移 / 自动测速 / 负载均衡。')
                     : category === 'direct'
-                      ? '直连分组不需要绑定节点或配置测速策略。'
-                      : '拦截分组不需要绑定节点或配置测速策略。'}
+                      ? t('直连分组不需要绑定节点或配置测速策略。')
+                      : t('拦截分组不需要绑定节点或配置测速策略。')}
                 </p>
               </div>
             </div>
@@ -632,11 +659,13 @@ export function GroupEditor({
                     <Icon name={category === 'direct' ? 'arrow-up-right' : 'shield'} size={18} />
                   </span>
                   <div>
-                    <strong>{category === 'direct' ? '直连分组不需要绑定节点' : '拦截分组不需要绑定节点'}</strong>
+                    <strong>
+                      {category === 'direct' ? t('直连分组不需要绑定节点') : t('拦截分组不需要绑定节点')}
+                    </strong>
                     <p>
                       {category === 'direct'
-                        ? '命中该分组的流量会直接由本机发出，不经过代理节点。保存时会清空节点绑定与测速 / 负载均衡设置。'
-                        : '命中该分组的流量会被直接拒绝，不建立连接。保存时会清空节点绑定与测速 / 负载均衡设置。'}
+                        ? t('命中该分组的流量会直接由本机发出，不经过代理节点。保存时会清空节点绑定与测速 / 负载均衡设置。')
+                        : t('命中该分组的流量会被直接拒绝，不建立连接。保存时会清空节点绑定与测速 / 负载均衡设置。')}
                     </p>
                   </div>
                 </div>
@@ -644,17 +673,20 @@ export function GroupEditor({
                 <>
                   <div className="pb-rg-selrow">
                     <div className="pb-rg-selrow-head">
-                      <span className="pb-rg-fieldlabel">已选节点</span>
+                      <span className="pb-rg-fieldlabel">{t('已选节点')}</span>
                       <span className="pb-rg-selmeta">
                         {outbounds.length === 0
-                          ? '未绑定 · 跟随主代理'
-                          : `已选 ${outbounds.length} 个 · 可用节点 ${enabledNodeCount} 个`}
+                          ? t('未绑定 · 跟随主代理')
+                          : t('已选 {count} 个 · 可用节点 {available} 个', {
+                              count: outbounds.length,
+                              available: enabledNodeCount,
+                            })}
                       </span>
                     </div>
                     <div id="pb-rg-selected-nodes" className="pb-rg-selchips">
                       {outbounds.length === 0 && (
                         <span className="pb-rg-sel-empty">
-                          <Icon name="arrow-up-right" size={13} /> 未绑定节点，使用主代理（默认出口）
+                          <Icon name="arrow-up-right" size={13} /> {t('未绑定节点，使用主代理（默认出口）')}
                         </span>
                       )}
                       {outbounds.map((nodeName) => {
@@ -667,17 +699,23 @@ export function GroupEditor({
                             className={`pb-rg-selchip${missing || disabled ? ' is-warn' : ''}`}
                             data-chip-node={nodeName}
                             data-missing={missing ? 'true' : undefined}
-                            title={missing ? '节点不存在（可能已被删除）' : disabled ? '节点已停用' : nodeName}
+                            title={
+                              missing
+                                ? t('节点不存在（可能已被删除）')
+                                : disabled
+                                  ? t('节点已停用')
+                                  : t(nodeName)
+                            }
                           >
                             <Icon name="server" size={12} />
-                            <span className="pb-rg-selchip-name">{nodeName}</span>
-                            {missing && <em>节点不存在</em>}
-                            {disabled && <em>已停用</em>}
+                            <span className="pb-rg-selchip-name">{t(nodeName)}</span>
+                            {missing && <em>{t('节点不存在')}</em>}
+                            {disabled && <em>{t('已停用')}</em>}
                             <button
                               type="button"
                               className="pb-rg-selchip-x"
-                              aria-label={`移除节点 ${nodeName}`}
-                              title={`移除节点 ${nodeName}`}
+                              aria-label={t('移除节点 {name}', { name: t(nodeName) })}
+                              title={t('移除节点 {name}', { name: t(nodeName) })}
                               onClick={() => toggleNode(nodeName)}
                             >
                               <Icon name="x" size={11} />
@@ -698,7 +736,7 @@ export function GroupEditor({
                       <Icon name={effective.icon} size={16} />
                     </span>
                     <div className="pb-rg-effective-text">
-                      <small>生效方式 · 只读预览</small>
+                      <small>{t('生效方式 · 只读预览')}</small>
                       <strong>{effective.label}</strong>
                       <p>{effective.sub}</p>
                     </div>
@@ -712,15 +750,15 @@ export function GroupEditor({
                           id="pb-rg-node-search"
                           value={nodeQuery}
                           onChange={(event) => setNodeQuery(event.target.value)}
-                          placeholder="搜索节点名称、协议或服务器…"
-                          aria-label="搜索节点"
+                          placeholder={t('搜索节点名称、协议或服务器…')}
+                          aria-label={t('搜索节点')}
                           spellCheck={false}
                         />
                         {nodeQuery && (
                           <button
                             type="button"
                             className="pb-rg-searchclear"
-                            aria-label="清空节点搜索"
+                            aria-label={t('清空节点搜索')}
                             onClick={() => setNodeQuery('')}
                           >
                             <Icon name="x" size={12} />
@@ -729,7 +767,7 @@ export function GroupEditor({
                       </div>
                       <div className="pb-rg-miniactions">
                         <button type="button" className="pb-rg-minibtn" onClick={selectVisibleNodes} disabled={!visibleNodes.length}>
-                          全选
+                          {t('全选')}
                         </button>
                         <button
                           type="button"
@@ -737,11 +775,11 @@ export function GroupEditor({
                           onClick={() => setOutbounds([])}
                           disabled={outbounds.length === 0}
                         >
-                          清空
+                          {t('清空')}
                         </button>
                       </div>
                     </div>
-                    <div id="pb-rg-node-list" className="pb-rg-nodelist" role="group" aria-label="可选节点">
+                    <div id="pb-rg-node-list" className="pb-rg-nodelist" role="group" aria-label={t('可选节点')}>
                       {visibleNodes.map((node) => {
                         const selected = outbounds.includes(node.name)
                         const off = node.enabled === false
@@ -753,20 +791,24 @@ export function GroupEditor({
                             data-node-name={node.name}
                             data-selected={selected ? 'true' : 'false'}
                             aria-pressed={selected}
-                            title={selected ? `取消选择 ${node.name}` : `选择 ${node.name}`}
+                            title={
+                              selected
+                                ? t('取消选择 {name}', { name: t(node.name) })
+                                : t('选择 {name}', { name: t(node.name) })
+                            }
                             onClick={() => toggleNode(node.name)}
                           >
                             <span className="pb-rg-checkbox" aria-hidden="true">
                               {selected && <Icon name="check" size={11} />}
                             </span>
                             <span className="pb-rg-nodeinfo">
-                              <span className="pb-rg-nodename">{node.name}</span>
+                              <span className="pb-rg-nodename">{t(node.name)}</span>
                               <span className="pb-rg-nodemeta">
                                 {(node.type || 'node').toUpperCase()}
                                 {node.server ? ` · ${node.server}${node.serverPort ? `:${node.serverPort}` : ''}` : ''}
                               </span>
                             </span>
-                            {off && <span className="pb-rg-nodeoff">已停用</span>}
+                            {off && <span className="pb-rg-nodeoff">{t('已停用')}</span>}
                           </button>
                         )
                       })}
@@ -775,17 +817,18 @@ export function GroupEditor({
                           <Icon name="search" size={16} />
                           <span>
                             {nodes.length === 0
-                              ? '还没有可用节点；保持不选将使用主代理。'
-                              : '没有匹配的节点，换个关键词试试。'}
+                              ? t('还没有可用节点；保持不选将使用主代理。')
+                              : t('没有匹配的节点，换个关键词试试。')}
                           </span>
                         </div>
                       )}
                     </div>
                     <div className="pb-rg-nodefoot">
                       <span>
-                        <Icon name="info" size={12} /> 点选节点即可多选；已选节点优先显示。已停用 / 不存在的节点会标黄提示。
+                        <Icon name="info" size={12} />{' '}
+                        {t('点选节点即可多选；已选节点优先显示。已停用 / 不存在的节点会标黄提示。')}
                       </span>
-                      <span>共 {nodes.length} 个节点</span>
+                      <span>{t('共 {n} 个节点', { n: nodes.length })}</span>
                     </div>
                   </div>
 
@@ -800,8 +843,8 @@ export function GroupEditor({
                     >
                       <span className="pb-rg-adv-toggle-main">
                         <Icon name="sliders-horizontal" size={15} />
-                        <strong>高级选项</strong>
-                        <em>自动测速 / 负载均衡 · 未开启时多节点默认故障转移</em>
+                        <strong>{t('高级选项')}</strong>
+                        <em>{t('自动测速 / 负载均衡 · 未开启时多节点默认故障转移')}</em>
                       </span>
                       <Icon name={advancedOpen ? 'chevron-down' : 'chevron-right'} size={15} />
                     </button>
@@ -811,9 +854,15 @@ export function GroupEditor({
                           <div className="pb-rg-advcard-head">
                             <div>
                               <strong>
-                                自动测速 <em>urltest</em>
+                                {t('自动测速')}
+                                {!isEn && (
+                                  <>
+                                    {' '}
+                                    <em>urltest</em>
+                                  </>
+                                )}
                               </strong>
-                              <p>定时测速并自动选择延迟更低的节点；对 2 个及以上已绑定节点生效。</p>
+                              <p>{t('定时测速并自动选择延迟更低的节点；对 2 个及以上已绑定节点生效。')}</p>
                             </div>
                             <Toggle
                               id="pb-rg-urltest-enabled"
@@ -823,13 +872,13 @@ export function GroupEditor({
                                 setUrltestEnabled(next)
                                 if (next) setLbEnabled(false)
                               }}
-                              label="自动测速"
+                              label={t('自动测速')}
                               disabled={saving}
                             />
                           </div>
                           <div className={`pb-rg-advfields${urltestEnabled ? '' : ' is-off'}`}>
                             <div className="pb-rge-field pb-rg-adv-url">
-                              <label htmlFor="pb-rg-urltest-url">测速地址</label>
+                              <label htmlFor="pb-rg-urltest-url">{t('测速地址')}</label>
                               <input
                                 ref={urlRef}
                                 id="pb-rg-urltest-url"
@@ -839,11 +888,11 @@ export function GroupEditor({
                                 placeholder={DEFAULT_TEST_URL}
                                 disabled={!urltestEnabled || saving}
                                 spellCheck={false}
-                                aria-invalid={formError.includes('测速地址') || undefined}
+                                aria-invalid={formError?.source.includes('测速地址') || undefined}
                               />
                             </div>
                             <div className="pb-rge-field">
-                              <label htmlFor="pb-rg-urltest-interval">测速间隔</label>
+                              <label htmlFor="pb-rg-urltest-interval">{t('测速间隔')}</label>
                               <select
                                 id="pb-rg-urltest-interval"
                                 className="pb-rge-select"
@@ -853,13 +902,21 @@ export function GroupEditor({
                               >
                                 {URLTEST_INTERVALS.map((v) => (
                                   <option key={v} value={v}>
-                                    {v === '1m' ? '每 1 分钟' : v === '3m' ? '每 3 分钟' : v === '5m' ? '每 5 分钟' : '每 10 分钟'}
+                                    {t(
+                                      v === '1m'
+                                        ? '每 1 分钟'
+                                        : v === '3m'
+                                          ? '每 3 分钟'
+                                          : v === '5m'
+                                            ? '每 5 分钟'
+                                            : '每 10 分钟',
+                                    )}
                                   </option>
                                 ))}
                               </select>
                             </div>
                             <div className="pb-rge-field">
-                              <label htmlFor="pb-rg-urltest-tolerance">容差（ms）</label>
+                              <label htmlFor="pb-rg-urltest-tolerance">{t('容差（ms）')}</label>
                               <input
                                 ref={tolRef}
                                 id="pb-rg-urltest-tolerance"
@@ -872,11 +929,11 @@ export function GroupEditor({
                                 value={tolerance}
                                 onChange={(event) => setTolerance(event.target.value)}
                                 disabled={!urltestEnabled || saving}
-                                aria-invalid={formError.includes('容差') || undefined}
+                                aria-invalid={formError?.source.includes('容差') || undefined}
                               />
                             </div>
                             <p className="pb-rg-advhint">
-                              默认 <code>{DEFAULT_TEST_URL}</code>，间隔 3 分钟、容差 50ms；容差范围 0–500。
+                              {t('默认')} <code>{DEFAULT_TEST_URL}</code>{t('，间隔 3 分钟、容差 50ms；容差范围 0–500。')}
                             </p>
                           </div>
                         </div>
@@ -885,9 +942,15 @@ export function GroupEditor({
                           <div className="pb-rg-advcard-head">
                             <div>
                               <strong>
-                                负载均衡 <em>loadbalance</em>
+                                {t('负载均衡')}
+                                {!isEn && (
+                                  <>
+                                    {' '}
+                                    <em>loadbalance</em>
+                                  </>
+                                )}
                               </strong>
-                              <p>把连接按策略分配到多个节点；与自动测速互斥，开启一项会自动关闭另一项。</p>
+                              <p>{t('把连接按策略分配到多个节点；与自动测速互斥，开启一项会自动关闭另一项。')}</p>
                             </div>
                             <Toggle
                               id="pb-rg-lb-enabled"
@@ -897,13 +960,13 @@ export function GroupEditor({
                                 setLbEnabled(next)
                                 if (next) setUrltestEnabled(false)
                               }}
-                              label="负载均衡"
+                              label={t('负载均衡')}
                               disabled={saving}
                             />
                           </div>
                           <div className={`pb-rg-advfields${lbEnabled ? '' : ' is-off'}`}>
                             <div className="pb-rge-field pb-rg-adv-url">
-                              <label htmlFor="pb-rg-lb-strategy">均衡策略</label>
+                              <label htmlFor="pb-rg-lb-strategy">{t('均衡策略')}</label>
                               <select
                                 id="pb-rg-lb-strategy"
                                 className="pb-rge-select"
@@ -913,13 +976,13 @@ export function GroupEditor({
                               >
                                 {LB_STRATEGIES.map((s) => (
                                   <option key={s.value} value={s.value}>
-                                    {s.label}
+                                    {t(s.label)}
                                   </option>
                                 ))}
                               </select>
                             </div>
                             <p className="pb-rg-advhint">
-                              默认轮询（round-robin）。单节点绑定不会启用均衡；开启后生效方式会切换为「负载均衡」。
+                              {t('默认轮询（round-robin）。单节点绑定不会启用均衡；开启后生效方式会切换为「负载均衡」。')}
                             </p>
                           </div>
                         </div>
@@ -938,32 +1001,37 @@ export function GroupEditor({
                 04
               </span>
               <div>
-                <h3>匹配规则集</h3>
-                <p>来自打包的本地规则集和可更新的远程规则集；同一分组内可同时选择多个。</p>
+                <h3>{t('匹配规则集')}</h3>
+                <p>{t('来自打包的本地规则集和可更新的远程规则集；同一分组内可同时选择多个。')}</p>
               </div>
             </div>
             <div className="pb-rge-secbody">
               {rulesetsLoading && rulesetFiles.length === 0 ? (
                 <div className="pb-rg-srs-loading" role="status">
-                  <span className="pb-rules-spin" /> 正在读取规则集列表…
+                  <span className="pb-rules-spin" /> {t('正在读取规则集列表…')}
                 </div>
               ) : rulesetsError && rulesetFiles.length === 0 ? (
                 <div className="pb-rg-inline-error" role="alert">
                   <Icon name="circle-alert" size={15} />
-                  <span>读取规则集失败：{rulesetsError}</span>
+                  <span>{t('读取规则集失败：{error}', { error: t(rulesetsError) })}</span>
                   <button type="button" className="pb-btn pb-btn-ghost" onClick={onReloadRulesets}>
-                    重试
+                    {t('重试')}
                   </button>
                 </div>
               ) : (
                 <>
                   <div className="pb-rg-srs-selected">
                     <div className="pb-rg-selrow-head">
-                      <span className="pb-rg-fieldlabel">已选规则集</span>
-                      <span className="pb-rg-selmeta">已选 {srs.length} 个 · 可选 {rulesetFiles.length} 个</span>
+                      <span className="pb-rg-fieldlabel">{t('已选规则集')}</span>
+                      <span className="pb-rg-selmeta">
+                        {t('已选 {count} 个 · 可选 {available} 个', {
+                          count: srs.length,
+                          available: rulesetFiles.length,
+                        })}
+                      </span>
                     </div>
                     <div id="pb-rg-selected-srs" className="pb-rg-selchips">
-                      {srs.length === 0 && <span className="pb-rg-sel-empty">暂未选择规则集</span>}
+                      {srs.length === 0 && <span className="pb-rg-sel-empty">{t('暂未选择规则集')}</span>}
                       {srs.map((tag) => (
                         <span key={tag} className="pb-rg-selchip pb-rg-selchip-srs" data-selected-srs={tag} title={tag}>
                           <Icon name="layers" size={12} />
@@ -971,8 +1039,8 @@ export function GroupEditor({
                           <button
                             type="button"
                             className="pb-rg-selchip-x"
-                            aria-label={`移除规则集 ${tag}`}
-                            title={`移除规则集 ${tag}`}
+                            aria-label={t('移除规则集 {tag}', { tag })}
+                            title={t('移除规则集 {tag}', { tag })}
                             onClick={() => toggleSrs(tag)}
                           >
                             <Icon name="x" size={11} />
@@ -989,22 +1057,22 @@ export function GroupEditor({
                         id="pb-rg-srs-search"
                         value={srsQuery}
                         onChange={(event) => setSrsQuery(event.target.value)}
-                        placeholder="搜索规则集，例如 openai、cn、private…"
-                        aria-label="搜索规则集"
+                        placeholder={t('搜索规则集，例如 openai、cn、private…')}
+                        aria-label={t('搜索规则集')}
                         spellCheck={false}
                       />
                       {srsQuery && (
                         <button
                           type="button"
                           className="pb-rg-searchclear"
-                          aria-label="清空规则集搜索"
+                          aria-label={t('清空规则集搜索')}
                           onClick={() => setSrsQuery('')}
                         >
                           <Icon name="x" size={12} />
                         </button>
                       )}
                     </div>
-                    <div className="pb-rg-kindfilter" role="group" aria-label="规则集类型">
+                    <div className="pb-rg-kindfilter" role="group" aria-label={t('规则集类型')}>
                       {(
                         [
                           ['all', '全部'],
@@ -1021,7 +1089,7 @@ export function GroupEditor({
                           data-srs-kind={value}
                           onClick={() => setSrsKind(value)}
                         >
-                          {label}
+                          {t(label)}
                         </button>
                       ))}
                     </div>
@@ -1032,9 +1100,9 @@ export function GroupEditor({
                         className="pb-rg-minibtn"
                         onClick={selectVisibleSrs}
                         disabled={visibleSrsTags.length === 0}
-                        title="全选当前筛选结果"
+                        title={t('全选当前筛选结果')}
                       >
-                        全选
+                        {t('全选')}
                       </button>
                       <button
                         type="button"
@@ -1043,7 +1111,7 @@ export function GroupEditor({
                         onClick={() => setSrs([])}
                         disabled={srs.length === 0}
                       >
-                        清空
+                        {t('清空')}
                       </button>
                     </div>
                   </div>
@@ -1052,13 +1120,17 @@ export function GroupEditor({
                     {filesByKind.length === 0 && (
                       <div className="pb-rg-nonodes">
                         <Icon name="search" size={16} />
-                        <span>{rulesetFiles.length === 0 ? '暂无可选规则集' : '没有匹配的规则集，换个关键词试试。'}</span>
+                        <span>
+                          {rulesetFiles.length === 0
+                            ? t('暂无可选规则集')
+                            : t('没有匹配的规则集，换个关键词试试。')}
+                        </span>
                       </div>
                     )}
                     {filesByKind.map((groupItem) => (
                       <div key={groupItem.kind} className="pb-rg-srs-group">
                         <div className="pb-rg-srs-grouphead">
-                          <span>{groupItem.label}</span>
+                          <span>{t(groupItem.label)}</span>
                           <em>{groupItem.files.length}</em>
                         </div>
                         <div className="pb-rg-srs-grid">
@@ -1096,13 +1168,13 @@ export function GroupEditor({
                   {totalRules === 0 && (
                     <div className="pb-rg-warnline" id="pb-rg-no-rules">
                       <Icon name="info" size={14} />
-                      <span>未选择规则集时该分组不会生成匹配规则，仅可被自定义规则引用。</span>
+                      <span>{t('未选择规则集时该分组不会生成匹配规则，仅可被自定义规则引用。')}</span>
                     </div>
                   )}
                   {rules.length > 0 && srs.length === 0 && (
                     <div className="pb-rg-hintline">
                       <Icon name="info" size={13} />
-                      当前仅使用 {rules.length} 条组内规则生成匹配；也可以继续勾选规则集。
+                      {t('当前仅使用 {n} 条组内规则生成匹配；也可以继续勾选规则集。', { n: rules.length })}
                     </div>
                   )}
                 </>
@@ -1117,14 +1189,14 @@ export function GroupEditor({
                 05
               </span>
               <div>
-                <h3>组内自定义规则</h3>
-                <p>仅对本分组生效，与规则集一起匹配；全局「自定义规则」优先级更高，可覆盖这里。</p>
+                <h3>{t('组内自定义规则')}</h3>
+                <p>{t('仅对本分组生效，与规则集一起匹配；全局「自定义规则」优先级更高，可覆盖这里。')}</p>
               </div>
             </div>
             <div className="pb-rge-secbody">
               <div className="pb-rg-ruleform">
                 <div className="pb-rge-field pb-rg-ruleform-type">
-                  <label htmlFor="pb-rg-rule-type">匹配类型</label>
+                  <label htmlFor="pb-rg-rule-type">{t('匹配类型')}</label>
                   <select
                     id="pb-rg-rule-type"
                     className="pb-rge-select"
@@ -1135,15 +1207,15 @@ export function GroupEditor({
                     }}
                     disabled={saving}
                   >
-                    {RULE_TYPES.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
+                    {RULE_TYPES.map((item) => (
+                      <option key={item.value} value={item.value}>
+                        {t(item.label)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div className="pb-rge-field pb-rg-ruleform-value">
-                  <label htmlFor="pb-rg-rule-value">匹配内容</label>
+                  <label htmlFor="pb-rg-rule-value">{t('匹配内容')}</label>
                   <input
                     ref={ruleInputRef}
                     id="pb-rg-rule-value"
@@ -1159,7 +1231,7 @@ export function GroupEditor({
                         addGroupRule()
                       }
                     }}
-                    placeholder={RULE_TYPES.find((t) => t.value === ruleType)?.hint || '输入规则内容'}
+                    placeholder={t(RULE_TYPES.find((item) => item.value === ruleType)?.hint || '输入规则内容')}
                     spellCheck={false}
                     autoComplete="off"
                     aria-invalid={!!ruleError || undefined}
@@ -1174,13 +1246,13 @@ export function GroupEditor({
                   disabled={saving}
                 >
                   <Icon name="plus" size={14} />
-                  添加规则
+                  {t('添加规则')}
                 </button>
               </div>
               <div id="pb-rg-rule-error" className="pb-rg-ruleerror" role="alert" aria-live="polite">
                 {ruleError && (
                   <>
-                    <Icon name="circle-alert" size={13} /> {ruleError}
+                    <Icon name="circle-alert" size={13} /> {t(ruleError)}
                   </>
                 )}
               </div>
@@ -1188,7 +1260,7 @@ export function GroupEditor({
                 {rules.length === 0 ? (
                   <div className="pb-rg-ruleempty">
                     <Icon name="list" size={15} />
-                    <span>还没有组内规则。填写类型与内容后点击「添加规则」，或直接按 Enter。</span>
+                    <span>{t('还没有组内规则。填写类型与内容后点击「添加规则」，或直接按 Enter。')}</span>
                   </div>
                 ) : (
                   rules.map((r, index) => (
@@ -1196,15 +1268,15 @@ export function GroupEditor({
                       <span className="pb-rg-rule-num" aria-hidden="true">
                         {String(index + 1).padStart(2, '0')}
                       </span>
-                      <span className="pb-rg-rule-type">{RULE_TYPE_LABEL[r.type] || r.type}</span>
+                      <span className="pb-rg-rule-type">{t(RULE_TYPE_LABEL[r.type] || r.type)}</span>
                       <code className="pb-rg-rule-value" title={r.value}>
                         {r.value}
                       </code>
                       <button
                         type="button"
                         className="pb-rg-rule-del"
-                        aria-label={`删除组内规则 ${r.value}`}
-                        title={`删除组内规则 ${r.value}`}
+                        aria-label={t('删除组内规则 {value}', { value: r.value })}
+                        title={t('删除组内规则 {value}', { value: r.value })}
                         onClick={() => removeGroupRule(index)}
                       >
                         <Icon name="x" size={13} />
@@ -1214,8 +1286,10 @@ export function GroupEditor({
                 )}
               </div>
               <p className="pb-rg-rulehint">
-                <Icon name="info" size={12} /> 示例：域名后缀 <code>example.com</code> 匹配其全部子域名；IP 网段使用 CIDR（如{' '}
-                <code>10.0.0.0/8</code>）。进程请填本机确切名称或绝对路径，域名正则仅支持 RE2。
+                <Icon name="info" size={12} />
+                <span>
+                  {t('示例：域名后缀')} <code>example.com</code> {t('匹配其全部子域名；IP 网段使用 CIDR（如')} <code>10.0.0.0/8</code>{t('）。进程请填本机确切名称或绝对路径，域名正则仅支持 RE2。')}
+                </span>
               </p>
             </div>
           </section>
@@ -1226,11 +1300,11 @@ export function GroupEditor({
             {formError ? (
               <div id="pb-rg-error" className="pb-rge-error" role="alert">
                 <Icon name="circle-alert" size={15} />
-                <span>{formError}</span>
+                <span>{t(formError.source, formError.vars)}</span>
               </div>
             ) : (
               <span className="pb-rge-footnote">
-                <Icon name="shield-check" size={13} /> 保存后如果核心已连接，会自动重载配置。
+                <Icon name="shield-check" size={13} /> {t('保存后如果核心已连接，会自动重载配置。')}
               </span>
             )}
           </div>
@@ -1242,7 +1316,7 @@ export function GroupEditor({
               onClick={close}
               disabled={saving}
             >
-              取消
+              {t('取消')}
             </button>
             <button
               type="button"
@@ -1252,7 +1326,7 @@ export function GroupEditor({
               disabled={saving}
             >
               {saving ? <span className="pb-rules-spin pb-rules-spin-ink" aria-hidden="true" /> : <Icon name="check" size={15} />}
-              {saving ? '保存中…' : '保存'}
+              {saving ? t('保存中…') : t('保存')}
             </button>
           </div>
         </footer>

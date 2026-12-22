@@ -14,7 +14,10 @@ test('authenticated export, reject tampering and unknown files, stage/rollback a
  e.state.coreSecret='do-not-export'
  fs.writeFileSync(path.join(e.dataDir,'services.json'),JSON.stringify({smart:true,cloud:true,network:'restart'}))
  fs.writeFileSync(path.join(e.dataDir,'untouched'),'original')
- const data=await backup.capture(e,{skin:'c',autoConnect:true})
+ const legacy=await backup.capture(e,{skin:'a'})
+ assert.equal('language' in legacy.prefs,false)
+ assert.equal('language' in (await backup.capture(e,{language:'other'})).prefs,false)
+ const data=await backup.capture(e,{skin:'c',language:'en',autoConnect:true})
  await backup.validate(e,data)
  assert.equal(data.files['services.json'].network,'off')
  const raw=await backup.seal(data,'test-passphrase')
@@ -28,7 +31,7 @@ test('authenticated export, reject tampering and unknown files, stage/rollback a
  await assert.rejects(backup.stage(root,{...data,files:{...data.files,'../bad':{}}}))
  await backup.stage(root,recovered)
  const tx=await backup.activate(root)
- assert.equal(tx.ui.skin,'c')
+ assert.equal(tx.ui.skin,'c');assert.equal(tx.ui.language,'en')
  await backup.activate(root)
  assert.equal(fs.readFileSync(path.join(e.dataDir,'untouched'),'utf8'),'original')
  await backup.stage(root,data)
@@ -83,6 +86,30 @@ test('network change settles twice, records omit endpoints and never reconnect a
  assert.equal(h.view().events[0].count,2)
  assert(!JSON.stringify(h.view()).includes('sample.invalid'))
  await h.stop()
+})
+test('native labels match, legacy dialogs localize and quick panel accepts only supported languages',()=>{
+ const {LABELS,updateDialogs}=require('./native-i18n.cjs')
+ const {valid}=require('./quick.cjs')
+ assert.deepEqual(Object.keys(LABELS.en).sort(),Object.keys(LABELS.zh).sort())
+ for(const k in LABELS.zh){
+  assert(!/[一-龥]/.test(LABELS.en[k]),k)
+  const params=s=>(s.match(/\{\w+\}/g)||[]).sort()
+  assert.deepEqual(params(LABELS.en[k]),params(LABELS.zh[k]),k)
+ }
+ for(const v of ['en','zh'])assert(valid('language',v))
+ for(const v of [undefined,'other','zh-CN',true])assert(!valid('language',v))
+ const dialog={showMessageBox:(_,o)=>o,showOpenDialog:(_,o)=>o}
+ const en=updateDialogs(dialog,'en','core')
+ assert.equal(en.showOpenDialog(null,{filters:[{name:LABELS.zh.manifestFilter}]}).filters[0].name,LABELS.en.manifestFilter)
+ for(const message of ['核心升级至 1.14.10 · r2？','应用层回滚至上一版本？']){
+  const result=en.showMessageBox(null,{message,detail:LABELS.zh.updateDetail,cancelId:0,defaultId:0})
+  assert.equal(result.detail,LABELS.en.updateDetail)
+  assert.equal(result.defaultId,0)
+  assert.equal(result.cancelId,0)
+  assert.equal(result.buttons[0],LABELS.en.cancel)
+  assert(!/[一-龥]/.test(result.message))
+ }
+ assert.equal(updateDialogs(dialog,'zh','core'),dialog)
 })
 test('signed update channel requires HTTPS and monotonic upstream + numeric revision',()=>{
  assert(updates.newer('1.14.10+r10','1.14.10+r2'))

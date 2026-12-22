@@ -1,0 +1,48 @@
+/* i18n (tools-sitecheck) — English copy is wider than the Chinese source.
+   Scope every override to `html[data-lang="en"]` so the zh UI is untouched. */
+
+/* Hero telemetry tiles: English notes ("No response within the time limit",
+   "Handshake / resolution failed") are longer than the tiles at 1280/760/430.
+   Let them wrap instead of being ellipsized, and let labels wrap if a tile is
+   extremely narrow (430px window with the app sidebar still visible). */
+html[data-lang="en"] .pb-tools-tab-sitecheck .pb-sc-metric > span {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: break-word;
+  line-height: 1.35;
+}
+
+html[data-lang="en"] .pb-tools-tab-sitecheck .pb-sc-metric > small {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  white-space: normal;
+  line-height: 1.35;
+}
+
+/* Site cards: at 430px a single-column card is still narrow, so the footer
+   ("Official  TCP · 443  [Timeout]") wraps instead of ellipsizing the target. */
+html[data-lang="en"] .pb-tools-tab-sitecheck .pb-sc-site-foot {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+html[data-lang="en"] .pb-tools-tab-sitecheck .pb-sc-site-meta {
+  flex-wrap: wrap;
+  row-gap: 3px;
+  overflow: visible;
+}
+
+html[data-lang="en"] .pb-tools-tab-sitecheck .pb-sc-site-target {
+  overflow: visible;
+  text-overflow: clip;
+  flex: 0 0 auto;
+}
+
+/* Keep the en-only wrapping from making the site tile's name row collide with
+   the status pill when the card is at its narrowest. */
+@media (max-width: 599px) {
+  html[data-lang="en"] .pb-tools-tab-sitecheck .pb-sc-site .pb-sc-site-top {
+    align-items: flex-start;
+  }
+}

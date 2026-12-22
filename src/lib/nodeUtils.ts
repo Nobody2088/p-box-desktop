@@ -1,4 +1,5 @@
 import type { NodeItem, ProxyEntry } from './types'
+import { translate } from '../i18n'
 
 export interface LatencyInput {
   node?: NodeItem
@@ -37,9 +38,9 @@ export function latencyText(
   value: number | null,
   opts: { testing?: boolean; placeholder?: string } = {},
 ): string {
-  if (opts.testing) return '测速中…'
-  if (value === null) return opts.placeholder ?? '未测速'
-  if (value <= 0) return '超时'
+  if (opts.testing) return translate('overview', '测速中…')
+  if (value === null) return translate('overview', opts.placeholder ?? '未测速')
+  if (value <= 0) return translate('overview', '超时')
   return `${value} ms`
 }
 

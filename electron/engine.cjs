@@ -506,7 +506,7 @@ class StandaloneEngine {
     this.appRoot = opts.appRoot || process.cwd();
     this.resourcesDir = opts.resourcesDir || path.join(this.appRoot, 'resources');
     this.userDataDir = opts.userDataDir;
-    this.version = opts.version || '0.0.1';
+    this.version = opts.version || '0.0.2';
     this.isDev = !!opts.isDev;
     this.logDir = opts.logDir || path.join(this.userDataDir, 'logs');
 
@@ -3506,20 +3506,22 @@ class StandaloneEngine {
     return this._runTool(() => this.siteCatalog.reset());
   }
 
-  async _toolsMyIp() {
+  async _toolsMyIp(lang = '') {
     // When connected, resolve the current exit IP through the running mixed
     // port. Never send a failed online check through the direct fallback.
     const proxyPort = this.running ? this.settings.mixedPort : 0;
-    return this._runTool(() => this.networkTools.myIp(proxyPort ? { proxyPort,requireProxy:true } : {}));
+    const language = String(lang || '').toLowerCase().startsWith('en') ? 'en' : 'zh-CN';
+    return this._runTool(() => this.networkTools.myIp(proxyPort ? { proxyPort,requireProxy:true,lang:language } : { lang:language }));
   }
 
   async _toolsLookupIp(input) {
     const ip = String(input && input.ip != null ? input.ip : '').trim();
-    if (!ip) return this._toolsMyIp();
-    return this._runTool(() => this.networkTools.lookupIp(ip));
+    if (!ip) return this._toolsMyIp(input && input.lang);
+    const language = String(input && input.lang || '').toLowerCase().startsWith('en') ? 'en' : 'zh-CN';
+    return this._runTool(() => this.networkTools.lookupIp(ip, language));
   }
 
-  async _toolsDnsLeak() {
+  async _toolsDnsLeak(lang = '') {
     if (!this.running) {
       throw new HttpError(400, '请先连接节点后再进行 DNS 泄漏检测（需要运行中的 P-BOX 核心 DNS）');
     }
@@ -3543,7 +3545,7 @@ class StandaloneEngine {
     // connected, show the actual proxy exit IP so the client IP matches the
     // DNS path being tested.
     try {
-      const exit = await this.networkTools.myIp({ proxyPort: this.settings.mixedPort });
+      const exit = await this.networkTools.myIp({ proxyPort: this.settings.mixedPort, lang: String(lang || '').toLowerCase().startsWith('en') ? 'en' : 'zh-CN' });
       if (exit && exit.ip) result.client_ip = exit.ip;
     } catch {
       /* keep bash.ws client IP */
@@ -3780,9 +3782,9 @@ class StandaloneEngine {
     add('DELETE', /^\/api\/desktop\/tools\/sites\/(?<id>[^/]+)\/?$/, ({ params }) =>
       this._siteDelete(decodeURIComponent(params.id)),
     );
-    add('GET', '/api/desktop/tools/ip/myip', () => this._toolsMyIp());
+    add('GET', '/api/desktop/tools/ip/myip', ({ query }) => this._toolsMyIp(query.get('lang') || ''));
     add('POST', '/api/desktop/tools/ip/lookup', ({ body }) => this._toolsLookupIp(body || {}));
-    add('GET', '/api/desktop/tools/dnsleak', () => this._toolsDnsLeak());
+    add('GET', '/api/desktop/tools/dnsleak', ({ query }) => this._toolsDnsLeak(query.get('lang') || ''));
     add('POST', '/api/desktop/tools/speedtest', ({ body }) => this._toolsSpeedTest(body || {}));
     add('GET', '/api/desktop/tools/speedtest/options', () => this.speedTests.getOptions());
     add('GET', '/api/desktop/tools/speedtest/servers', ({ query }) =>

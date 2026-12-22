@@ -1,0 +1,18 @@
+/* tools-guide domain English layout adjustments.
+ * Chinese stays untouched; only html[data-lang="en"] is affected.
+ */
+
+/* Desktop tab bar: the nine English tab labels (Toolbox … TLS Certificate)
+ * are longer than the Chinese ones and overflowed the 1280px gutter by 18px,
+ * forcing a horizontal scroll for the last tab. Slightly tighter horizontal
+ * padding keeps icon + active pill styling while letting all nine fit at
+ * 1440 and 1280. Narrower layouts keep the existing scrollable strip. */
+html[data-lang="en"] .pb-tools-tab-btn {
+  padding: 0 10px;
+}
+
+/* English hero copy uses the full width of its column; avoid an orphaned
+ * last word in the connection notice at intermediate widths. */
+html[data-lang="en"] .pb-tools-guide-conn > span:last-child {
+  text-wrap: pretty;
+}

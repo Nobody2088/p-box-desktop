@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '../art'
+import { useI18n } from '../i18n'
 import { cn } from '../lib/format'
 
 interface ModalProps {
@@ -15,6 +16,7 @@ interface ModalProps {
 
 /** Lightweight accessible modal, portalled to <body> so skin variables still apply. */
 export function Modal({ title, subtitle, onClose, children, footer, size = 'md', className }: ModalProps) {
+  const { t } = useI18n('shell')
   const closeRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -68,7 +70,7 @@ export function Modal({ title, subtitle, onClose, children, footer, size = 'md',
             <h3 id="pbox-modal-title">{title}</h3>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <button ref={closeRef} type="button" className="modal-close" onClick={onClose} aria-label="关闭弹窗">
+          <button ref={closeRef} type="button" className="modal-close" onClick={onClose} aria-label={t('关闭弹窗')}>
             <Icon name="x" size={17} />
           </button>
         </div>

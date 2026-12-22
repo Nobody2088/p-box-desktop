@@ -2,6 +2,7 @@ import { VisibleRows, moveOption } from '../components/VisibleRows'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { Icon } from '../art'
 import { cn } from '../lib/format'
+import { useI18n } from '../i18n'
 import { latencyText, resolveLatency } from '../lib/nodeUtils'
 import { usePbox } from '../lib/usePbox'
 import { Modal } from './Modal'
@@ -15,6 +16,7 @@ interface NodePickerModalProps {
 
 /** Quick node switcher used by all three skins; full node management lives on the 节点 page. */
 export function NodePickerModal({ onClose, onManage }: NodePickerModalProps) {
+  const { t, lang } = useI18n('shell')
   const {
     nodes,
     nodeLabels,
@@ -52,9 +54,9 @@ export function NodePickerModal({ onClose, onManage }: NodePickerModalProps) {
       .sort((a, b) => {
         if (a.name === currentNodeName) return -1
         if (b.name === currentNodeName) return 1
-        return (nodeLabels[a.id]?.label || a.name).localeCompare(nodeLabels[b.id]?.label || b.name, 'zh-CN')
+        return (nodeLabels[a.id]?.label || a.name).localeCompare(nodeLabels[b.id]?.label || b.name, lang === 'en' ? 'en' : 'zh-CN')
       })
-  }, [currentNodeName, enabledNodes, nodeLabels, onlyFav, prefs.favorites, query])
+  }, [currentNodeName, enabledNodes, lang, nodeLabels, onlyFav, prefs.favorites, query])
 
   const choose = async (name: string) => {
     if (!!busy || testingAll) return
@@ -64,21 +66,21 @@ export function NodePickerModal({ onClose, onManage }: NodePickerModalProps) {
   }
 
   const emptyTitle =
-    nodes.length === 0 ? '还没有节点' : enabledNodes.length === 0 ? '没有可用的节点' : '没有匹配的节点'
+    nodes.length === 0 ? t('还没有节点') : enabledNodes.length === 0 ? t('没有可用的节点') : t('没有匹配的节点')
   const emptyDescription =
     nodes.length === 0
-      ? '点击下方「管理节点」添加分享链接或订阅。'
+      ? t('点击下方「管理节点」添加分享链接或订阅。')
       : enabledNodes.length === 0
-        ? `有 ${disabledCount} 个节点已停用，请先在「管理节点」中启用。`
-        : '试试其他关键词，或关闭收藏筛选。'
+        ? t('有 {n} 个节点已停用，请先在「管理节点」中启用。', { n: disabledCount })
+        : t('试试其他关键词，或关闭收藏筛选。')
 
   return (
     <Modal
-      title="选择节点"
+      title={t('选择节点')}
       subtitle={
         isConnected
-          ? '切换出口节点，延迟由本机核心实时测量'
-          : '未连接时也可先选好节点，下次连接将使用该出口'
+          ? t('切换出口节点，延迟由本机核心实时测量')
+          : t('未连接时也可先选好节点，下次连接将使用该出口')
       }
       onClose={handleClose}
       size="md"
@@ -91,7 +93,7 @@ export function NodePickerModal({ onClose, onManage }: NodePickerModalProps) {
             onManage()
           }}
         >
-          管理节点 <Icon name="arrow-up-right" size={15} />
+          {t('管理节点')} <Icon name="arrow-up-right" size={15} />
         </button>
       }
     >
@@ -103,8 +105,8 @@ export function NodePickerModal({ onClose, onManage }: NodePickerModalProps) {
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索节点、地区或协议"
-            aria-label="搜索节点"
+            placeholder={t('搜索节点、地区或协议')}
+            aria-label={t('搜索节点')}
           />
         </div>
         <button
@@ -112,13 +114,13 @@ export function NodePickerModal({ onClose, onManage }: NodePickerModalProps) {
           className={cn('icon-btn', onlyFav && 'is-on')}
           onClick={() => setOnlyFav((value) => !value)}
           aria-pressed={onlyFav}
-          aria-label="只看收藏"
-          title="只看收藏"
+          aria-label={t('只看收藏')}
+          title={t('只看收藏')}
         >
           <Icon name="star" size={17} />
         </button>
       </div>
-      <div className="picker-list" role="listbox" onKeyDown={moveOption} aria-label="节点列表" aria-busy={busy === 'node' || undefined}>
+      <div className="picker-list" role="listbox" onKeyDown={moveOption} aria-label={t('节点列表')} aria-busy={busy === 'node' || undefined}>
         <VisibleRows items={list} height={56}>{(node, position) => {
           const label = nodeLabels[node.id]
           const active = node.name === currentNodeName
@@ -147,16 +149,16 @@ export function NodePickerModal({ onClose, onManage }: NodePickerModalProps) {
                     !testingNode && value !== null && value > 110 && 'amber',
                   )}
                 >
-                  {latencyText(value, { testing: testingNode, placeholder: '未测速' })}
+                  {latencyText(value, { testing: testingNode, placeholder: t('未测速') })}
                 </small>
               </button>
               <button
                 type="button"
                 className={cn('star-btn', prefs.favorites.includes(node.name) && 'is-on')}
                 onClick={() => toggleFavorite(node.name)}
-                aria-label={prefs.favorites.includes(node.name) ? '取消收藏' : '收藏节点'}
+                aria-label={prefs.favorites.includes(node.name) ? t('取消收藏') : t('收藏节点')}
                 aria-pressed={prefs.favorites.includes(node.name)}
-                title={prefs.favorites.includes(node.name) ? '取消收藏' : '收藏节点'}
+                title={prefs.favorites.includes(node.name) ? t('取消收藏') : t('收藏节点')}
               >
                 <Icon name="star" size={16} />
               </button>

@@ -422,8 +422,12 @@ function parseIcmpOutput(stdout, stderr, options = {}) {
 // DNS / HTTP 辅助
 // ---------------------------------------------------------------------------
 
-function buildProxyRequestTarget() {
-  return 'http://ip-api.com/json/?lang=zh-CN&fields=status,message,query,country,countryCode,regionName,city,district,isp'
+function geoLanguage(lang) {
+  return String(lang || '').toLowerCase().startsWith('en') ? 'en' : 'zh-CN'
+}
+
+function buildProxyRequestTarget(lang = 'zh-CN') {
+  return `http://ip-api.com/json/?lang=${geoLanguage(lang)}&fields=status,message,query,country,countryCode,regionName,city,district,isp`
 }
 
 function asLocationParts(country, province, city) {
@@ -1230,7 +1234,7 @@ class NetworkTools {
     return this._requestJson(url, {}, timeoutMs, label)
   }
 
-  async lookupIp(rawIp = '') {
+  async lookupIp(rawIp = '', lang = 'zh-CN') {
     if (rawIp !== undefined && rawIp !== null && typeof rawIp !== 'string') {
       throw new ToolError(400, '请输入有效的 IP 地址')
     }
@@ -1240,7 +1244,8 @@ class NetworkTools {
     if (rawTrimmed && net.isIP(ip) === 0) throw new ToolError(400, '请输入有效的 IP 地址')
 
     const base = str(this.geoBase || 'https://ipwho.is').replace(/\/+$/, '')
-    const url = ip ? `${base}/${encodeURIComponent(ip)}?lang=zh-CN` : `${base}/?lang=zh-CN`
+    const language = geoLanguage(lang)
+    const url = ip ? `${base}/${encodeURIComponent(ip)}?lang=${language}` : `${base}/?lang=${language}`
     const data = await this._fetchJson(url, 10000, 'IP 查询失败')
     if (!isPlainObject(data)) throw new ToolError(502, 'IP 查询失败：返回数据无效')
     if (data.success === false) throw new ToolError(502, `IP 查询失败：${str(data.message || data.error) || '查询未成功'}`)
@@ -1258,11 +1263,11 @@ class NetworkTools {
       district: str(data.district),
       isp,
       location: asLocationParts(country, province, city),
-      is_china_ip: str(data.country_code).toUpperCase() === 'CN' || country.includes('中国'),
+      is_china_ip: str(data.country_code || data.countryCode).toUpperCase() === 'CN' || country === '中国' || country === 'China',
     }
   }
 
-  _lookupViaProxy(proxyPort) {
+  _lookupViaProxy(proxyPort, lang = 'zh-CN') {
     return new Promise((resolve, reject) => {
       let done = false
       let req = null
@@ -1285,7 +1290,7 @@ class NetworkTools {
             host: '127.0.0.1',
             port: proxyPort,
             method: 'GET',
-            path: buildProxyRequestTarget(),
+            path: buildProxyRequestTarget(lang),
             headers: { Host: 'ip-api.com', Connection: 'close' },
             agent: false,
           },
@@ -1323,9 +1328,10 @@ class NetworkTools {
   async myIp(options = {}) {
     const opts = isPlainObject(options) ? options : {}
     const proxyPort = parseProxyPort(opts.proxyPort)
+    const language = geoLanguage(opts.lang)
     if (proxyPort) {
       try {
-        const data = await this._lookupViaProxy(proxyPort)
+        const data = await this._lookupViaProxy(proxyPort, language)
         if (isPlainObject(data) && data.status === 'success') {
           const country = str(data.country)
           const province = str(data.regionName)
@@ -1338,7 +1344,7 @@ class NetworkTools {
             district: str(data.district),
             isp: str(data.isp),
             location: asLocationParts(country, province, city),
-            is_china_ip: str(data.countryCode).toUpperCase() === 'CN' || country.includes('中国'),
+            is_china_ip: str(data.countryCode).toUpperCase() === 'CN' || country === '中国' || country === 'China',
             via_proxy: true,
           }
         }
@@ -1347,7 +1353,7 @@ class NetworkTools {
       }
     }
     if(opts.requireProxy) throw new ToolError(502,'代理出口查询失败，已阻止自动直连')
-    const direct = await this.lookupIp('')
+    const direct = await this.lookupIp('', language)
     return { ...direct, via_proxy: false }
   }
 

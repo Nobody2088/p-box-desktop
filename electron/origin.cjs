@@ -29,10 +29,11 @@ function parsePlace(data) {
 }
 
 // Fixed origin, no environment/system proxy, redirects, cookies or raw-response logging.
-function locate(signal) {
+function locate(signal, language = 'zh-CN') {
+  const lang = String(language || '').toLowerCase().startsWith('en') ? 'en' : 'zh-CN'
   return new Promise((resolve,reject)=>{
     const fail=()=>reject(new Error('lookup failed'))
-    const req=https.get('https://ipwho.is/?fields=success,city,latitude,longitude&lang=zh-CN',
+    const req=https.get(`https://ipwho.is/?fields=success,city,latitude,longitude&lang=${lang}`,
       {agent:false,signal,headers:{Accept:'application/json'}},res=>{
         res.on('error',fail)
         if(res.statusCode!==200){res.destroy();return fail()}
@@ -69,31 +70,33 @@ function createOrigin({file,blocked,network=networkKey,lookup=locate,now=Date.no
     } else if(place && now()-place.at>=TTL) place=null
     return key
   }
-  return async action=>{
+  return async (action, lang) => {
+    const language = String(lang || '').toLowerCase().startsWith('en') ? 'en' : 'zh-CN'
+    const en = language === 'en'
     if(action==='clear'||action==='enable'){
       auto=false
       if(action==='clear')reset()
       try {
         fs.writeFileSync(file,action==='enable'?'allow-v1':'off',{mode:0o600})
         auto=action==='enable'
-      } catch {error='无法保存授权，请检查应用目录权限。';return snapshot()}
+      } catch {error=en ? 'Could not save authorization. Check the app directory permissions.' : '无法保存授权，请检查应用目录权限。';return snapshot()}
       if(!auto)return snapshot()
     }
     const net=sync()
     const manual=action==='once'
     if(active||blocked()||(!manual&&(!auto||!['enable','check'].includes(action)||place||now()<retryAt)))return snapshot()
-    if(!net){error='未检测到可用网络';return snapshot()}
+    if(!net){error=en ? 'No usable network detected' : '未检测到可用网络';return snapshot()}
     const request=new AbortController()
     active=request
     const timer=setTimeout(()=>request.abort(),5000)
     error=''
     try {
-      const found=await lookup(request.signal)
+      const found=await lookup(request.signal, language)
       if(active!==request||sync()!==net||blocked())return snapshot()
       if(!found||request.signal.aborted)throw new Error('missing')
       place={...found,at:now()}
     } catch {
-      if(active===request){error='定位失败，请稍后重试';retryAt=now()+5*60000}
+      if(active===request){error=en ? 'Location lookup failed. Please try again later.' : '定位失败，请稍后重试';retryAt=now()+5*60000}
     } finally {
       clearTimeout(timer)
       if(active===request)active=null
