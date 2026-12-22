@@ -29,7 +29,15 @@ const {
   loadSeedDbRows,
 } = require('./_helpers.cjs');
 
-const seedState = loadSeedState();
+// Public builds intentionally ship with no nodes. Exercise exactly the same
+// normalisation and bundled-core checks using only in-memory example data.
+const seedState = loadSeedState() || {};
+if (Array.isArray(seedState.nodes) && seedState.nodes.length===0) {
+  seedState.nodes=Array.from({length:12},(_,i)=>({
+    id:'demo-'+i,name:'Example '+i,enabled:true,type:'vless',server:'example.invalid',serverPort:443,
+    config:{type:'vless',server:'example.invalid',server_port:443,uuid:'10000000-0000-4000-8000-'+String(i).padStart(12,'0')}
+  }));
+}
 const hasSeed = Array.isArray(seedState && seedState.nodes) && seedState.nodes.length > 0;
 const canRun = HAS_CORES && hasSeed;
 
