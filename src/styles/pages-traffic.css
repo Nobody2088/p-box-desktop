@@ -1,0 +1,813 @@
+/* PBox Desktop — standalone Traffic & Logs pages.
+   Page-specific styles for the local-engine views. Shared shell pieces
+   (pb-page, pb-card, pb-stat-row, pb-tabs, pb-search, pb-btn, pb-badge,
+   pb-empty, pb-footnote, pb-inline-link …) still come from app.css.
+   Everything here is scoped under .pb-page-traffic / .pb-page-logs so the
+   two pages stay self-contained and never depend on Web-console styles. */
+
+/* ───────────────────────────── traffic page ───────────────────────────── */
+
+.pb-page-traffic .pb-traffic-main {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+.pb-page-traffic .pb-traffic-main > .pb-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.pb-page-traffic .pb-traffic-main > .pb-card > .pb-card-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* live throughput */
+.pb-page-traffic .pb-live-board {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 9px;
+  min-width: 0;
+}
+.pb-page-traffic .pb-live-speeds {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+}
+.pb-page-traffic .pb-live-speeds .speed {
+  min-width: 0;
+}
+.pb-page-traffic .pb-live-chart {
+  position: relative;
+  min-width: 0;
+  margin-top: 2px;
+}
+.pb-page-traffic .pb-live-chart .chart {
+  display: block;
+  width: 100%;
+  height: 122px;
+}
+.pb-page-traffic .pb-live-chart.is-empty .chart {
+  opacity: .42;
+  filter: saturate(.7);
+}
+/* The generic TrafficChart paths carry .chart-line.down/.up; colour them with
+   the same themed tokens the old live card used. */
+.pb-page-traffic .chart-line.down {
+  stroke: var(--chart-down);
+}
+.pb-page-traffic .chart-line.up {
+  stroke: var(--chart-up);
+}
+.pb-page-traffic .pb-live-chart-empty {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 8%, transparent);
+  backdrop-filter: blur(8px);
+}
+.pb-page-traffic .pb-live-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+.pb-page-traffic .pb-live-note > .icon {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--main);
+}
+.pb-page-traffic .pb-live-note > span {
+  min-width: 0;
+  word-break: break-word;
+}
+
+/* daily history chart */
+.pb-page-traffic .pb-hist {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+.pb-page-traffic .pb-chart-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+.pb-page-traffic .pb-chart-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.pb-page-traffic .pb-chart-legend .pb-legend-note {
+  margin-left: auto;
+  opacity: .85;
+}
+.pb-page-traffic .pb-hist-swatch {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.pb-page-traffic .pb-hist-swatch-down {
+  background: var(--chart-down);
+}
+.pb-page-traffic .pb-hist-swatch-up {
+  background: var(--chart-up);
+}
+
+.pb-page-traffic .pb-hist-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  margin: 0 -2px;
+  padding: 2px 2px 7px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--main) 38%, transparent) transparent;
+  overscroll-behavior-x: contain;
+}
+.pb-page-traffic .pb-hist-scroll::-webkit-scrollbar {
+  height: 8px;
+}
+.pb-page-traffic .pb-hist-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.pb-page-traffic .pb-hist-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--main) 34%, transparent);
+}
+.pb-page-traffic .pb-hist-scroll::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--main) 52%, transparent);
+}
+.pb-page-traffic .pb-hist-inner {
+  width: 100%;
+  min-width: 0;
+}
+.pb-page-traffic .pb-hist-bars {
+  display: grid;
+  align-items: stretch;
+  height: 114px;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--line);
+}
+.pb-page-traffic .pb-hist-col {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 1px;
+  border-radius: 6px 6px 2px 2px;
+  transition: background .14s ease;
+}
+.pb-page-traffic .pb-hist-col:hover {
+  background: color-mix(in srgb, var(--main) 9%, transparent);
+}
+.pb-page-traffic .pb-hist-pair {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  max-width: 18px;
+  height: 100%;
+}
+.pb-page-traffic .pb-hist-bar {
+  display: block;
+  flex: 1 1 0;
+  min-width: 2px;
+  min-height: 0;
+  border-radius: 3px 3px 1px 1px;
+  transition: opacity .14s ease;
+}
+.pb-page-traffic .pb-hist-bar-down {
+  background: var(--chart-down);
+  opacity: .92;
+}
+.pb-page-traffic .pb-hist-bar-up {
+  background: var(--chart-up);
+  opacity: .92;
+}
+.pb-page-traffic .pb-hist-col:hover .pb-hist-bar {
+  opacity: 1;
+}
+.pb-page-traffic .pb-hist-axis {
+  display: grid;
+  align-items: center;
+  height: 16px;
+  margin-top: 4px;
+}
+.pb-page-traffic .pb-hist-tick {
+  min-width: 0;
+  overflow: visible;
+  color: var(--muted);
+  font: 9.5px/16px var(--digits);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pb-page-traffic .pb-hist-tick.is-start {
+  text-align: left;
+}
+.pb-page-traffic .pb-hist-tick.is-center {
+  text-align: center;
+}
+.pb-page-traffic .pb-hist-tick.is-end {
+  text-align: right;
+}
+
+/* summary strip */
+.pb-page-traffic .pb-kv-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.pb-page-traffic .pb-kv-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--track);
+}
+.pb-page-traffic .pb-kv-row small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.45;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pb-page-traffic .pb-kv-row strong {
+  overflow: hidden;
+  color: var(--ink);
+  font: 600 12px/1.45 var(--title);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pb-page-traffic .pb-kv-row.pb-hist-summary {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* loading / empty state within the history card */
+.pb-page-traffic .pb-hist-skeleton {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
+  min-height: 210px;
+  padding: 14px 4px 6px;
+  opacity: .7;
+}
+.pb-page-traffic .pb-hist-skeleton i {
+  flex: 1;
+  min-height: 8px;
+  border-radius: 5px 5px 2px 2px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--main) 30%, transparent), color-mix(in srgb, var(--main) 6%, transparent));
+  animation: pb-hist-pulse 1.5s ease-in-out infinite;
+}
+.pb-page-traffic .pb-hist-skeleton i:nth-child(3n) {
+  height: 42%;
+}
+.pb-page-traffic .pb-hist-skeleton i:nth-child(3n + 1) {
+  height: 68%;
+}
+.pb-page-traffic .pb-hist-skeleton i:nth-child(3n + 2) {
+  height: 31%;
+}
+@keyframes pb-hist-pulse {
+  0%, 100% { opacity: .45; }
+  50% { opacity: 1; }
+}
+.pb-page-traffic .pb-hist-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 210px;
+}
+
+/* ───────────────────────────── logs page ───────────────────────────── */
+
+.pb-page-logs .pb-logs-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+.pb-page-logs .pb-logs-layout > .pb-card {
+  min-width: 0;
+  height: 100%;
+}
+/* Side card stretches to the main log card so both bottoms line up. */
+.pb-page-logs .pb-logs-side {
+  display: flex;
+  flex-direction: column;
+}
+.pb-page-logs .pb-logs-side > .pb-card-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.pb-page-logs .pb-logs-side .pb-logs-side-note { margin-top: auto; }
+
+/* search + level filter sit in a full-width row above the terminal */
+.pb-page-logs .pb-log-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+  margin-bottom: 10px;
+}
+.pb-page-logs .pb-log-search {
+  flex: 1 1 220px;
+  min-width: 180px;
+  max-width: 340px;
+  height: 34px;
+}
+.pb-page-logs .pb-log-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.pb-page-logs .pb-log-levels {
+  flex: 0 0 auto;
+}
+.pb-page-logs .pb-log-levels button {
+  padding: 5px 10px;
+}
+.pb-page-logs .pb-log-count {
+  margin-left: auto;
+  color: var(--muted);
+  font: 500 10.5px var(--digits);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pb-page-logs .pb-log-count b {
+  display: inline;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* terminal viewer */
+.pb-page-logs .pb-log-view-wrap {
+  position: relative;
+  min-width: 0;
+}
+.pb-page-logs .pb-log-box {
+  height: clamp(240px, 46vh, 520px);
+  max-height: 520px;
+  min-height: 240px;
+  overflow: auto;
+  padding: 11px 12px;
+  border: 1px solid #ffffff12;
+  border-radius: 14px;
+  background: #0b1424;
+  box-shadow: inset 0 2px 12px #0004;
+  outline: none;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #334260 transparent;
+}
+body.c .pb-page-logs .pb-log-box {
+  border-color: #ffffff14;
+  background: #201f26;
+}
+.pb-page-logs .pb-log-box:focus-visible {
+  outline: 2px solid var(--main);
+  outline-offset: 2px;
+}
+.pb-page-logs .pb-log-box::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+.pb-page-logs .pb-log-box::-webkit-scrollbar-track {
+  background: transparent;
+}
+.pb-page-logs .pb-log-box::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: #334260;
+  background-clip: padding-box;
+}
+.pb-page-logs .pb-log-box::-webkit-scrollbar-thumb:hover {
+  border: 2px solid transparent;
+  background: #4a5d86;
+  background-clip: padding-box;
+}
+body.c .pb-page-logs .pb-log-box::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  background: #4b4854;
+  background-clip: padding-box;
+}
+
+.pb-page-logs .pb-log-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 1.5px 4px;
+  border-radius: 4px;
+  font: 11px/1.68 var(--digits);
+}
+.pb-page-logs .pb-log-line:hover {
+  background: #ffffff08;
+}
+.pb-page-logs .pb-log-no {
+  flex: 0 0 30px;
+  padding-top: 2px;
+  color: #566784;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+.pb-page-logs .pb-log-text {
+  flex: 1;
+  min-width: 0;
+  color: #c5d4ed;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.pb-page-logs .pb-log-error .pb-log-text {
+  color: #ff9b9b;
+}
+.pb-page-logs .pb-log-warn .pb-log-text {
+  color: #ffd18a;
+}
+.pb-page-logs .pb-log-info .pb-log-text {
+  color: #dbeeff;
+}
+.pb-page-logs .pb-log-debug .pb-log-text {
+  color: #8293b1;
+}
+.pb-page-logs .pb-log-hit {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: #ffd45c;
+  color: #1c1608;
+  box-shadow: 0 0 0 1px #ffd45c;
+}
+
+/* filtered-to-zero state (inside the terminal) */
+.pb-page-logs .pb-log-nomatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  overflow: hidden;
+  padding: 24px 18px;
+  color: #c5d4ed;
+  text-align: center;
+}
+.pb-page-logs .pb-log-nomatch-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 3px;
+  border-radius: 15px;
+  background: #ffffff0d;
+  color: #8fa4c4;
+}
+.pb-page-logs .pb-log-nomatch strong {
+  color: #e7efff;
+  font: 600 13px var(--title);
+}
+.pb-page-logs .pb-log-nomatch p {
+  max-width: 340px;
+  margin: 0;
+  color: #8fa4c4;
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+.pb-page-logs .pb-log-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  margin-top: 8px;
+  padding: 0 12px;
+  border: 1px solid #ffffff1f;
+  border-radius: 9px;
+  background: #ffffff12;
+  color: #e7efff;
+  font-size: 11px;
+  font-weight: 600;
+}
+.pb-page-logs .pb-log-clear:hover {
+  background: #ffffff1e;
+  color: #fff;
+}
+
+/* jump back to live output */
+.pb-page-logs .pb-log-jump {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid #ffffff2b;
+  border-radius: 999px;
+  background: #1a2742;
+  color: #e7efff;
+  font-size: 10.5px;
+  font-weight: 600;
+  box-shadow: 0 8px 22px #00000059;
+  backdrop-filter: blur(8px);
+}
+.pb-page-logs .pb-log-jump:hover {
+  background: #26395d;
+  color: #fff;
+}
+body.c .pb-page-logs .pb-log-jump {
+  background: #36323d;
+}
+body.c .pb-page-logs .pb-log-jump:hover {
+  background: #47424f;
+}
+
+/* loading skeleton */
+.pb-page-logs .pb-log-skeleton {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  overflow: hidden;
+}
+.pb-page-logs .pb-log-skel-line {
+  display: block;
+  flex: 0 0 auto;
+  height: 9px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #ffffff0b 0%, #ffffff1f 45%, #ffffff0b 100%);
+  background-size: 220% 100%;
+  animation: pb-log-shimmer 1.5s linear infinite;
+}
+@keyframes pb-log-shimmer {
+  from { background-position: 220% 0; }
+  to { background-position: -220% 0; }
+}
+
+/* stale-data banner when a refresh fails but older lines are still on screen */
+.pb-page-logs .pb-log-error-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 9px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--bad) 34%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.pb-page-logs .pb-log-error-banner > .icon {
+  flex: 0 0 auto;
+  color: var(--bad);
+}
+.pb-page-logs .pb-log-error-banner > span {
+  flex: 1;
+  min-width: 160px;
+  word-break: break-word;
+}
+.pb-page-logs .pb-log-error-banner strong {
+  display: inline;
+  margin-right: 4px;
+  font-weight: 600;
+}
+.pb-page-logs .pb-log-retry {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--bad) 36%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+  color: var(--bad);
+  font-size: 11px;
+  font-weight: 600;
+}
+.pb-page-logs .pb-log-retry:hover {
+  background: color-mix(in srgb, var(--bad) 18%, transparent);
+}
+.pb-page-logs .pb-log-retry[disabled] {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+/* meta line under the viewer */
+.pb-page-logs .pb-log-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+.pb-page-logs .pb-log-foot b {
+  display: inline;
+  color: var(--ink);
+  font: 600 10.5px var(--digits);
+}
+.pb-page-logs .pb-log-foot-sep {
+  opacity: .45;
+}
+.pb-page-logs .pb-log-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+.pb-page-logs .pb-log-foot-actions .pb-inline-link {
+  padding: 0 1px;
+  background: transparent;
+  color: var(--main);
+  font-size: 10.5px;
+}
+.pb-page-logs .pb-log-foot-actions .pb-inline-link[disabled] {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+/* compact native activity panel */
+.pb-page-logs .pb-activity-list {
+  display: flex;
+  flex-direction: column;
+}
+.pb-page-logs .pb-activity-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.pb-page-logs .pb-activity-row:last-child {
+  border-bottom: 0;
+}
+.pb-page-logs .pb-activity-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--main);
+}
+.pb-page-logs .pb-activity-connect .pb-activity-dot {
+  background: var(--ok);
+}
+.pb-page-logs .pb-activity-error .pb-activity-dot {
+  background: var(--bad);
+}
+.pb-page-logs .pb-activity-disconnect .pb-activity-dot {
+  background: var(--muted);
+}
+.pb-page-logs .pb-activity-time {
+  flex: 0 0 54px;
+  padding-top: 3px;
+  color: var(--muted);
+  font: 10.5px var(--digits);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pb-page-logs .pb-activity-row > .pb-badge {
+  margin-top: 2px;
+}
+.pb-page-logs .pb-activity-text {
+  flex: 1;
+  min-width: 0;
+  padding-top: 1px;
+  color: var(--ink);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.pb-page-logs .pb-logs-side-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.65;
+}
+.pb-page-logs .pb-logs-side-note .icon {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--main);
+}
+.pb-page-logs .pb-logs-side-note span {
+  min-width: 0;
+}
+
+/* ───────────────────────────── responsive ───────────────────────────── */
+
+@media (max-width: 1020px) {
+  .pb-page-traffic .pb-traffic-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .pb-page-logs .pb-logs-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .pb-page-traffic .pb-hist-bars {
+    height: 104px;
+  }
+  .pb-page-traffic .pb-kv-row.pb-hist-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pb-page-traffic .pb-live-speeds {
+    gap: 12px 22px;
+  }
+  .pb-page-logs .pb-log-toolbar {
+    width: 100%;
+  }
+  .pb-page-logs .pb-log-search {
+    flex: 1 1 100%;
+    max-width: none;
+    min-width: 0;
+  }
+  .pb-page-logs .pb-log-levels {
+    flex-wrap: wrap;
+  }
+  .pb-page-logs .pb-log-count {
+    margin-left: 0;
+  }
+  .pb-page-logs .pb-log-box {
+    height: clamp(240px, 42vh, 420px);
+    min-height: 220px;
+  }
+  .pb-page-logs .pb-log-line {
+    gap: 7px;
+    font-size: 10.5px;
+  }
+  .pb-page-logs .pb-log-no {
+    flex-basis: 24px;
+  }
+  .pb-page-logs .pb-log-foot-actions {
+    flex: 1 1 100%;
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 520px) {
+  .pb-page-traffic .pb-live-speeds {
+    gap: 10px 18px;
+  }
+  .pb-page-traffic .pb-live-speeds .speed b {
+    font-size: 24px;
+  }
+  .pb-page-logs .pb-activity-time {
+    flex-basis: 48px;
+  }
+  .pb-page-logs .pb-log-jump {
+    right: 10px;
+    bottom: 10px;
+  }
+}

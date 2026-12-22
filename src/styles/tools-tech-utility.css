@@ -1,0 +1,1751 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   PBox 网络工具 · DNS 泄漏检测 / 证书检测 — NOC 仪表台细化样式
+   ───────────────────────────────────────────────────────────────────────────
+   仅服务 UtilityTabs.tsx（DnsLeakTab / CertTab）。共享舞台（.pb-tools-stage）
+   与原子样式在 tools-tech.css；旧 pages-tools.css 在本文件之后载入，
+   因此覆盖既有规则的选择器统一带 .pb-tools-page 作用域，保证优先级。
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── 舞台两列比例（旧文件后载入，需带作用域并在 900 断点重新单列）──────────── */
+.pb-tools-page .pb-tools-tab-dnsleak .pb-tools-stage-body {
+  grid-template-columns: minmax(0, 1.04fr) minmax(286px, 0.82fr);
+  align-items: center;
+}
+.pb-tools-page .pb-tools-tab-cert .pb-tools-stage-body {
+  grid-template-columns: minmax(0, 1.04fr) minmax(300px, 0.66fr);
+  align-items: center;
+}
+.pb-tools-page .pb-tools-tab-dnsleak .pb-tools-stage-body > .pb-dns-metrics,
+.pb-tools-page .pb-tools-tab-cert .pb-tools-stage-body > .pb-cert-metrics {
+  grid-column: 1 / -1;
+}
+@media (max-width: 900px) {
+  .pb-tools-page .pb-tools-tab-dnsleak .pb-tools-stage-body,
+  .pb-tools-page .pb-tools-tab-cert .pb-tools-stage-body {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+  }
+}
+
+/* ── 舞台左侧公共块 ───────────────────────────────────────────────────────── */
+.pb-tools-page .pb-dns-hero-main,
+.pb-tools-page .pb-cert-hero-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.pb-tools-page .pb-dns-hero-status,
+.pb-tools-page .pb-cert-hero-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+  min-width: 0;
+}
+.pb-tools-page .pb-dns-hero-status .pb-tools-stage-kicker-label,
+.pb-tools-page .pb-cert-hero-status .pb-tools-stage-kicker-label {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+}
+.pb-tools-page .pb-dns-hero-readout,
+.pb-tools-page .pb-cert-hero-readout {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  margin: 1px 0 0;
+}
+.pb-tools-page .pb-dns-readout.is-word > b,
+.pb-tools-page .pb-cert-readout.is-word > b {
+  font-size: clamp(30px, 3.1vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -1.4px;
+  padding-bottom: 2px;
+  white-space: nowrap;
+}
+.pb-tools-page .pb-cert-readout.is-word > b {
+  font-size: clamp(27px, 2.9vw, 38px);
+  letter-spacing: -1.2px;
+}
+.pb-tools-page .pb-dns-readout.is-running > b,
+.pb-tools-page .pb-cert-readout.is-running > b {
+  animation: pb-util-readout-pulse 1.5s ease-in-out infinite;
+}
+@keyframes pb-util-readout-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.pb-tools-page .pb-dns-hero-sub,
+.pb-tools-page .pb-cert-hero-sub {
+  margin: 0;
+  max-width: 54ch;
+  font-size: 11px;
+  line-height: 1.65;
+  color: var(--stage-muted);
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-dns-hero-actions {
+  margin-top: 3px;
+  gap: 7px 11px;
+  align-items: center;
+}
+.pb-tools-page .pb-dns-hero-hint {
+  max-width: 34ch;
+  font-size: 9.5px;
+  line-height: 1.55;
+  color: var(--stage-faint);
+}
+.pb-tools-page .pb-cert-hero-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 1px;
+  min-width: 0;
+}
+.pb-tools-page .pb-cert-hero-tags .pb-tools-stage-tag {
+  font-size: 9px;
+  line-height: 1.6;
+}
+.pb-tools-page .pb-cert-hero-warning {
+  width: 100%;
+  max-width: 520px;
+  margin-top: 3px;
+  font-size: 10px;
+  align-items: flex-start;
+}
+
+/* 舞台内加载扫描条 */
+.pb-tools-page .pb-dns-scan {
+  position: relative;
+  width: 100%;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: #ffffff12;
+  overflow: hidden;
+}
+.pb-tools-page .pb-dns-scan > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 36%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--tt-accent), var(--tt-accent-2), transparent);
+  animation: pb-util-scan 1.35s ease-in-out infinite;
+}
+@keyframes pb-util-scan {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(330%); }
+}
+
+/* 舞台指标：四等分 + 等高 + 值可换行（DNS / Cert 共用） */
+.pb-tools-page .pb-dns-metrics,
+.pb-tools-page .pb-cert-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 7px;
+  min-width: 0;
+  margin-top: 2px;
+}
+.pb-tools-page .pb-dns-metrics .pb-tools-stage-metric,
+.pb-tools-page .pb-cert-metrics .pb-tools-stage-metric {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  padding: 9px 10px 8px;
+}
+.pb-tools-page .pb-dns-metrics .pb-tools-stage-metric > small,
+.pb-tools-page .pb-cert-metrics .pb-tools-stage-metric > small {
+  font-size: 9px;
+  gap: 4px;
+}
+.pb-tools-page .pb-dns-metrics .pb-tools-stage-metric > strong,
+.pb-tools-page .pb-cert-metrics .pb-tools-stage-metric > strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 1.32;
+  letter-spacing: -0.3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.pb-tools-page .pb-dns-metrics .pb-tools-stage-metric > strong.is-text,
+.pb-tools-page .pb-cert-metrics .pb-tools-stage-metric > strong.is-text {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-dns-metrics .pb-tools-stage-metric > strong.is-placeholder,
+.pb-tools-page .pb-cert-metrics .pb-tools-stage-metric > strong.is-placeholder {
+  color: var(--stage-faint);
+  font-weight: 500;
+}
+.pb-tools-page .pb-cert-metrics .pb-tools-stage-metric > strong.is-ok { color: var(--stage-green); }
+.pb-tools-page .pb-cert-metrics .pb-tools-stage-metric > strong.is-danger { color: var(--stage-red); }
+.pb-tools-page .pb-dns-metrics .pb-tools-stage-metric > span,
+.pb-tools-page .pb-cert-metrics .pb-tools-stage-metric > span {
+  margin-top: auto;
+  padding-top: 3px;
+  font-size: 8.5px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+/* 舞台 pill 小尺寸适配 */
+.pb-tools-page .pb-tools-stage .pb-tools-stage-pill {
+  padding: 3px 9px;
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   DNS 泄漏检测 — 解析链路仪器
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pb-tools-page .pb-dns-instrument {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px 9px;
+  border-radius: 14px;
+  border: 1px solid #ffffff1c;
+  background: linear-gradient(160deg, #ffffff12 0%, #ffffff07 58%, #ffffff04 100%);
+  box-shadow: inset 0 1px 0 #ffffff16, 0 14px 30px -22px #000c;
+}
+.pb-tools-page .pb-dns-instrument-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.pb-tools-page .pb-dns-instrument-meta {
+  flex: 0 0 auto;
+  font: 600 8.5px/1.4 var(--digits);
+  letter-spacing: 0.04em;
+  color: var(--stage-faint);
+  white-space: nowrap;
+}
+.pb-tools-page .pb-dns-chain {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.pb-tools-page .pb-dns-node {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 3px 6px;
+  border-radius: 10px;
+  border: 1px solid #ffffff14;
+  background: #ffffff08;
+  text-align: center;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.pb-tools-page .pb-dns-node-icon {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  color: var(--tt-accent);
+  background: color-mix(in srgb, var(--tt-accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tt-accent) 30%, transparent);
+}
+.pb-tools-page .pb-dns-node strong {
+  max-width: 100%;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--stage-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pb-tools-page .pb-dns-node small {
+  max-width: 100%;
+  font-size: 8.5px;
+  line-height: 1.35;
+  color: var(--stage-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pb-tools-page .pb-dns-node.is-core {
+  border-color: color-mix(in srgb, var(--tt-accent) 32%, transparent);
+  background: color-mix(in srgb, var(--tt-accent) 7%, #ffffff05);
+}
+.pb-tools-page .pb-dns-node.is-resolver.is-alert {
+  border-color: color-mix(in srgb, var(--stage-red) 46%, transparent);
+  background: color-mix(in srgb, var(--stage-red) 10%, transparent);
+}
+.pb-tools-page .pb-dns-node.is-resolver.is-alert .pb-dns-node-icon {
+  color: var(--stage-red);
+  background: color-mix(in srgb, var(--stage-red) 14%, transparent);
+  border-color: color-mix(in srgb, var(--stage-red) 34%, transparent);
+}
+.pb-tools-page .pb-dns-node.is-resolver.is-safe {
+  border-color: color-mix(in srgb, var(--stage-green) 38%, transparent);
+  background: color-mix(in srgb, var(--stage-green) 8%, transparent);
+}
+.pb-tools-page .pb-dns-node.is-resolver.is-safe .pb-dns-node-icon {
+  color: var(--stage-green);
+  background: color-mix(in srgb, var(--stage-green) 14%, transparent);
+  border-color: color-mix(in srgb, var(--stage-green) 32%, transparent);
+}
+
+.pb-tools-page .pb-dns-link {
+  position: relative;
+  flex: 0 0 18px;
+  align-self: center;
+  height: 10px;
+}
+.pb-tools-page .pb-dns-link::before {
+  content: '';
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  top: 50%;
+  height: 1px;
+  background: repeating-linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--tt-accent) 52%, transparent) 0 3px,
+    transparent 3px 6px
+  );
+}
+.pb-tools-page .pb-dns-link > i {
+  position: absolute;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 50%;
+  background: var(--tt-accent);
+  box-shadow: 0 0 7px var(--tt-accent);
+  opacity: 0;
+}
+.pb-tools-page .pb-dns-link > i:nth-child(1) { left: 8%; }
+.pb-tools-page .pb-dns-link > i:nth-child(2) { left: 40%; }
+.pb-tools-page .pb-dns-link > i:nth-child(3) { left: 72%; }
+.pb-tools-page .pb-dns-instrument.is-running .pb-dns-link > i {
+  opacity: 1;
+  animation: pb-dns-flow 1.25s linear infinite;
+}
+.pb-tools-page .pb-dns-instrument.is-running .pb-dns-link > i:nth-child(2) { animation-delay: 0.26s; }
+.pb-tools-page .pb-dns-instrument.is-running .pb-dns-link > i:nth-child(3) { animation-delay: 0.52s; }
+@keyframes pb-dns-flow {
+  0% { transform: translateX(0); opacity: 0; }
+  22% { opacity: 1; }
+  78% { opacity: 1; }
+  100% { transform: translateX(11px); opacity: 0; }
+}
+
+.pb-tools-page .pb-dns-resolvers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.pb-tools-page .pb-dns-resolver {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 25px;
+  padding: 3px 7px;
+  border-radius: 8px;
+  border: 1px solid #ffffff0d;
+  background: #ffffff07;
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: var(--stage-muted);
+}
+.pb-tools-page .pb-dns-resolver-dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--stage-green);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--stage-green) 13%, transparent);
+}
+.pb-tools-page .pb-dns-resolver.is-china .pb-dns-resolver-dot {
+  background: var(--stage-amber);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--stage-amber) 14%, transparent);
+}
+.pb-tools-page .pb-dns-resolver code {
+  flex: 0 0 auto;
+  font: 600 9.5px/1.5 var(--digits);
+  color: var(--stage-ink);
+}
+.pb-tools-page .pb-dns-resolver-geo {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pb-tools-page .pb-dns-resolver em {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid #ffffff1f;
+  font-style: normal;
+  font-size: 8px;
+  font-weight: 650;
+  line-height: 1.55;
+  letter-spacing: 0.03em;
+  color: var(--stage-muted);
+  white-space: nowrap;
+}
+.pb-tools-page .pb-dns-resolver.is-china em {
+  color: var(--stage-amber);
+  border-color: color-mix(in srgb, var(--stage-amber) 36%, transparent);
+}
+.pb-tools-page .pb-dns-resolver.is-note {
+  color: var(--stage-faint);
+  white-space: normal;
+}
+.pb-tools-page .pb-dns-resolver.is-note .pb-dns-resolver-dot {
+  background: var(--stage-faint);
+  box-shadow: none;
+}
+.pb-tools-page .pb-dns-resolver.is-more {
+  color: var(--stage-faint);
+}
+.pb-tools-page .pb-dns-resolver.is-ghost {
+  gap: 8px;
+  border-style: dashed;
+  border-color: #ffffff12;
+  background: #ffffff04;
+}
+.pb-tools-page .pb-dns-resolver.is-ghost .pb-dns-resolver-dot {
+  background: var(--stage-faint);
+  box-shadow: none;
+  opacity: 0.7;
+}
+.pb-tools-page .pb-dns-ghost-line {
+  height: 6px;
+  flex: 1 1 auto;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ffffff14, #ffffff07);
+}
+.pb-tools-page .pb-dns-ghost-line.is-short {
+  flex: 0 0 26%;
+}
+.pb-tools-page .pb-dns-instrument.is-running .pb-dns-ghost-line {
+  animation: pb-util-ghost 1.2s ease-in-out infinite;
+}
+@keyframes pb-util-ghost {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   DNS 泄漏检测 — 下方流程卡 / 步骤 / 状态
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pb-tools-page .pb-dns-flow-card {
+  padding: 15px 18px 16px;
+}
+.pb-tools-page .pb-dns-flow-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+.pb-tools-page .pb-dns-flow-head-main { min-width: 0; }
+.pb-tools-page .pb-dns-flow-head h3 {
+  margin: 2px 0 0;
+  font: 600 14px/1.4 var(--title);
+  letter-spacing: -0.15px;
+  color: var(--ink);
+}
+.pb-tools-page .pb-dns-flow-head p {
+  margin: 2px 0 0;
+  max-width: 72ch;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+.pb-tools-page .pb-dns-flow-meta {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--track) 72%, transparent);
+  color: var(--muted);
+  font: 600 9.5px/1.5 var(--digits);
+  white-space: nowrap;
+}
+
+.pb-tools-page .pb-tools-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.pb-tools-page .pb-tools-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: start;
+  gap: 2px 9px;
+  height: 100%;
+  min-width: 0;
+  min-height: 78px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--main) 5%, transparent), transparent 58%),
+    color-mix(in srgb, var(--track) 66%, transparent);
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+.pb-tools-page .pb-tools-step.is-done {
+  border-color: color-mix(in srgb, var(--main) 26%, var(--line));
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--main) 8%, transparent), transparent 60%),
+    color-mix(in srgb, var(--track) 72%, transparent);
+}
+.pb-tools-page .pb-tools-step.is-active {
+  border-color: color-mix(in srgb, var(--main) 38%, var(--line));
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--main) 12%, transparent), transparent 62%),
+    color-mix(in srgb, var(--track) 74%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--main) 7%, transparent);
+}
+.pb-tools-page .pb-tools-step-no {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  width: auto;
+  height: auto;
+  display: inline-block;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 650 9px/1.4 var(--digits);
+  letter-spacing: 0.12em;
+  opacity: 0.7;
+}
+.pb-tools-page .pb-tools-step-icon {
+  grid-column: 1;
+  grid-row: 1;
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--panel) 52%, var(--track));
+  border: 1px solid var(--line);
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+.pb-tools-page .pb-tools-step.is-done .pb-tools-step-icon {
+  color: var(--main);
+  background: color-mix(in srgb, var(--main) 11%, var(--panel));
+  border-color: color-mix(in srgb, var(--main) 26%, var(--line));
+}
+.pb-tools-page .pb-tools-step.is-active .pb-tools-step-icon {
+  color: var(--main);
+  background: color-mix(in srgb, var(--main) 14%, var(--panel));
+  border-color: color-mix(in srgb, var(--main) 36%, var(--line));
+}
+.pb-tools-page .pb-tools-step-body {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-right: 24px;
+}
+.pb-tools-page .pb-tools-step-body strong {
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.pb-tools-page .pb-tools-step-body small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-dns-step-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font: 600 8.5px/1.5 var(--digits);
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  opacity: 0.85;
+}
+.pb-tools-page .pb-dns-step-flag::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.7;
+}
+.pb-tools-page .pb-tools-step.is-done .pb-dns-step-flag { color: var(--main); opacity: 1; }
+.pb-tools-page .pb-tools-step.is-active .pb-dns-step-flag { color: var(--main); opacity: 1; }
+.pb-tools-page .pb-tools-step.is-active .pb-dns-step-flag::before {
+  animation: pb-util-flag-pulse 1.2s ease-in-out infinite;
+}
+@keyframes pb-util-flag-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.7); }
+}
+.pb-tools-page .pb-dns-flow-card > .pb-tools-note { margin-top: 11px; }
+
+/* 警示 / 错误 / 加载 / 空态 */
+.pb-tools-page .pb-tools-tab-dnsleak > .pb-tools-alert,
+.pb-tools-page .pb-tools-tab-dnsleak > .pb-tools-loading,
+.pb-tools-page .pb-tools-tab-cert > .pb-tools-alert {
+  margin-top: 0;
+}
+.pb-tools-page .pb-dns-loading {
+  position: relative;
+  padding: 13px 18px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+.pb-tools-page .pb-dns-loading-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+.pb-tools-page .pb-dns-loading-spinner { display: inline-flex; margin-top: 2px; flex: 0 0 auto; }
+.pb-tools-page .pb-dns-loading-main > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pb-tools-page .pb-dns-loading-main strong {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.pb-tools-page .pb-dns-loading-main small {
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-dns-loading .pb-dns-scan { background: color-mix(in srgb, var(--line) 62%, transparent); }
+.pb-tools-page .pb-dns-loading .pb-dns-scan > i {
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--main) 55%, transparent), var(--main), var(--pb-good), transparent);
+}
+.pb-tools-page .pb-dns-loading-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.pb-tools-page .pb-dns-loading-steps > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--track);
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.pb-tools-page .pb-dns-loading-steps > span::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+}
+.pb-tools-page .pb-dns-loading-steps > .is-on {
+  color: var(--main);
+  border-color: color-mix(in srgb, var(--main) 28%, var(--line));
+  background: color-mix(in srgb, var(--main) 7%, var(--track));
+}
+.pb-tools-page .pb-dns-loading-steps > .is-on::before { opacity: 1; }
+
+.pb-tools-page .pb-dns-idle {
+  position: relative;
+  padding: 13px 16px;
+  border-radius: 15px;
+  border: 1px dashed color-mix(in srgb, var(--main) 24%, var(--line));
+  background:
+    linear-gradient(120deg, color-mix(in srgb, var(--main) 5%, transparent), transparent 55%),
+    color-mix(in srgb, var(--pb-card-bg) 40%, transparent);
+}
+.pb-tools-page .pb-dns-idle .pb-tools-idle-icon {
+  color: var(--main);
+  background: color-mix(in srgb, var(--main) 8%, var(--track));
+  border-color: color-mix(in srgb, var(--main) 18%, var(--line));
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   DNS 泄漏检测 — 结果卡
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pb-tools-page .pb-tools-tab-dnsleak .pb-tools-dnsleak-result {
+  padding: 15px 18px 17px;
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-leak-banner {
+  position: relative;
+  align-items: center;
+  gap: 10px 13px;
+  padding: 12px 14px;
+  border-radius: 15px;
+  overflow: hidden;
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-leak-banner-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-leak-banner-body { flex: 1 1 260px; gap: 1px; }
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-leak-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 650 8.5px/1.4 var(--digits);
+  letter-spacing: 0.15em;
+  color: var(--muted);
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-leak-kicker::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.8;
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-leak-banner-body h3 {
+  font: 600 18px/1.35 var(--title);
+  letter-spacing: -0.25px;
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-leak-stamp {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 34%, transparent);
+  font: 500 9px/1.5 var(--digits);
+  color: var(--muted);
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-leak-details {
+  margin: 9px 2px 0;
+  font-size: 11px;
+  line-height: 1.68;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* 结果内对称 tile 网格 */
+.pb-tools-page .pb-dns-result-tiles {
+  display: grid;
+  grid-auto-rows: 1fr;
+  gap: 6px;
+  margin-top: 10px;
+  min-width: 0;
+}
+.pb-tools-page .pb-dns-result-tiles.is-quad { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pb-tools-page .pb-dns-result-tiles.is-triple { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 6px; }
+.pb-tools-page .pb-dns-tile {
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--panel) 42%, var(--track)) 0%,
+    color-mix(in srgb, var(--track) 72%, transparent) 100%
+  );
+}
+.pb-tools-page .pb-dns-tile > small {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+.pb-tools-page .pb-dns-tile > small .icon { flex: 0 0 auto; color: var(--main); opacity: 0.86; }
+.pb-tools-page .pb-dns-tile > code {
+  display: block;
+  color: var(--ink);
+  font: 600 11px/1.5 var(--digits);
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+.pb-tools-page .pb-dns-tile > code em {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.pb-tools-page .pb-dns-tile > code.is-empty { color: var(--muted); }
+.pb-tools-page .pb-dns-tile > span:last-child {
+  margin-top: auto;
+  padding-top: 1px;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-list-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 7px 14px;
+  flex-wrap: wrap;
+  margin: 14px 1px 8px;
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-list-head h4 {
+  margin: 2px 0 0;
+  font: 600 13px/1.4 var(--title);
+  color: var(--ink);
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-list-head p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.55;
+}
+.pb-tools-page .pb-dns-list-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--track);
+  color: var(--muted);
+  font: 600 9.5px/1.5 var(--digits);
+  white-space: nowrap;
+}
+.pb-tools-page .pb-dns-list-badge > i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: 0 0 auto;
+}
+.pb-tools-page .pb-dns-list-badge.is-china {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 30%, var(--line));
+  background: color-mix(in srgb, var(--warn) 7%, var(--track));
+}
+.pb-tools-page .pb-dns-list-badge.is-ok {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 28%, var(--line));
+  background: color-mix(in srgb, var(--ok) 7%, var(--track));
+}
+
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 6px;
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-server {
+  height: 100%;
+  min-height: 54px;
+  padding: 9px 11px;
+  gap: 9px;
+  border-radius: 12px;
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--panel) 40%, var(--track)) 0%,
+    color-mix(in srgb, var(--track) 72%, transparent) 100%
+  );
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-server.is-china {
+  border-color: color-mix(in srgb, var(--warn) 28%, var(--line));
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--warn) 8%, var(--panel)) 0%,
+    color-mix(in srgb, var(--warn) 5%, var(--track)) 100%
+  );
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-server-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel) 54%, var(--track));
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-server-main { gap: 2px; }
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-server-main code {
+  font: 600 11.5px/1.45 var(--digits);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-server-main small {
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-server > .pb-badge { flex: 0 0 auto; }
+
+.pb-tools-page .pb-dns-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  border: 1px dashed var(--line);
+  background: var(--track);
+  min-width: 0;
+}
+.pb-tools-page .pb-dns-empty-icon {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.pb-tools-page .pb-dns-empty > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pb-tools-page .pb-dns-empty strong {
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.pb-tools-page .pb-dns-empty small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   证书检测 — 有效期弧仪器
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pb-tools-page .pb-cert-instrument {
+  --ring-c: var(--tt-accent);
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 164px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 13px;
+  row-gap: 5px;
+  padding: 10px 12px 10px;
+  border-radius: 14px;
+  border: 1px solid #ffffff1c;
+  background: linear-gradient(160deg, #ffffff12 0%, #ffffff07 58%, #ffffff04 100%);
+  box-shadow: inset 0 1px 0 #ffffff16, 0 14px 30px -22px #000c;
+}
+.pb-tools-page .pb-cert-instrument.is-good { --ring-c: var(--stage-green); }
+.pb-tools-page .pb-cert-instrument.is-warn,
+.pb-tools-page .pb-cert-instrument.is-unauthorized,
+.pb-tools-page .pb-cert-instrument.is-unknown { --ring-c: var(--stage-amber); }
+.pb-tools-page .pb-cert-instrument.is-bad,
+.pb-tools-page .pb-cert-instrument.is-error { --ring-c: var(--stage-red); }
+.pb-tools-page .pb-cert-instrument-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.pb-tools-page .pb-cert-instrument-meta {
+  flex: 0 0 auto;
+  font: 600 8.5px/1.4 var(--digits);
+  letter-spacing: 0.04em;
+  color: var(--stage-faint);
+  white-space: nowrap;
+}
+.pb-tools-page .pb-cert-ring-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 164px;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  justify-self: center;
+}
+.pb-tools-page .pb-cert-ring-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.pb-tools-page .pb-cert-ring-ticks {
+  fill: none;
+  stroke: #ffffff1f;
+  stroke-width: 1;
+  stroke-dasharray: 1 9.3;
+  transform-origin: 100px 100px;
+}
+.pb-tools-page .pb-cert-instrument.is-loading .pb-cert-ring-ticks {
+  animation: pb-tt-sweep 9s linear infinite;
+}
+.pb-tools-page .pb-cert-ring-track {
+  fill: none;
+  stroke: #ffffff16;
+  stroke-width: 8;
+}
+.pb-tools-page .pb-cert-ring-progress {
+  fill: none;
+  stroke: var(--ring-c);
+  stroke-width: 8;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--ring-c) 55%, transparent));
+  transition: stroke-dashoffset 0.45s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.25s ease;
+}
+.pb-tools-page .pb-cert-ring-mark {
+  fill: var(--ring-c);
+  opacity: 0.9;
+}
+.pb-tools-page .pb-cert-ring-center {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  min-width: 0;
+  text-align: center;
+  color: var(--stage-ink);
+}
+.pb-tools-page .pb-cert-ring-cap,
+.pb-tools-page .pb-cert-ring-unit {
+  font-size: 8.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  color: var(--stage-muted);
+}
+.pb-tools-page .pb-cert-ring-center > strong {
+  font: 700 clamp(30px, 3.2vw, 38px)/1 var(--digits);
+  letter-spacing: -1.8px;
+  color: var(--stage-ink);
+  text-shadow: 0 8px 24px color-mix(in srgb, var(--ring-c) 38%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.pb-tools-page .pb-cert-ring-wait {
+  margin-top: 2px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--stage-muted);
+}
+.pb-tools-page .pb-cert-ring-center > .icon { color: var(--ring-c); opacity: 0.9; }
+.pb-tools-page .pb-cert-ring-center > .pb-tools-spinner {
+  width: 18px;
+  height: 18px;
+  border-color: #ffffff30;
+  border-top-color: var(--ring-c);
+}
+.pb-tools-page .pb-cert-ring-shield {
+  position: absolute;
+  left: 50%;
+  bottom: -3px;
+  transform: translateX(-50%);
+  width: 26px;
+  height: 26px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: var(--ring-c);
+  background: color-mix(in srgb, #0a1c38 84%, var(--ring-c) 16%);
+  border: 1px solid color-mix(in srgb, var(--ring-c) 42%, transparent);
+  box-shadow: 0 6px 14px -6px #000c;
+}
+.pb-tools-page .pb-cert-ring-legend { min-width: 0; }
+.pb-tools-page .pb-cert-ring-legend-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 1px;
+  font-size: 9px;
+  line-height: 1.5;
+  color: var(--stage-faint);
+}
+.pb-tools-page .pb-cert-ring-legend-head strong {
+  font: 650 10.5px/1.4 var(--digits);
+  color: var(--ring-c);
+  white-space: nowrap;
+}
+.pb-tools-page .pb-cert-ring-tier {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+  padding: 0 1px;
+}
+.pb-tools-page .pb-cert-ring-tier > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 8.5px;
+  line-height: 1.5;
+  color: var(--stage-faint);
+  white-space: nowrap;
+  opacity: 0.72;
+}
+.pb-tools-page .pb-cert-ring-tier i {
+  width: 4px;
+  height: 4px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pb-tools-page .pb-cert-ring-tier > span.is-good { color: color-mix(in srgb, var(--stage-green) 70%, var(--stage-faint)); }
+.pb-tools-page .pb-cert-ring-tier > span.is-warn { color: color-mix(in srgb, var(--stage-amber) 72%, var(--stage-faint)); }
+.pb-tools-page .pb-cert-ring-tier > span.is-bad { color: color-mix(in srgb, var(--stage-red) 72%, var(--stage-faint)); }
+.pb-tools-page .pb-cert-ring-tier > span.is-on {
+  opacity: 1;
+  font-weight: 600;
+  color: var(--stage-ink);
+}
+.pb-tools-page .pb-cert-ring-tier > span.is-on::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  margin-right: -9px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 25%, transparent);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   证书检测 — 检测目标卡
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pb-tools-page .pb-cert-target-card {
+  padding: 15px 18px 16px;
+}
+.pb-tools-page .pb-cert-target-head { margin-bottom: 11px; }
+.pb-tools-page .pb-cert-target-head .pb-tools-tech-eyebrow { margin-bottom: 2px; }
+.pb-tools-page .pb-cert-target-head h2 {
+  margin: 0;
+  font: 600 14.5px/1.4 var(--title);
+  letter-spacing: -0.15px;
+  color: var(--ink);
+}
+.pb-tools-page .pb-cert-target-head p {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.pb-tools-page .pb-cert-form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(104px, 140px);
+  align-items: start;
+  gap: 9px;
+  min-width: 0;
+}
+.pb-tools-page .pb-cert-form-grid .pb-tools-field { min-width: 0; }
+.pb-tools-page .pb-cert-form-grid .pb-tools-field-head {
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+.pb-tools-page .pb-cert-form-grid .pb-tools-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+}
+.pb-tools-page .pb-cert-form-grid .pb-tools-label-aside {
+  font: 650 8px/1.5 var(--digits);
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  opacity: 0.72;
+}
+.pb-tools-page .pb-cert-form-grid .pb-tools-input {
+  height: 40px;
+  border-radius: 11px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--track) 82%, transparent);
+}
+.pb-tools-page .pb-cert-form-grid .pb-tools-mono-input { font-size: 11.5px; }
+.pb-tools-page .pb-cert-form-grid .pb-tools-field-hint {
+  margin-top: 5px;
+  min-height: 15px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.pb-tools-page .pb-cert-target-card .pb-tools-note { margin-top: 12px; }
+.pb-tools-page .pb-cert-form-foot { margin-top: 13px; }
+.pb-tools-page .pb-cert-form-foot .pb-tools-btn { height: 40px; border-radius: 12px; padding: 0 16px; }
+.pb-tools-page .pb-cert-target-card > .pb-tools-alert { margin-top: 12px; }
+.pb-tools-page .pb-cert-target-card .pb-tools-note-body { font-size: 10.5px; }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   证书检测 — 证书详情卡
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pb-tools-page .pb-cert-detail-card {
+  padding: 15px 18px 17px;
+}
+.pb-tools-page .pb-cert-detail-head { margin-bottom: 11px; }
+.pb-tools-page .pb-cert-detail-head .pb-tools-result-title h3 {
+  font: 600 14.5px/1.4 var(--title);
+  letter-spacing: -0.15px;
+  color: var(--ink);
+}
+.pb-tools-page .pb-cert-detail-head .pb-tools-result-title p {
+  margin-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.pb-tools-page .pb-cert-detail-head .pb-tools-tech-eyebrow { margin-bottom: 2px; }
+.pb-tools-page .pb-cert-result { min-width: 0; }
+.pb-tools-page .pb-cert-result > .pb-tools-note { margin-top: 0; }
+
+/* 摘要 verdict 行 */
+.pb-tools-page .pb-cert-verdict {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 9px 11px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(120deg, color-mix(in srgb, var(--main) 5%, transparent), transparent 58%),
+    color-mix(in srgb, var(--track) 72%, transparent);
+  min-width: 0;
+}
+.pb-tools-page .pb-cert-verdict.is-good {
+  border-color: color-mix(in srgb, var(--ok) 28%, var(--line));
+  background:
+    linear-gradient(120deg, color-mix(in srgb, var(--ok) 9%, transparent), transparent 58%),
+    color-mix(in srgb, var(--track) 72%, transparent);
+}
+.pb-tools-page .pb-cert-verdict.is-warn {
+  border-color: color-mix(in srgb, var(--warn) 30%, var(--line));
+  background:
+    linear-gradient(120deg, color-mix(in srgb, var(--warn) 9%, transparent), transparent 58%),
+    color-mix(in srgb, var(--track) 72%, transparent);
+}
+.pb-tools-page .pb-cert-verdict.is-bad {
+  border-color: color-mix(in srgb, var(--bad) 30%, var(--line));
+  background:
+    linear-gradient(120deg, color-mix(in srgb, var(--bad) 9%, transparent), transparent 58%),
+    color-mix(in srgb, var(--track) 72%, transparent);
+}
+.pb-tools-page .pb-cert-verdict-icon {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--main);
+  background: color-mix(in srgb, var(--main) 10%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--main) 22%, var(--line));
+}
+.pb-tools-page .pb-cert-verdict.is-good .pb-cert-verdict-icon {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 11%, var(--panel));
+  border-color: color-mix(in srgb, var(--ok) 26%, var(--line));
+}
+.pb-tools-page .pb-cert-verdict.is-warn .pb-cert-verdict-icon {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 11%, var(--panel));
+  border-color: color-mix(in srgb, var(--warn) 28%, var(--line));
+}
+.pb-tools-page .pb-cert-verdict.is-bad .pb-cert-verdict-icon {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 11%, var(--panel));
+  border-color: color-mix(in srgb, var(--bad) 28%, var(--line));
+}
+.pb-tools-page .pb-cert-verdict-body {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pb-tools-page .pb-cert-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  color: var(--muted);
+  font: 600 9.5px/1.6 var(--digits);
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-cert-target .icon { flex: 0 0 auto; color: var(--main); }
+.pb-tools-page .pb-cert-verdict-title {
+  color: var(--ink);
+  font: 600 15px/1.4 var(--title);
+  letter-spacing: -0.15px;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-cert-verdict.is-good .pb-cert-verdict-title { color: var(--ok); }
+.pb-tools-page .pb-cert-verdict.is-warn .pb-cert-verdict-title { color: var(--warn); }
+.pb-tools-page .pb-cert-verdict.is-bad .pb-cert-verdict-title { color: var(--bad); }
+.pb-tools-page .pb-cert-verdict-body p {
+  margin: 1px 0 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-cert-verdict-days {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 42%, transparent);
+  color: var(--muted);
+  font: 600 9px/1.6 var(--digits);
+  white-space: nowrap;
+}
+.pb-tools-page .pb-cert-verdict.is-good .pb-cert-verdict-days { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 26%, var(--line)); }
+.pb-tools-page .pb-cert-verdict.is-warn .pb-cert-verdict-days { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 28%, var(--line)); }
+.pb-tools-page .pb-cert-verdict.is-bad .pb-cert-verdict-days { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 28%, var(--line)); }
+
+/* 日期 / 天数 三等分 tile */
+.pb-tools-page .pb-cert-dates {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 6px;
+  margin-top: 9px;
+  min-width: 0;
+}
+.pb-tools-page .pb-cert-date-tile {
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--panel) 42%, var(--track)) 0%,
+    color-mix(in srgb, var(--track) 72%, transparent) 100%
+  );
+}
+.pb-tools-page .pb-cert-date-tile > small,
+.pb-tools-page .pb-tools-cert-days > small {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+.pb-tools-page .pb-cert-date-tile > small .icon { flex: 0 0 auto; color: var(--main); opacity: 0.86; }
+.pb-tools-page .pb-cert-date-tile > strong {
+  display: block;
+  color: var(--ink);
+  font: 600 12px/1.5 var(--digits);
+  letter-spacing: -0.1px;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-cert-date-tile > span {
+  margin-top: auto;
+  padding-top: 1px;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-cert-days-tile.is-good {
+  border-color: color-mix(in srgb, var(--ok) 28%, var(--line));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--ok) 8%, var(--panel)), color-mix(in srgb, var(--ok) 4%, var(--track)));
+}
+.pb-tools-page .pb-cert-days-tile.is-warn {
+  border-color: color-mix(in srgb, var(--warn) 30%, var(--line));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--warn) 9%, var(--panel)), color-mix(in srgb, var(--warn) 4%, var(--track)));
+}
+.pb-tools-page .pb-cert-days-tile.is-bad {
+  border-color: color-mix(in srgb, var(--bad) 30%, var(--line));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--bad) 9%, var(--panel)), color-mix(in srgb, var(--bad) 4%, var(--track)));
+}
+.pb-tools-page .pb-cert-date-tile.pb-cert-days-tile > strong.pb-cert-days-text {
+  font: 600 13px/1.45 var(--title);
+  letter-spacing: -0.1px;
+}
+.pb-tools-page .pb-cert-days-tile.is-good .pb-cert-days-text { color: var(--ok); }
+.pb-tools-page .pb-cert-days-tile.is-warn .pb-cert-days-text { color: var(--warn); }
+.pb-tools-page .pb-cert-days-tile.is-bad .pb-cert-days-text { color: var(--bad); }
+.pb-tools-page .pb-cert-days-meta {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 6px;
+  flex-wrap: wrap;
+}
+.pb-tools-page .pb-cert-days-meta em {
+  font-style: normal;
+  font: 600 8px/1.5 var(--digits);
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  opacity: 0.72;
+  white-space: nowrap;
+}
+.pb-tools-page .pb-cert-days-meta .pb-badge { font-size: 9px; line-height: 1.5; padding: 2px 7px; }
+
+/* 信息字段：2 列等宽，成行等高 */
+.pb-tools-page .pb-cert-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 6px;
+  margin-top: 9px;
+  min-width: 0;
+}
+.pb-tools-page .pb-cert-field,
+.pb-tools-page .pb-cert-fields .pb-tools-cert-field {
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--track) 62%, transparent);
+}
+.pb-tools-page .pb-cert-fields .pb-tools-cert-field > small {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+.pb-tools-page .pb-cert-fields .pb-tools-cert-field > small .icon { flex: 0 0 auto; color: var(--main); opacity: 0.86; }
+.pb-tools-page .pb-cert-fields .pb-tools-cert-field > span,
+.pb-tools-page .pb-cert-fields .pb-tools-cert-field > code {
+  display: block;
+  color: var(--ink);
+  font: 500 11px/1.6 var(--digits);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.pb-tools-page .pb-cert-fields .pb-tools-cert-field > code { word-break: break-all; }
+.pb-tools-page .pb-tools-cert-auth {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 5px;
+  font-family: inherit !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  line-height: 1.55 !important;
+}
+.pb-tools-page .pb-tools-cert-auth .icon { flex: 0 0 auto; }
+.pb-tools-page .pb-tools-cert-auth.is-ok { color: var(--ok) !important; }
+.pb-tools-page .pb-tools-cert-auth.is-bad { color: var(--bad) !important; }
+
+/* SAN */
+.pb-tools-page .pb-cert-san { margin-top: 12px; min-width: 0; }
+.pb-tools-page .pb-tools-cert-san-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 7px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+}
+.pb-tools-page .pb-tools-cert-san-head h4 {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font: 600 12px/1.4 var(--title);
+}
+.pb-tools-page .pb-cert-san-count {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--track);
+  color: var(--muted);
+  font: 600 9px/1.6 var(--digits);
+  white-space: nowrap;
+}
+.pb-tools-page .pb-tools-san-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 6px;
+  min-width: 0;
+}
+.pb-tools-page .pb-tools-san-list > li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--track) 62%, transparent);
+  color: var(--main);
+}
+.pb-tools-page .pb-tools-san-list > li .icon { flex: 0 0 auto; opacity: 0.8; }
+.pb-tools-page .pb-tools-san-list > li code {
+  min-width: 0;
+  color: var(--ink);
+  font: 500 10.5px/1.5 var(--digits);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.pb-tools-page .pb-cert-san-empty { margin: 0; }
+
+/* 空态 / 骨架 */
+.pb-tools-page .pb-cert-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px dashed var(--line);
+  background: color-mix(in srgb, var(--track) 62%, transparent);
+  min-width: 0;
+}
+.pb-tools-page .pb-cert-empty-icon {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.pb-tools-page .pb-cert-empty > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pb-tools-page .pb-cert-empty strong {
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.pb-tools-page .pb-cert-empty small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-cert-skeleton { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.pb-tools-page .pb-cert-skeleton-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+  min-width: 0;
+}
+.pb-tools-page .pb-cert-skeleton-head code {
+  color: var(--ink);
+  font: 600 10.5px var(--digits);
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-cert-skeleton-grid {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.pb-tools-page .pb-cert-skeleton-grid.is-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pb-tools-page .pb-cert-skeleton-grid.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pb-tools-page .pb-cert-skeleton-grid.is-san { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pb-tools-page .pb-cert-skeleton-grid > span {
+  position: relative;
+  display: block;
+  height: 42px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--track) 72%, transparent);
+  overflow: hidden;
+}
+.pb-tools-page .pb-cert-skeleton-grid > span.is-tall { height: 58px; }
+.pb-tools-page .pb-cert-skeleton-grid > span::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-120%);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--panel) 55%, transparent), transparent);
+  animation: pb-util-shimmer 1.35s ease-in-out infinite;
+}
+@keyframes pb-util-shimmer {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(220%); }
+}
+
+/* ── 响应式 ───────────────────────────────────────────────────────────────── */
+@media (max-width: 1020px) {
+  .pb-tools-page .pb-cert-instrument {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 6px;
+  }
+  .pb-tools-page .pb-cert-ring-wrap {
+    width: min(100%, 170px);
+    margin: 0 auto;
+  }
+  .pb-tools-page .pb-cert-ring-tier {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 3px 9px;
+  }
+  .pb-tools-page .pb-cert-ring-legend-head { padding: 0 4px; }
+  .pb-tools-page .pb-dns-result-tiles.is-quad { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-cert-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-cert-days-tile { grid-column: 1 / -1; }
+}
+
+@media (max-width: 900px) {
+  .pb-tools-page .pb-cert-instrument { grid-template-columns: 164px minmax(0, 1fr); }
+  .pb-tools-page .pb-cert-ring-wrap { width: 100%; margin: 0; }
+  .pb-tools-page .pb-cert-ring-tier { flex-direction: column; justify-content: flex-start; }
+  .pb-tools-page .pb-cert-ring-legend-head { padding: 0 1px; }
+}
+
+@media (max-width: 760px) {
+  .pb-tools-page .pb-tools-steps { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; }
+  .pb-tools-page .pb-tools-step { min-height: 0; }
+  .pb-tools-page .pb-dns-metrics,
+  .pb-tools-page .pb-cert-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-dns-result-tiles.is-triple { grid-template-columns: minmax(0, 1fr); }
+  .pb-tools-page .pb-dns-result-tiles.is-quad { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-cert-fields { grid-template-columns: minmax(0, 1fr); }
+  .pb-tools-page .pb-tools-san-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-cert-skeleton-grid.is-san { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-cert-instrument { grid-template-columns: 148px minmax(0, 1fr); }
+}
+
+@media (max-width: 560px) {
+  .pb-tools-page .pb-dns-flow-card,
+  .pb-tools-page .pb-cert-target-card,
+  .pb-tools-page .pb-cert-detail-card,
+  .pb-tools-page .pb-tools-tab-dnsleak .pb-tools-dnsleak-result,
+  .pb-tools-page .pb-dns-loading { padding-left: 13px; padding-right: 13px; }
+  .pb-tools-page .pb-tools-dnsleak-result .pb-tools-dns-list { grid-template-columns: minmax(0, 1fr); }
+  .pb-tools-page .pb-cert-form-grid { grid-template-columns: minmax(0, 1fr) 104px; gap: 8px; }
+  .pb-tools-page .pb-dns-chain { flex-wrap: wrap; row-gap: 5px; }
+  .pb-tools-page .pb-dns-node { flex: 1 1 40%; }
+  .pb-tools-page .pb-dns-link { display: none; }
+  .pb-tools-page .pb-cert-instrument { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
+  .pb-tools-page .pb-cert-ring-wrap { width: min(100%, 160px); margin: 0 auto; }
+  .pb-tools-page .pb-cert-ring-tier { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 3px 9px; }
+  .pb-tools-page .pb-cert-dates { grid-template-columns: minmax(0, 1fr); }
+  .pb-tools-page .pb-cert-days-tile { grid-column: auto; }
+  .pb-tools-page .pb-tools-san-list { grid-template-columns: minmax(0, 1fr); }
+  .pb-tools-page .pb-cert-skeleton-grid.is-three,
+  .pb-tools-page .pb-cert-skeleton-grid.is-two { grid-template-columns: minmax(0, 1fr); }
+  .pb-tools-page .pb-tools-dnsleak-result .pb-tools-leak-stamp { margin-left: 0; }
+  .pb-tools-page .pb-cert-verdict-days { margin-left: 0; }
+}
+
+@media (max-width: 400px) {
+  .pb-tools-page .pb-cert-form-grid { grid-template-columns: minmax(0, 1fr) 92px; }
+  .pb-tools-page .pb-dns-result-tiles.is-quad { grid-template-columns: minmax(0, 1fr); }
+  .pb-tools-page .pb-cert-skeleton-grid.is-san { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── 减少动效：系统偏好 + body.still（舞台内由 tools-tech.css 兜底，此处覆盖非舞台动画） */
+@media (prefers-reduced-motion: reduce) {
+  .pb-tools-page .pb-dns-scan > i,
+  .pb-tools-page .pb-dns-loading-steps > span,
+  .pb-tools-page .pb-dns-loading-steps > .is-on::before,
+  .pb-tools-page .pb-dns-step-flag::before,
+  .pb-tools-page .pb-cert-skeleton-grid > span::after,
+  .pb-tools-page .pb-dns-readout > b,
+  .pb-tools-page .pb-cert-readout > b,
+  .pb-tools-page .pb-cert-ring-ticks {
+    animation: none !important;
+  }
+  .pb-tools-page .pb-cert-ring-progress { transition: none !important; }
+}
+body.still .pb-tools-page .pb-dns-scan > i,
+body.still .pb-tools-page .pb-dns-loading-steps > span,
+body.still .pb-tools-page .pb-dns-loading-steps > .is-on::before,
+body.still .pb-tools-page .pb-dns-step-flag::before,
+body.still .pb-tools-page .pb-cert-skeleton-grid > span::after,
+body.still .pb-tools-page .pb-dns-readout > b,
+body.still .pb-tools-page .pb-cert-readout > b,
+body.still .pb-tools-page .pb-cert-ring-ticks {
+  animation: none !important;
+}
+body.still .pb-tools-page .pb-cert-ring-progress { transition: none !important; }
+body.still .pb-tools-page .pb-cert-skeleton-grid > span::after { display: none; }

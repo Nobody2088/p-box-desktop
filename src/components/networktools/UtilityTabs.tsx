@@ -1,0 +1,1354 @@
+import { Fragment, useState, type FormEvent } from 'react'
+import { Icon } from '../../art'
+import { Badge } from '../Page'
+import { api } from '../../lib/api'
+import { cn } from '../../lib/format'
+import type { ToolsCertResult, ToolsDnsLeakResult } from '../../lib/types'
+import { TechStage, type TechStageTone } from './TechStage'
+import {
+  ToolsError,
+  ToolsField,
+  ToolsIdle,
+  ToolsNote,
+  ToolsSpinner,
+  errorText,
+  formatCertDate,
+  formatStamp,
+  validPort,
+} from './shared'
+import '../../styles/tools-tech.css'
+import '../../styles/tools-tech-utility.css'
+
+/* ════════════════════════════════════════════════════════════════════════
+   DNS 泄漏检测
+   ════════════════════════════════════════════════════════════════════════ */
+
+const LEAK_STEPS = [
+  { icon: 'route', title: '连接节点', text: '确保 P-BOX 核心与当前代理节点正在运行' },
+  { icon: 'dns', title: '查询测试域名', text: '核心向随机 bash.ws 测试域发起 DNS 查询' },
+  { icon: 'shield-check', title: '读取检测结果', text: '汇总出口 IP 与 DNS 解析服务器，判断是否泄漏' },
+]
+
+type DnsPhase = 'idle' | 'running' | 'leaked' | 'clean' | 'unknown' | 'error'
+
+/** 长规则文本：优先在逗号后换行（<wbr> 不改变 textContent / innerText）。 */
+function BreakableText({ text }: { text: string }) {
+  const parts = text.split(/(,)/)
+  return (
+    <>
+      {parts.map((part, index) =>
+        part === ',' ? (
+          <Fragment key={index}>
+            ,<wbr />
+          </Fragment>
+        ) : (
+          <Fragment key={index}>{part}</Fragment>
+        ),
+      )}
+    </>
+  )
+}
+
+export function DnsLeakTab({ connected }: { connected: boolean }) {
+  const [loading, setLoading] = useState(false)
+  const [result, setResult] = useState<ToolsDnsLeakResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const startTest = async () => {
+    if (loading) return
+    setLoading(true)
+    setError(null)
+    setResult(null)
+    try {
+      const data = await api.toolsDnsLeak()
+      setResult(data)
+    } catch (err) {
+      setError(errorText(err, 'DNS 泄漏检测失败，请稍后重试。'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const servers = result && Array.isArray(result.servers) ? result.servers : []
+  const chinaCount = servers.filter((server) => server.is_china).length
+  const leakKnown = result ? typeof result.leaked === 'boolean' : false
+  const inconclusive = !!result && (servers.length === 0 || /无法判断/.test(result.conclusion || ''))
+  const verdict = !result ? 'clean' : !leakKnown || inconclusive ? 'unknown' : result.leaked ? 'leaked' : 'clean'
+  const verdictTitle =
+    verdict === 'leaked' ? '检测到 DNS 泄漏' : verdict === 'clean' ? '未检测到 DNS 泄漏' : '无法判断 DNS 是否泄漏'
+  const verdictIcon = verdict === 'leaked' ? 'shield' : verdict === 'clean' ? 'shield-check' : 'circle-help'
+
+  const phase: DnsPhase = loading
+    ? 'running'
+    : error
+      ? 'error'
+      : result
+        ? (verdict as 'leaked' | 'clean' | 'unknown')
+        : 'idle'
+
+  const stageTone: TechStageTone =
+    phase === 'leaked' || phase === 'error'
+      ? 'red'
+      : phase === 'clean'
+        ? 'green'
+        : phase === 'unknown'
+          ? 'amber'
+          : phase === 'idle' && !connected
+            ? 'amber'
+            : 'cyan'
+
+  const statusLabel =
+    phase === 'running'
+      ? '检测中'
+      : phase === 'error'
+        ? '检测失败'
+        : phase === 'leaked'
+          ? '检测到泄漏'
+          : phase === 'clean'
+            ? '未发现泄漏'
+            : phase === 'unknown'
+              ? '无法判断'
+              : connected
+                ? '尚未检测'
+                : '未连接'
+
+  const pillTone =
+    phase === 'leaked' || phase === 'error'
+      ? 'is-bad'
+      : phase === 'clean'
+        ? 'is-good'
+        : phase === 'unknown'
+          ? 'is-warn'
+          : phase === 'idle'
+            ? 'is-quiet'
+            : ''
+
+  const readout: { word?: string; num?: string; unit?: string } =
+    phase === 'running'
+      ? { word: '检测中…' }
+      : phase === 'error'
+        ? { word: '检测失败' }
+        : phase === 'idle'
+          ? { word: '尚未检测' }
+          : phase === 'leaked'
+            ? {
+                num: String(chinaCount > 0 ? chinaCount : servers.length),
+                unit: chinaCount > 0 ? '个中国 DNS' : '个泄漏节点',
+              }
+            : phase === 'clean'
+              ? { num: '0', unit: '个泄漏节点' }
+              : { word: '无法判断' }
+
+  const subline =
+    phase === 'running'
+      ? '正在经当前 P-BOX 核心查询随机测试域，约需 5 秒，请保持节点连接…'
+      : phase === 'error'
+        ? '本次检测未能完成；请查看下方错误提示后重试。'
+        : phase === 'idle'
+          ? connected
+            ? '点击「开始检测」，约 5 秒后查看泄漏结论与解析服务器。'
+            : '连接节点后由核心发起检测；也可以直接检测，由核心返回未连接提示。'
+          : phase === 'leaked'
+            ? `共 ${servers.length} 个解析服务器，其中 ${chinaCount} 个位于中国；解析请求可能未经过当前代理出口。`
+            : phase === 'clean'
+              ? `共 ${servers.length} 个解析服务器均位于境外；未发现中国 DNS，解析路径与当前代理出口一致。`
+              : '检测结果不完整或未返回解析服务器，暂时无法判断是否存在 DNS 泄漏。'
+
+  const stepState = (index: number): 'done' | 'active' | 'idle' => {
+    if (index === 0) return connected || result || loading ? 'done' : 'idle'
+    if (index === 1) return loading ? 'active' : result ? 'done' : 'idle'
+    return result ? 'done' : loading ? 'idle' : 'idle'
+  }
+  const stepFlag = (index: number): string => {
+    const state = stepState(index)
+    if (state === 'done') return '已完成'
+    if (state === 'active') return '进行中'
+    if (index === 0) return '待连接'
+    if (index === 1) return loading ? '进行中' : '待执行'
+    return '待执行'
+  }
+
+  const chainNodes = [
+    {
+      key: 'local',
+      icon: 'laptop',
+      title: '本机',
+      sub: result?.client_ip || '客户端出口',
+      cls: 'is-local',
+    },
+    { key: 'core', icon: 'shield', title: 'P-BOX 核心', sub: 'DNS 出口', cls: 'is-core' },
+    { key: 'probe', icon: 'globe', title: 'bash.ws', sub: '8 个测试域', cls: 'is-probe' },
+    {
+      key: 'resolver',
+      icon: 'server',
+      title: result ? `${servers.length} 个解析` : '解析服务器',
+      sub: result
+        ? chinaCount > 0
+          ? `中国 DNS ${chinaCount}`
+          : servers.length > 0
+            ? '均为境外 DNS'
+            : '未返回节点'
+        : loading
+          ? '解析中…'
+          : '待解析',
+      cls: 'is-resolver',
+    },
+  ]
+
+  return (
+    <div className="pb-tools-tab pb-tools-tab-dnsleak" data-phase={phase}>
+      <TechStage
+        icon="dns"
+        kicker="DNS LEAK SHIELD"
+        title="DNS 泄漏检测"
+        description="通过运行中的 P-BOX 核心查询随机 bash.ws 测试域名，再读取解析结果，确认解析请求是否经当前代理出口发出。"
+        tone={stageTone}
+        className={cn('pb-dns-stage', `is-${phase}`)}
+        badges={
+          <>
+            <Badge tone={connected ? 'good' : 'warn'} dot>
+              {connected ? '已连接节点' : '尚未连接节点'}
+            </Badge>
+            <Badge tone="neutral" dot>
+              约 5 秒 · 经当前核心
+            </Badge>
+          </>
+        }
+      >
+        <div className="pb-dns-hero-main">
+          <div className="pb-dns-hero-status">
+            <span className="pb-tools-stage-kicker-label">
+              <i />
+              LEAK VERDICT · BASH.WS PROBE
+            </span>
+            <span className={cn('pb-tools-stage-pill', pillTone)}>
+              <i />
+              {statusLabel}
+            </span>
+          </div>
+          <div className="pb-dns-hero-readout">
+            {readout.word ? (
+              <span className={cn('pb-tools-stage-readout pb-dns-readout is-word', phase === 'running' && 'is-running')}>
+                <b>{readout.word}</b>
+              </span>
+            ) : (
+              <span className="pb-tools-stage-readout pb-dns-readout">
+                <b>{readout.num}</b>
+                <em>{readout.unit}</em>
+              </span>
+            )}
+          </div>
+          <p className="pb-dns-hero-sub">{subline}</p>
+          <div className="pb-tools-stage-actions pb-dns-hero-actions">
+            <button
+              id="pb-tools-dnsleak-start"
+              type="button"
+              className="pb-btn pb-btn-primary pb-tools-btn"
+              disabled={loading}
+              aria-busy={loading}
+              onClick={() => void startTest()}
+            >
+              {loading ? <ToolsSpinner small /> : <Icon name="shield-check" size={15} />}
+              {loading ? '检测中…' : '开始检测'}
+            </button>
+            <span className="pb-dns-hero-hint">检测过程中请保持节点连接；结果只保存在当前页面，不会上传。</span>
+          </div>
+          {loading && (
+            <div className="pb-dns-scan" aria-hidden="true">
+              <i />
+            </div>
+          )}
+        </div>
+
+        <div className={cn('pb-dns-instrument', `is-${phase}`)}>
+          <div className="pb-dns-instrument-head">
+            <span className="pb-tools-stage-kicker-label">
+              <i />
+              RESOLUTION PATH
+            </span>
+            <span className="pb-dns-instrument-meta">
+              {loading ? '查询中…' : result ? `${servers.length} 个解析节点` : '等待检测'}
+            </span>
+          </div>
+          <div className="pb-dns-chain">
+            {chainNodes.map((node, index) => (
+              <Fragment key={node.key}>
+                {index > 0 && (
+                  <span className="pb-dns-link" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                )}
+                <div
+                  className={cn(
+                    'pb-dns-node',
+                    node.cls,
+                    node.key === 'resolver' && phase === 'leaked' && 'is-alert',
+                    node.key === 'resolver' && phase === 'clean' && 'is-safe',
+                  )}
+                >
+                  <span className="pb-dns-node-icon" aria-hidden="true">
+                    <Icon name={node.icon} size={14} />
+                  </span>
+                  <strong>{node.title}</strong>
+                  <small>{node.sub}</small>
+                </div>
+              </Fragment>
+            ))}
+          </div>
+
+          <ul className="pb-dns-resolvers" aria-label="解析服务器预览">
+            {servers.length > 0 ? (
+              <>
+                {servers.slice(0, 3).map((server, index) => (
+                  <li key={`${server.ip}-${index}`} className={cn('pb-dns-resolver', server.is_china && 'is-china')}>
+                    <span className="pb-dns-resolver-dot" aria-hidden="true" />
+                    <code>{server.ip || '—'}</code>
+                    <span className="pb-dns-resolver-geo">
+                      {[server.country, server.isp].filter(Boolean).join(' · ') || '未知归属'}
+                    </span>
+                    <em>{server.is_china ? '中国 DNS' : '境外 DNS'}</em>
+                  </li>
+                ))}
+                {servers.length > 3 && (
+                  <li className="pb-dns-resolver is-more">
+                    <span className="pb-dns-resolver-dot" aria-hidden="true" />
+                    <span>另有 {servers.length - 3} 个解析服务器，完整列表见下方结果</span>
+                  </li>
+                )}
+              </>
+            ) : phase === 'running' ? (
+              <>
+                <li className="pb-dns-resolver is-ghost" aria-hidden="true">
+                  <span className="pb-dns-resolver-dot" />
+                  <span className="pb-dns-ghost-line" />
+                  <span className="pb-dns-ghost-line is-short" />
+                </li>
+                <li className="pb-dns-resolver is-ghost" aria-hidden="true">
+                  <span className="pb-dns-resolver-dot" />
+                  <span className="pb-dns-ghost-line" />
+                  <span className="pb-dns-ghost-line is-short" />
+                </li>
+              </>
+            ) : (
+              <li className="pb-dns-resolver is-note">
+                <span className="pb-dns-resolver-dot" aria-hidden="true" />
+                <span>
+                  {phase === 'error'
+                    ? '未获取到解析服务器'
+                    : phase === 'unknown'
+                      ? '本次未返回解析服务器记录'
+                      : phase === 'clean'
+                        ? '未返回解析服务器记录'
+                        : '检测完成后在此显示解析服务器'}
+                </span>
+              </li>
+            )}
+          </ul>
+        </div>
+
+        <div className="pb-tools-stage-metrics pb-dns-metrics">
+          <div className="pb-tools-stage-metric">
+            <small>
+              <Icon name="server" size={11} /> 解析服务器数
+            </small>
+            <strong className={cn(!result && 'is-placeholder')}>
+              {result ? servers.length : '—'}
+              {result ? <em>个</em> : null}
+            </strong>
+            <span>{result ? `中国 DNS ${chinaCount} · 境外 ${servers.length - chinaCount}` : '等待解析结果'}</span>
+          </div>
+          <div className="pb-tools-stage-metric">
+            <small>
+              <Icon name="route" size={11} /> 命中规则
+            </small>
+            <strong className="is-text">{result?.matched_rule ? <BreakableText text={result.matched_rule} /> : '—'}</strong>
+            <span>{result?.matched_rule ? '本次查询命中的路由规则' : '未返回命中规则'}</span>
+          </div>
+          <div className="pb-tools-stage-metric">
+            <small>
+              <Icon name="activity" size={11} /> 测试 ID
+            </small>
+            <strong className={cn('is-text', !result && 'is-placeholder')}>{result?.test_id || '—'}</strong>
+            <span>{result ? 'bash.ws 检测批次标识' : '每次检测生成唯一标识'}</span>
+          </div>
+          <div className="pb-tools-stage-metric">
+            <small>
+              <Icon name="laptop" size={11} /> 出口 IP
+            </small>
+            <strong className={cn('is-text', !result && 'is-placeholder')}>{result?.client_ip || '—'}</strong>
+            <span>{result ? '客户端当前出口地址' : '检测后显示当前出口'}</span>
+          </div>
+        </div>
+      </TechStage>
+
+      <section className="pb-card pb-tools-tech-panel pb-dns-flow-card" aria-label="DNS 泄漏检测流程">
+        <div className="pb-dns-flow-head">
+          <div className="pb-dns-flow-head-main">
+            <span className="pb-tools-tech-eyebrow">
+              <i />
+              INSPECTION PIPELINE
+            </span>
+            <h3>三步完成 DNS 泄漏检测</h3>
+            <p>先确认节点连接，再由核心发出随机域名查询，最后读取解析服务器与命中规则。</p>
+          </div>
+          <span className="pb-dns-flow-meta">
+            <Icon name="clock-3" size={12} /> 约 5 秒
+          </span>
+        </div>
+
+        <ol className="pb-tools-steps" aria-label="DNS 泄漏检测步骤">
+          {LEAK_STEPS.map((step, index) => {
+            const state = stepState(index)
+            return (
+              <li key={step.title} className={cn('pb-tools-step', `is-${state}`)} data-step-state={state}>
+                <span className="pb-tools-step-no" aria-hidden="true">
+                  {String(index + 1).padStart(2, '0')}
+                </span>
+                <span className="pb-tools-step-icon" aria-hidden="true">
+                  <Icon name={step.icon} size={16} />
+                </span>
+                <span className="pb-tools-step-body">
+                  <strong>{step.title}</strong>
+                  <small>{step.text}</small>
+                  <span className="pb-dns-step-flag">{stepFlag(index)}</span>
+                </span>
+              </li>
+            )
+          })}
+        </ol>
+
+        {!connected ? (
+          <ToolsNote tone="warn" icon="circle-alert">
+            当前尚未连接节点：DNS 泄漏检测需要 P-BOX 核心正在运行。你可以先连接节点，也可以直接点击「开始检测」，由本机引擎返回明确的错误提示。
+          </ToolsNote>
+        ) : (
+          <ToolsNote icon="info">
+            当前已连接节点，检测将经当前 P-BOX 核心发起。核心会查询随机 bash.ws 测试域名并等待约 2 秒，整个过程约需 5 秒。
+          </ToolsNote>
+        )}
+      </section>
+
+      {error && (
+        <ToolsError
+          message={error}
+          hint={
+            !connected
+              ? '请先连接节点，确保 P-BOX 核心 DNS 正在运行，然后再试一次。'
+              : '请确认 P-BOX 核心运行正常且当前节点可用；检测约需 5 秒，可稍后重试。'
+          }
+        />
+      )}
+
+      {loading && (
+        <div className="pb-card pb-tools-tech-panel pb-dns-loading" role="status" aria-live="polite">
+          <div className="pb-dns-loading-main">
+            <span className="pb-dns-loading-spinner" aria-hidden="true">
+              <ToolsSpinner />
+            </span>
+            <div>
+              <strong>检测中… 约需 5 秒</strong>
+              <small>正在通过本机核心查询 bash.ws 测试域名并读取解析结果，请稍候。</small>
+            </div>
+          </div>
+          <div className="pb-dns-scan is-wide" aria-hidden="true">
+            <i />
+          </div>
+          <div className="pb-dns-loading-steps" aria-hidden="true">
+            <span className="is-on">本机 → P-BOX 核心</span>
+            <span className="is-on">8 个随机测试域</span>
+            <span>读取解析服务器</span>
+            <span>汇总结论</span>
+          </div>
+        </div>
+      )}
+
+      {!loading && !result && !error && (
+        <ToolsIdle
+          icon="shield-check"
+          title="尚未进行 DNS 泄漏检测"
+          text="连接节点后点击「开始检测」，约 5 秒即可查看结论与解析服务器列表。"
+          className="pb-dns-idle"
+        />
+      )}
+
+      {result && (
+        <section
+          id="pb-tools-dnsleak-result"
+          className="pb-card pb-tools-tech-panel pb-tools-result pb-tools-dnsleak-result"
+          data-leak={result.leaked ? 'true' : 'false'}
+          data-dnsleak-result="done"
+          aria-live="polite"
+        >
+          <div className={cn('pb-tools-leak-banner', `is-${verdict}`)}>
+            <span className="pb-tools-leak-banner-icon" aria-hidden="true">
+              <Icon name={verdictIcon} size={24} />
+            </span>
+            <div className="pb-tools-leak-banner-body">
+              <span className="pb-tools-leak-kicker">DNS LEAK TEST · VERDICT</span>
+              <h3>{verdictTitle}</h3>
+              {result.conclusion && <p>{result.conclusion}</p>}
+            </div>
+            <span className="pb-tools-leak-stamp">
+              <Icon name="clock-3" size={13} /> {formatStamp(result.tested_at)}
+            </span>
+          </div>
+
+          {result.details && <p className="pb-tools-leak-details">{result.details}</p>}
+
+          <div className="pb-dns-result-tiles is-quad">
+            <div className="pb-dns-tile">
+              <small>
+                <Icon name="laptop" size={11} /> 客户端出口 IP
+              </small>
+              <code title={result.client_ip || undefined}>{result.client_ip || '—'}</code>
+              <span>经当前代理出口访问 bash.ws</span>
+            </div>
+            <div className="pb-dns-tile">
+              <small>
+                <Icon name="server" size={11} /> 解析服务器数
+              </small>
+              <code>
+                {servers.length}
+                <em> 个</em>
+              </code>
+              <span>
+                中国 DNS {chinaCount} 个 · 境外 {servers.length - chinaCount} 个
+              </span>
+            </div>
+            <div className="pb-dns-tile">
+              <small>
+                <Icon name="activity" size={11} /> 测试 ID
+              </small>
+              <code title={result.test_id || undefined}>{result.test_id || '—'}</code>
+              <span>bash.ws 检测批次标识</span>
+            </div>
+            <div className="pb-dns-tile">
+              <small>
+                <Icon name="clock-3" size={11} /> 检测时间
+              </small>
+              <code>{formatStamp(result.tested_at)}</code>
+              <span>本机时间 · 结果仅保存在当前页面</span>
+            </div>
+          </div>
+
+          <div className="pb-dns-result-tiles is-triple">
+            <div className="pb-dns-tile">
+              <small>
+                <Icon name="route" size={11} /> 命中规则
+              </small>
+              {result.matched_rule ? (
+                <code title={result.matched_rule}>
+                  <BreakableText text={result.matched_rule} />
+                </code>
+              ) : (
+                <code className="is-empty">—</code>
+              )}
+              <span>{result.matched_rule ? '本次查询命中的路由规则' : '本次未返回命中规则'}</span>
+            </div>
+            <div className="pb-dns-tile">
+              <small>
+                <Icon name="dns" size={11} /> DNS 服务器
+              </small>
+              {result.dns_server ? (
+                <code title={result.dns_server}>{result.dns_server}</code>
+              ) : (
+                <code className="is-empty">—</code>
+              )}
+              <span>{result.dns_server ? '核心实际使用的上游 DNS' : '本次未返回 DNS 服务器'}</span>
+            </div>
+            <div className="pb-dns-tile">
+              <small>
+                <Icon name="network" size={11} /> 服务器类型
+              </small>
+              {result.dns_server_type ? (
+                <code title={result.dns_server_type}>{result.dns_server_type}</code>
+              ) : (
+                <code className="is-empty">—</code>
+              )}
+              <span>{result.dns_server_type ? '上游 DNS 传输协议' : '本次未返回服务器类型'}</span>
+            </div>
+          </div>
+
+          <div className="pb-tools-dns-list-head">
+            <div>
+              <span className="pb-tools-tech-eyebrow">
+                <i />
+                RESOLVER NODES
+              </span>
+              <h4>解析服务器</h4>
+              <p>
+                共 {servers.length} 个 · 中国 DNS {chinaCount} 个 · 境外 DNS {servers.length - chinaCount} 个
+              </p>
+            </div>
+            <span className={cn('pb-dns-list-badge', chinaCount > 0 ? 'is-china' : 'is-ok')}>
+              <i aria-hidden="true" />
+              {chinaCount > 0 ? `发现 ${chinaCount} 个中国 DNS` : servers.length > 0 ? '未发现中国 DNS' : '无解析服务器记录'}
+            </span>
+          </div>
+
+          {servers.length === 0 ? (
+            <div className="pb-dns-empty">
+              <span className="pb-dns-empty-icon" aria-hidden="true">
+                <Icon name="dns" size={18} />
+              </span>
+              <div>
+                <strong>没有返回 DNS 服务器记录</strong>
+                <small>可能是测试域名未产生解析记录，或检测结果不完整；可以稍后重新检测。</small>
+              </div>
+            </div>
+          ) : (
+            <ul className="pb-tools-dns-list">
+              {servers.map((server, index) => (
+                <li
+                  key={`${server.ip}-${index}`}
+                  className={cn('pb-tools-dns-server', server.is_china && 'is-china')}
+                  data-china={server.is_china ? 'true' : 'false'}
+                >
+                  <span className="pb-tools-dns-server-icon" aria-hidden="true">
+                    <Icon name="server" size={15} />
+                  </span>
+                  <span className="pb-tools-dns-server-main">
+                    <code>{server.ip || '—'}</code>
+                    <small>{[server.country, server.isp].filter(Boolean).join(' · ') || '未知归属'}</small>
+                  </span>
+                  <Badge tone={server.is_china ? 'warn' : 'neutral'} dot>
+                    {server.is_china ? '中国 DNS' : '境外 DNS'}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </div>
+  )
+}
+
+/* 网络测速已拆分为独立组件，保持原有导出路径以兼容页面引用。 */
+export { SpeedTestTab } from './SpeedTestTab'
+
+/* ════════════════════════════════════════════════════════════════════════
+   证书检测
+   ════════════════════════════════════════════════════════════════════════ */
+
+function certDaysInfo(days: number): {
+  tone: 'good' | 'warn' | 'bad' | 'neutral'
+  label: string
+  text: string
+} {
+  if (!Number.isFinite(days)) return { tone: 'neutral', label: '未知', text: '有效期未知' }
+  if (days < 0) return { tone: 'bad', label: '已过期', text: `已过期 ${Math.abs(Math.round(days))} 天` }
+  if (days <= 30) {
+    return {
+      tone: 'warn',
+      label: '即将过期',
+      text: days === 0 ? '今天到期' : `剩余 ${Math.round(days)} 天`,
+    }
+  }
+  return { tone: 'good', label: '正常', text: `剩余 ${Math.round(days)} 天` }
+}
+
+function shortIssuer(issuer: string | null | undefined): string {
+  if (!issuer) return '—'
+  const parts = issuer.split(',').map((part) => part.trim())
+  const org = parts.find((part) => /^O=/.test(part))
+  if (org) return org.slice(2).replace(/\\,/g, ',')
+  const cn = parts.find((part) => /^CN=/.test(part))
+  if (cn) return cn.slice(3)
+  return issuer
+}
+
+const CERT_RING_RADIUS = 82
+const CERT_RING_LENGTH = 2 * Math.PI * CERT_RING_RADIUS
+
+export function CertTab() {
+  const [host, setHost] = useState('example.com')
+  const [port, setPort] = useState('443')
+  const [loading, setLoading] = useState(false)
+  const [result, setResult] = useState<ToolsCertResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [errorHint, setErrorHint] = useState<string | null>(null)
+
+  const startCheck = async () => {
+    if (loading) return
+    const target = host.trim()
+    if (!target) {
+      setError('请输入要检测的域名或 IP，例如 example.com。')
+      setErrorHint(null)
+      return
+    }
+    const portNumber = validPort(port)
+    if (portNumber === null) {
+      setError('端口需为 1–65535 之间的整数，默认 443。')
+      setErrorHint(null)
+      return
+    }
+
+    setLoading(true)
+    setError(null)
+    setErrorHint(null)
+    setResult(null)
+    try {
+      const data = await api.toolsCertCheck(target, portNumber)
+      if (data && data.error) {
+        setError(data.error)
+        setErrorHint('已返回部分证书信息，请检查下方内容；也可以更换目标域名或端口后重试。')
+      }
+      setResult(data)
+    } catch (err) {
+      setError(errorText(err, '证书检测失败，请稍后重试。'))
+      setErrorHint('请确认域名可解析、端口已开放并运行 TLS 服务；IP 地址同样支持检测。')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    void startCheck()
+  }
+
+  const days = result ? Number(result.days_remaining) : NaN
+  const daysInfo = certDaysInfo(days)
+  const authorized = !!result?.authorized
+  const san = result && Array.isArray(result.san) ? result.san : []
+  const hasResult = !!result
+  const safeDays = Number.isFinite(days) ? Math.round(days) : null
+
+  /* 有效期弧：剩余天数 / 证书总有效期；缺失日期时退化为按 30 天预警档位估计 */
+  let validityDays = 0
+  let fraction = 0
+  if (result) {
+    const from = Date.parse(result.valid_from)
+    const to = Date.parse(result.valid_to)
+    const span = to - from
+    if (Number.isFinite(span) && span > 0) {
+      validityDays = Math.max(1, Math.round(span / 86400000))
+      if (Number.isFinite(days)) fraction = Math.min(1, Math.max(0, days / validityDays))
+    } else if (Number.isFinite(days)) {
+      fraction = days < 0 ? 0 : days <= 30 ? Math.max(0.06, (days / 30) * 0.3) : 0.72
+    }
+  }
+  const ringDash = certRingLengthDash(fraction)
+  const ringPct = Math.round(fraction * 100)
+
+  const certState = loading
+    ? 'loading'
+    : result
+      ? daysInfo.tone === 'bad'
+        ? 'bad'
+        : !authorized
+          ? 'unauthorized'
+          : daysInfo.tone === 'warn'
+            ? 'warn'
+            : daysInfo.tone === 'good'
+              ? 'good'
+              : 'unknown'
+      : error
+        ? 'error'
+        : 'idle'
+
+  const stageTone: TechStageTone =
+    certState === 'bad' || certState === 'error'
+      ? 'red'
+      : certState === 'warn' || certState === 'unauthorized' || certState === 'unknown'
+        ? 'amber'
+        : certState === 'good'
+          ? 'green'
+          : 'cyan'
+
+  const pillTone =
+    certState === 'bad' || certState === 'error'
+      ? 'is-bad'
+      : certState === 'warn' || certState === 'unauthorized' || certState === 'unknown'
+        ? 'is-warn'
+        : certState === 'good'
+          ? 'is-good'
+          : certState === 'idle'
+            ? 'is-quiet'
+            : ''
+
+  const statusLabel =
+    certState === 'loading'
+      ? '检测中'
+      : certState === 'bad'
+        ? '已过期'
+        : certState === 'unauthorized'
+          ? '校验未通过'
+          : certState === 'warn'
+            ? '即将过期'
+            : certState === 'good'
+              ? '证书有效'
+              : certState === 'unknown'
+                ? '有效期未知'
+                : certState === 'error'
+                  ? '检测失败'
+                  : '尚未检测'
+
+  const readoutText =
+    certState === 'loading'
+      ? '检测中…'
+      : certState === 'bad'
+        ? daysInfo.text
+        : certState === 'unauthorized' || certState === 'warn' || certState === 'good' || certState === 'unknown'
+          ? daysInfo.text
+          : certState === 'error'
+            ? '检测失败'
+            : '等待检测'
+
+  const heroSub =
+    certState === 'loading'
+      ? `正在连接 ${host.trim() || '目标主机'}:${port || '443'} 并读取 TLS 证书链…`
+      : certState === 'error'
+        ? '未能读取目标证书；请检查域名解析、端口连通性与 TLS 服务后重试。'
+        : certState === 'idle'
+          ? '输入域名或 IP 与端口，读取目标 TLS 证书链、有效期、SAN 与握手参数。'
+          : !authorized
+            ? `已读取 ${result?.host || host.trim()}:${result?.port || port} 的证书，但本机校验未通过；请查看下方详情。`
+            : `已读取 ${result?.host || host.trim()}:${result?.port || port} 的证书链与握手参数。`
+
+  const verdictTone: 'good' | 'warn' | 'bad' | 'neutral' =
+    !hasResult || daysInfo.tone === 'neutral'
+      ? 'neutral'
+      : daysInfo.tone === 'bad'
+        ? 'bad'
+        : daysInfo.tone === 'warn' || !authorized
+          ? 'warn'
+          : 'good'
+
+  const verdictTitle = !result
+    ? ''
+    : daysInfo.tone === 'bad'
+      ? authorized
+        ? '证书已过期'
+        : '证书已过期 · 校验未通过'
+      : daysInfo.tone === 'warn'
+        ? authorized
+          ? '证书即将过期'
+          : '证书即将过期 · 校验未通过'
+        : !authorized
+          ? '证书校验未通过'
+          : daysInfo.tone === 'good'
+            ? '证书有效'
+            : '证书有效期未知'
+
+  const verdictText = !result
+    ? ''
+    : !authorized
+      ? '未通过本机证书链或主机名校验；下方信息仍为实际读取到的证书内容。'
+      : daysInfo.tone === 'bad'
+        ? '证书已超出有效期，请更换有效证书后再继续使用。'
+        : daysInfo.tone === 'warn'
+          ? '证书即将到期，建议尽快更新证书以避免服务中断。'
+          : daysInfo.tone === 'good'
+            ? '证书链与主机名校验通过，证书处于有效期内。'
+            : '未能解析证书有效期，请检查证书内容后重试。'
+
+  const verdictIcon = !authorized
+    ? 'shield'
+    : daysInfo.tone === 'bad'
+      ? 'shield'
+      : daysInfo.tone === 'warn'
+        ? 'clock-3'
+        : 'shield-check'
+
+  const ringAria = result
+    ? safeDays === null
+      ? '证书有效期未知'
+      : safeDays < 0
+        ? `证书已过期 ${Math.abs(safeDays)} 天`
+        : `剩余有效期 ${safeDays} 天`
+    : certState === 'loading'
+      ? '正在读取证书有效期'
+      : certState === 'error'
+        ? '未能读取证书有效期'
+        : '尚未检测证书'
+
+  const issuerShort = shortIssuer(result?.issuer)
+
+  return (
+    <div className="pb-tools-tab pb-tools-tab-cert" data-cert-state={certState}>
+      <TechStage
+        icon="shield-check"
+        kicker="TLS CERT INSPECTOR"
+        title="证书检测"
+        description="连接目标的 TLS 端口，读取证书主体、签发者、有效期、SAN 与握手参数；证书链与主机名会在本机完成校验。"
+        tone={stageTone}
+        className={cn('pb-cert-stage', `is-${certState}`)}
+        badges={
+          <>
+            <Badge tone={result ? (authorized ? 'good' : 'warn') : 'neutral'} dot>
+              {result ? (authorized ? '校验通过' : '校验未通过') : certState === 'loading' ? '正在读取' : '本机直连'}
+            </Badge>
+            <Badge tone="neutral" dot>
+              不发送业务数据
+            </Badge>
+          </>
+        }
+      >
+        <div className="pb-cert-hero-main">
+          <div className="pb-cert-hero-status">
+            <span className="pb-tools-stage-kicker-label">
+              <i />
+              CERTIFICATE POSTURE · VALIDITY
+            </span>
+            <span className={cn('pb-tools-stage-pill', pillTone)}>
+              <i />
+              {statusLabel}
+            </span>
+          </div>
+          <div className="pb-cert-hero-readout">
+            <span className={cn('pb-tools-stage-readout pb-cert-readout is-word', certState === 'loading' && 'is-running')}>
+              <b>{readoutText}</b>
+            </span>
+          </div>
+          <p className="pb-cert-hero-sub">{heroSub}</p>
+          <div className="pb-cert-hero-tags">
+            <span className="pb-tools-stage-tag">
+              <Icon name="laptop" size={11} /> 本机直连
+            </span>
+            <span className="pb-tools-stage-tag">
+              <Icon name="shield-check" size={11} />{' '}
+              {result ? (authorized ? '证书链 + 主机名校验通过' : '校验未通过') : '等待校验'}
+            </span>
+            <span className="pb-tools-stage-tag">
+              <Icon name="key" size={11} /> {result?.protocol || (result ? 'TLS' : 'TLS 握手')}
+            </span>
+            {result?.valid_to && (
+              <span className="pb-tools-stage-tag">
+                <Icon name="clock-3" size={11} /> 到期 {formatCertDate(result.valid_to).split(' ')[0]}
+              </span>
+            )}
+          </div>
+          {result && !authorized && (
+            <div className="pb-tools-stage-warning pb-cert-hero-warning">
+              <Icon name="circle-alert" size={13} />
+              <span>证书链或主机名校验未通过，请勿在敏感场景继续访问该站点。</span>
+            </div>
+          )}
+        </div>
+
+        <div className={cn('pb-cert-instrument', `is-${certState}`)}>
+          <div className="pb-cert-instrument-head">
+            <span className="pb-tools-stage-kicker-label">
+              <i />
+              VALIDITY ARC
+            </span>
+            <span className="pb-cert-instrument-meta">
+              {result
+                ? `有效期 ${validityDays || '—'} 天`
+                : certState === 'loading'
+                  ? '读取中…'
+                  : certState === 'error'
+                    ? '未获取'
+                    : '等待检测'}
+            </span>
+          </div>
+          <div className="pb-cert-ring-wrap">
+            <svg
+              className="pb-cert-ring-svg"
+              viewBox="0 0 200 200"
+              role="img"
+              aria-label={ringAria}
+              data-fraction={fraction.toFixed(3)}
+            >
+              <circle className="pb-cert-ring-ticks" cx="100" cy="100" r="94" />
+              <circle className="pb-cert-ring-track" cx="100" cy="100" r="82" />
+              <circle
+                className="pb-cert-ring-progress"
+                cx="100"
+                cy="100"
+                r={CERT_RING_RADIUS}
+                strokeDasharray={CERT_RING_LENGTH}
+                strokeDashoffset={ringDash}
+                transform="rotate(-90 100 100)"
+              />
+              <circle className="pb-cert-ring-mark" cx="100" cy="18" r="3" />
+            </svg>
+            <div className="pb-cert-ring-center">
+              {result ? (
+                <>
+                  <span className="pb-cert-ring-cap">{safeDays !== null && safeDays < 0 ? '已过期' : '剩余'}</span>
+                  <strong>{safeDays !== null ? Math.abs(safeDays) : '—'}</strong>
+                  <span className="pb-cert-ring-unit">天</span>
+                </>
+              ) : certState === 'loading' ? (
+                <>
+                  <ToolsSpinner />
+                  <span className="pb-cert-ring-wait">检测中</span>
+                </>
+              ) : certState === 'error' ? (
+                <>
+                  <Icon name="circle-alert" size={22} />
+                  <span className="pb-cert-ring-wait">未获取</span>
+                </>
+              ) : (
+                <>
+                  <Icon name="shield-check" size={22} />
+                  <span className="pb-cert-ring-wait">待检测</span>
+                </>
+              )}
+            </div>
+            <span className="pb-cert-ring-shield" aria-hidden="true">
+              <Icon name="shield-check" size={14} />
+            </span>
+          </div>
+          <div className="pb-cert-ring-legend">
+            <div className="pb-cert-ring-legend-head">
+              <span>有效期弧</span>
+              <strong>{result ? `${ringPct}%` : '—'}</strong>
+            </div>
+            <div className="pb-cert-ring-tier">
+              <span className={cn('is-good', hasResult && daysInfo.tone === 'good' && 'is-on')}>
+                <i aria-hidden="true" /> 正常 &gt; 30 天
+              </span>
+              <span className={cn('is-warn', hasResult && daysInfo.tone === 'warn' && 'is-on')}>
+                <i aria-hidden="true" /> 临期 0–30 天
+              </span>
+              <span className={cn('is-bad', hasResult && daysInfo.tone === 'bad' && 'is-on')}>
+                <i aria-hidden="true" /> 过期 &lt; 0 天
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="pb-tools-stage-metrics pb-cert-metrics">
+          <div className="pb-tools-stage-metric">
+            <small>
+              <Icon name="key" size={11} /> TLS 版本
+            </small>
+            <strong className={cn('is-text', !result?.protocol && 'is-placeholder')}>{result?.protocol || '—'}</strong>
+            <span>{result?.protocol ? 'TLS 握手协商结果' : '检测后显示协议版本'}</span>
+          </div>
+          <div className="pb-tools-stage-metric">
+            <small>
+              <Icon name="key" size={11} /> 加密套件
+            </small>
+            <strong className={cn('is-text', !result?.cipher && 'is-placeholder')}>{result?.cipher || '—'}</strong>
+            <span>{result?.cipher ? 'TLS 对称加密套件' : '检测后显示加密套件'}</span>
+          </div>
+          <div className="pb-tools-stage-metric">
+            <small>
+              <Icon name="file-text" size={11} /> 签发者
+            </small>
+            <strong className={cn('is-text', !result?.issuer && 'is-placeholder')} title={result?.issuer || undefined}>
+              {issuerShort}
+            </strong>
+            <span>{result?.issuer ? '证书颁发机构 (Issuer)' : '检测后显示签发者'}</span>
+          </div>
+          <div className="pb-tools-stage-metric">
+            <small>
+              <Icon name="globe" size={11} /> 主机名校验
+            </small>
+            <strong
+              className={cn('is-text', !result && 'is-placeholder', result && (authorized ? 'is-ok' : 'is-danger'))}
+            >
+              {result ? (authorized ? '已通过' : '未通过') : '—'}
+            </strong>
+            <span>{result ? '证书链 + 主机名 SAN 校验' : '检测后显示校验结果'}</span>
+          </div>
+        </div>
+      </TechStage>
+
+      <section className="pb-card pb-tools-tech-panel pb-cert-target-card" aria-label="证书检测目标">
+        <div className="pb-tools-card-head pb-cert-target-head">
+          <div className="pb-tools-card-title">
+            <span className="pb-tools-card-icon" aria-hidden="true">
+              <Icon name="shield-check" size={17} />
+            </span>
+            <div>
+              <span className="pb-tools-tech-eyebrow">
+                <i />
+                TARGET ENDPOINT
+              </span>
+              <h2>检测目标</h2>
+              <p>输入域名或 IP 与端口，读取目标 TLS 证书链、有效期与握手参数。</p>
+            </div>
+          </div>
+          <Badge tone="neutral" dot>
+            本机直连
+          </Badge>
+        </div>
+
+        <form onSubmit={submit} noValidate className="pb-cert-form">
+          <div className="pb-cert-form-grid">
+            <ToolsField
+              htmlFor="pb-tools-cert-host"
+              label="域名或 IP"
+              aside="HOST"
+              className="pb-tools-grow-field pb-cert-host-field"
+              hint="例如 example.com 或 www.baidu.com"
+            >
+              <input
+                id="pb-tools-cert-host"
+                className="pb-tools-input pb-tools-mono-input"
+                type="text"
+                placeholder="域名或 IP，例如 example.com"
+                autoComplete="off"
+                spellCheck={false}
+                value={host}
+                onChange={(event) => setHost(event.target.value)}
+                disabled={loading}
+              />
+            </ToolsField>
+            <ToolsField
+              htmlFor="pb-tools-cert-port"
+              label="端口"
+              aside="PORT"
+              className="pb-tools-narrow-field pb-cert-port-field"
+              hint="默认 443 · 1–65535"
+            >
+              <input
+                id="pb-tools-cert-port"
+                className="pb-tools-input pb-tools-mono-input"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={65535}
+                step={1}
+                value={port}
+                onChange={(event) => setPort(event.target.value)}
+                disabled={loading}
+              />
+            </ToolsField>
+          </div>
+
+          <ToolsNote icon="info">
+            检测从本机直连目标端口，仅读取 TLS 握手与证书信息，不会发送业务数据。证书链与主机名会在本机完成校验。
+          </ToolsNote>
+
+          <div className="pb-tools-form-foot pb-cert-form-foot">
+            <div className="pb-tools-actions">
+              <button
+                id="pb-tools-cert-check"
+                type="submit"
+                className="pb-btn pb-btn-primary pb-tools-btn"
+                disabled={loading}
+                aria-busy={loading}
+              >
+                {loading ? <ToolsSpinner small /> : <Icon name="shield-check" size={15} />}
+                {loading ? '检测中…' : '检测证书'}
+              </button>
+            </div>
+            <span className="pb-tools-actions-hint">支持域名与 IP 地址；默认检测 HTTPS 443 端口。</span>
+          </div>
+        </form>
+
+        {error && <ToolsError message={error} hint={errorHint || undefined} />}
+      </section>
+
+      <section
+        className={cn('pb-card pb-tools-tech-panel pb-cert-detail-card', !result && 'is-placeholder')}
+        aria-label="证书详情"
+        data-cert-detail={result ? 'done' : loading ? 'loading' : 'empty'}
+      >
+        <div className="pb-tools-result-head pb-cert-detail-head">
+          <div className="pb-tools-result-title">
+            <span className="pb-tools-result-icon" aria-hidden="true">
+              <Icon name="shield-check" size={17} />
+            </span>
+            <div>
+              <span className="pb-tools-tech-eyebrow">
+                <i />
+                CERTIFICATE RECORD
+              </span>
+              <h3>证书详情</h3>
+              <p>证书链、有效期、SAN 与 TLS 握手信息</p>
+            </div>
+          </div>
+          {result ? (
+            <Badge tone={verdictTone === 'neutral' ? 'neutral' : verdictTone} dot>
+              {statusLabel}
+            </Badge>
+          ) : (
+            <Badge tone="neutral" dot>
+              {loading ? '正在检测' : error ? '暂无详情' : '等待检测'}
+            </Badge>
+          )}
+        </div>
+
+        {result ? (
+          <div
+            id="pb-tools-cert-result"
+            className="pb-cert-result"
+            data-cert-result="done"
+            data-authorized={String(authorized)}
+            aria-live="polite"
+          >
+            {!authorized && (
+              <ToolsNote tone="warn" icon="circle-alert" className="pb-tools-result-note">
+                证书链或主机名校验未通过，请勿在敏感场景继续访问该站点。
+              </ToolsNote>
+            )}
+
+            <div className={cn('pb-cert-verdict', `is-${verdictTone}`)}>
+              <span className="pb-cert-verdict-icon" aria-hidden="true">
+                <Icon name={verdictIcon} size={22} />
+              </span>
+              <div className="pb-cert-verdict-body">
+                <span className="pb-cert-target">
+                  <Icon name="globe" size={12} /> {result.host || host}:{result.port || port}
+                </span>
+                <strong className="pb-cert-verdict-title">{verdictTitle}</strong>
+                <p>{verdictText}</p>
+              </div>
+              <span className="pb-cert-verdict-days">{daysInfo.label}</span>
+            </div>
+
+            <div className="pb-cert-dates">
+              <div className="pb-cert-date-tile">
+                <small>
+                  <Icon name="clock-3" size={11} /> 生效时间
+                </small>
+                <strong title={result.valid_from || undefined}>{formatCertDate(result.valid_from)}</strong>
+                <span>Not Before · 证书开始生效</span>
+              </div>
+              <div className="pb-cert-date-tile">
+                <small>
+                  <Icon name="clock-3" size={11} /> 到期时间
+                </small>
+                <strong title={result.valid_to || undefined}>{formatCertDate(result.valid_to)}</strong>
+                <span>Not After · 证书到期时间</span>
+              </div>
+              <div
+                className={cn('pb-tools-cert-days pb-cert-date-tile pb-cert-days-tile', `is-${daysInfo.tone}`)}
+                data-days-tone={daysInfo.tone}
+              >
+                <small>
+                  <Icon name="shield-check" size={11} /> 剩余有效期
+                </small>
+                <strong className="pb-cert-days-text">{daysInfo.text}</strong>
+                <span className="pb-cert-days-meta">
+                  <Badge tone={daysInfo.tone} dot>
+                    {daysInfo.label}
+                  </Badge>
+                  <em>DAY COUNT</em>
+                </span>
+              </div>
+            </div>
+
+            <div className="pb-tools-cert-fields pb-cert-fields">
+              <div className="pb-tools-cert-field">
+                <small>
+                  <Icon name="circle-user-round" size={11} /> 主体 (Subject)
+                </small>
+                <span title={result.subject || undefined}>{result.subject || '—'}</span>
+              </div>
+              <div className="pb-tools-cert-field">
+                <small>
+                  <Icon name="file-text" size={11} /> 签发者 (Issuer)
+                </small>
+                <span title={result.issuer || undefined}>{result.issuer || '—'}</span>
+              </div>
+              <div className="pb-tools-cert-field">
+                <small>
+                  <Icon name="key" size={11} /> TLS 协议
+                </small>
+                <code>{result.protocol || '—'}</code>
+              </div>
+              <div className="pb-tools-cert-field">
+                <small>
+                  <Icon name="key" size={11} /> 加密套件
+                </small>
+                <code>{result.cipher || '—'}</code>
+              </div>
+              <div className="pb-tools-cert-field">
+                <small>
+                  <Icon name="tags" size={11} /> 序列号 (Serial)
+                </small>
+                <code>{result.serial || '—'}</code>
+              </div>
+              <div className="pb-tools-cert-field">
+                <small>
+                  <Icon name="shield-check" size={11} /> 授权校验
+                </small>
+                <span className={cn('pb-tools-cert-auth', authorized ? 'is-ok' : 'is-bad')}>
+                  {authorized ? (
+                    <>
+                      <Icon name="circle-check" size={14} /> 已通过证书链与主机名校验
+                    </>
+                  ) : (
+                    <>
+                      <Icon name="circle-alert" size={14} /> 未通过校验
+                    </>
+                  )}
+                </span>
+              </div>
+            </div>
+
+            <div className="pb-tools-cert-san pb-cert-san">
+              <div className="pb-tools-cert-san-head">
+                <div>
+                  <span className="pb-tools-tech-eyebrow">
+                    <i />
+                    SUBJECT ALT NAMES
+                  </span>
+                  <h4>SAN · 主题备用名称</h4>
+                </div>
+                <span className="pb-cert-san-count">{san.length} 个</span>
+              </div>
+              {san.length === 0 ? (
+                <p className="pb-tools-muted pb-cert-san-empty">该证书未提供 SAN 扩展。</p>
+              ) : (
+                <ul className="pb-tools-san-list">
+                  {san.map((name, index) => (
+                    <li key={`${name}-${index}`}>
+                      <Icon name="globe" size={12} />
+                      <code title={name}>{name}</code>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : loading ? (
+          <div className="pb-cert-skeleton" role="status" aria-live="polite">
+            <div className="pb-cert-skeleton-head">
+              <ToolsSpinner small />
+              <span>
+                正在读取 <code>{host.trim() || '目标主机'}:{port || '443'}</code> 的证书链与握手信息…
+              </span>
+            </div>
+            <div className="pb-cert-skeleton-grid is-three">
+              <span className="is-tall" />
+              <span className="is-tall" />
+              <span className="is-tall" />
+            </div>
+            <div className="pb-cert-skeleton-grid is-two">
+              <span />
+              <span />
+              <span />
+              <span />
+            </div>
+            <div className="pb-cert-skeleton-grid is-san">
+              <span />
+              <span />
+              <span />
+            </div>
+          </div>
+        ) : (
+          <div className="pb-cert-empty">
+            <span className="pb-cert-empty-icon" aria-hidden="true">
+              <Icon name={error ? 'circle-alert' : 'shield-check'} size={18} />
+            </span>
+            <div>
+              <strong>{error ? '检测未完成，暂无证书详情' : '尚未检测证书'}</strong>
+              <small>
+                {error
+                  ? '请根据上方错误提示修正目标后重新检测，读取到的证书信息会显示在这里。'
+                  : '输入域名或 IP 并点击「检测证书」，有效期与签发信息会显示在这里。'}
+              </small>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function certRingLengthDash(fraction: number): number {
+  const clamped = Math.min(1, Math.max(0, fraction))
+  return CERT_RING_LENGTH * (1 - clamped)
+}

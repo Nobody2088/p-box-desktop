@@ -1,0 +1,1535 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   PBox 网络工具 · 探针三页（IP 查询 / Ping 测试 / 端口扫描）
+   NOC Instrument Deck — 共享舞台（tools-tech.css）之上的专属仪器 + 对称工作卡。
+   所有选择器都提升到 .pb-tools-page / 标签页作用域，避免被 pages-tools.css 旧规则覆盖。
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ───────────────────────────── shared probe chrome ───────────────────────────── */
+
+.pb-tools-page .pb-probe-tab {
+  gap: 12px;
+  min-width: 0;
+  container-type: inline-size;
+  container-name: pb-probe;
+}
+.pb-tools-page .pb-probe-tab > .pb-tools-stage { width: 100%; margin: 0; }
+
+.pb-tools-page .pb-probe-card.pb-tools-form-card,
+.pb-tools-page .pb-probe-card.pb-tools-result {
+  position: relative;
+  padding: 17px 18px;
+  border-radius: 18px;
+  min-width: 0;
+  background: var(--pb-card-bg);
+  border: 1px solid var(--pb-card-border);
+  box-shadow: var(--pb-shadow);
+  backdrop-filter: blur(18px);
+}
+.pb-tools-page .pb-probe-card.pb-tools-result { overflow: hidden; }
+
+.pb-tools-page .pb-probe-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  margin-bottom: 13px;
+  min-width: 0;
+}
+.pb-tools-page .pb-probe-card-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+.pb-tools-page .pb-probe-card-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: var(--main);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--main) 13%, var(--panel)), color-mix(in srgb, var(--main) 4%, var(--panel)));
+  border: 1px solid color-mix(in srgb, var(--main) 22%, var(--line));
+  box-shadow: inset 0 1px 0 #ffffff5c, 0 7px 15px -11px color-mix(in srgb, var(--main) 46%, transparent);
+}
+.pb-tools-page .pb-probe-card-copy { min-width: 0; }
+.pb-tools-page .pb-probe-card-copy h3 {
+  margin: 1px 0 0;
+  font: 650 15px/1.4 var(--title);
+  letter-spacing: -0.15px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-probe-card-copy p {
+  margin: 3px 0 0;
+  max-width: 80ch;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-probe-card-aside {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 3px;
+  min-width: 0;
+}
+.pb-tools-page .pb-probe-card-aside .pb-badge { height: 28px; }
+.pb-tools-page .pb-probe-card-aside .pb-tools-copy-btn { height: 28px; }
+.pb-tools-page .pb-probe-card-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pb-tools-page .pb-probe-card-aside .pb-tools-copy-btn { height: 30px; }
+
+/* controls — uniform 40px inputs / buttons across the three probe tabs */
+.pb-tools-page .pb-probe-tab .pb-tools-input {
+  height: 40px;
+  border-radius: 11px;
+  font-size: 12.5px;
+}
+.pb-tools-page .pb-probe-tab .pb-tools-mono-input { font-size: 12px; }
+.pb-tools-page .pb-probe-tab .pb-tools-textarea {
+  height: auto;
+  min-height: 88px;
+  padding: 10px 11px;
+  line-height: 1.65;
+}
+.pb-tools-page .pb-probe-tab .pb-btn {
+  height: 40px;
+  border-radius: 11px;
+  font-size: 12.5px;
+  padding: 0 16px;
+}
+.pb-tools-page .pb-probe-tab .pb-tools-field-hint { font-size: 10px; }
+
+.pb-tools-page .pb-probe-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px 18px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  min-width: 0;
+}
+.pb-tools-page .pb-probe-form-foot .pb-tools-actions-hint {
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: 68ch;
+  margin-left: auto;
+  text-align: right;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.62;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-probe-tab .pb-tools-alert { margin-top: 12px; }
+
+/* compact idle / error / loading states shared by result cards */
+.pb-tools-page .pb-probe-empty {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px dashed color-mix(in srgb, var(--main) 24%, var(--line));
+  background:
+    radial-gradient(80% 130% at 0% 50%, color-mix(in srgb, var(--main) 7%, transparent), transparent 68%),
+    color-mix(in srgb, var(--track) 76%, transparent);
+  min-width: 0;
+}
+.pb-tools-page .pb-probe-empty-art {
+  width: 58px;
+  height: 46px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  color: var(--main);
+  background: color-mix(in srgb, var(--main) 8%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--main) 17%, var(--line));
+  overflow: hidden;
+}
+.pb-tools-page .pb-probe-empty-art svg.pb-empty-wave {
+  width: 48px;
+  height: 26px;
+  fill: none;
+  stroke: var(--main);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.9;
+}
+.pb-tools-page .pb-probe-empty-art svg.pb-empty-wave circle { fill: color-mix(in srgb, var(--main) 20%, transparent); }
+.pb-tools-page .pb-probe-empty-copy { min-width: 0; }
+.pb-tools-page .pb-probe-empty-copy strong {
+  display: block;
+  font: 600 12.5px/1.4 var(--title);
+  color: var(--ink);
+}
+.pb-tools-page .pb-probe-empty-copy small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-probe-empty.is-error {
+  border-color: color-mix(in srgb, var(--bad) 28%, var(--line));
+  background: color-mix(in srgb, var(--bad) 5%, var(--track));
+}
+.pb-tools-page .pb-probe-empty.is-error .pb-probe-empty-art {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 8%, var(--panel));
+  border-color: color-mix(in srgb, var(--bad) 22%, var(--line));
+}
+
+.pb-tools-page .pb-probe-pending {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--main) 20%, var(--line));
+  background:
+    radial-gradient(70% 120% at 0% 40%, color-mix(in srgb, var(--main) 7%, transparent), transparent 70%),
+    color-mix(in srgb, var(--track) 78%, transparent);
+  padding: 12px 14px;
+  min-width: 0;
+}
+.pb-tools-page .pb-probe-pending::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 22%, color-mix(in srgb, var(--main) 8%, transparent) 48%, transparent 76%);
+  transform: translateX(-100%);
+  animation: pb-probe-shimmer 1.8s linear infinite;
+  pointer-events: none;
+}
+.pb-tools-page .pb-probe-pending-main {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.pb-tools-page .pb-probe-pending-icon {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--main);
+  background: color-mix(in srgb, var(--main) 9%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--main) 20%, var(--line));
+}
+.pb-tools-page .pb-probe-pending-main > div { min-width: 0; }
+.pb-tools-page .pb-probe-pending-main strong {
+  display: block;
+  font: 600 12.5px/1.4 var(--title);
+  color: var(--ink);
+}
+.pb-tools-page .pb-probe-pending-main small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-probe-pending-rows {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+.pb-tools-page .pb-probe-skeleton-row {
+  display: block;
+  height: 26px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--main) 5%, var(--track)), color-mix(in srgb, var(--main) 13%, var(--track)), color-mix(in srgb, var(--main) 5%, var(--track)));
+  background-size: 200% 100%;
+  animation: pb-probe-skeleton 1.5s ease-in-out infinite;
+}
+
+/* table alignment primitives */
+.pb-tools-page .pb-probe-table-wrap { margin-top: 11px; }
+.pb-tools-page .pb-probe-table-wrap .pb-tools-probe-table { table-layout: fixed; min-width: 470px; }
+.pb-tools-page .pb-probe-table-wrap .pb-tools-port-table { table-layout: fixed; min-width: 460px; }
+.pb-tools-page .pb-tools-probe-table .pb-probe-col-seq { width: 64px; }
+.pb-tools-page .pb-tools-probe-table .pb-probe-col-status { width: 104px; }
+.pb-tools-page .pb-tools-probe-table .pb-probe-col-time { width: 112px; }
+.pb-tools-page .pb-tools-probe-table .pb-tools-col-seq { width: auto; }
+.pb-tools-page .pb-tools-probe-table .pb-tools-col-status { width: auto; }
+.pb-tools-page .pb-tools-probe-table .pb-tools-col-time { width: auto; white-space: nowrap; }
+.pb-tools-page .pb-tools-port-table .pb-port-col-num { width: 96px; }
+.pb-tools-page .pb-tools-port-table .pb-port-col-svc { width: auto; }
+.pb-tools-page .pb-tools-port-table .pb-port-col-status { width: 132px; }
+.pb-tools-page .pb-tools-port-table .pb-port-col-time { width: 112px; }
+.pb-tools-page .pb-tools-probe-table tbody td,
+.pb-tools-page .pb-tools-port-table tbody td { height: 42px; }
+
+/* ───────────────────────────── IP 查询 · hero instrument ───────────────────────────── */
+
+.pb-tools-tab-iplookup .pb-tools-stage-body {
+  grid-template-columns: minmax(0, 1.42fr) minmax(250px, 0.58fr);
+  align-items: center;
+}
+.pb-tools-page .pb-ip-hero-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.pb-tools-page .pb-tools-stage .pb-tools-ip-address {
+  display: block;
+  max-width: 100%;
+  margin: 1px 0 0;
+  font: 700 clamp(30px, 3.9vw, 46px) / 1.08 var(--digits);
+  letter-spacing: -1.4px;
+  font-variant-numeric: tabular-nums;
+  color: var(--stage-ink);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  text-shadow: 0 12px 34px color-mix(in srgb, var(--tt-accent) 28%, transparent);
+}
+.pb-tools-page .pb-tools-stage .pb-tools-ip-address.is-placeholder {
+  color: color-mix(in srgb, var(--stage-ink) 36%, transparent);
+  letter-spacing: 4px;
+  text-shadow: none;
+}
+.pb-tools-page .pb-tools-stage .pb-tools-ip-address.is-long { font-size: clamp(20px, 2.7vw, 30px); letter-spacing: -0.6px; }
+.pb-tools-page .pb-ip-hero-loc {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 13px;
+  min-width: 0;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--stage-ink);
+}
+.pb-tools-page .pb-ip-hero-loc-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-ip-hero-loc-item > .icon { color: var(--tt-accent); flex: 0 0 auto; }
+.pb-tools-page .pb-ip-hero-loc-item.is-isp { color: var(--stage-muted); font-size: 11px; }
+.pb-tools-page .pb-ip-hero-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+  min-width: 0;
+}
+.pb-tools-page .pb-ip-hero-tags .pb-tools-stage-tag .pb-tools-spinner { width: 10px; height: 10px; }
+.pb-tools-page .pb-ip-hero-tags .pb-tools-stage-tag:nth-child(2) { color: var(--stage-ink); }
+
+/* globe instrument */
+.pb-tools-page .pb-ip-globe {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px 10px;
+  border-radius: 16px;
+  border: 1px solid #ffffff1f;
+  background:
+    radial-gradient(75% 70% at 50% 42%, color-mix(in srgb, var(--tt-accent) 10%, transparent), transparent 72%),
+    linear-gradient(155deg, #ffffff12, #ffffff05 56%, #ffffff0a);
+  box-shadow: inset 0 1px 0 #ffffff1c, 0 18px 34px -22px #00000066;
+  overflow: hidden;
+}
+.pb-tools-page .pb-ip-globe-head,
+.pb-tools-page .pb-port-radar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.pb-tools-page .pb-ip-globe-mode,
+.pb-tools-page .pb-port-radar-mode {
+  font: 650 8px/1.4 var(--digits);
+  letter-spacing: 0.16em;
+  color: var(--stage-faint);
+  white-space: nowrap;
+}
+.pb-tools-page .pb-ip-globe.is-active .pb-ip-globe-mode { color: var(--tt-accent); }
+.pb-tools-page .pb-ip-globe.is-scanning .pb-ip-globe-mode { color: var(--stage-amber); }
+.pb-tools-page .pb-ip-globe.is-error .pb-ip-globe-mode { color: var(--stage-red); }
+.pb-tools-page .pb-ip-globe-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 146px;
+  min-width: 0;
+}
+.pb-tools-page .pb-ip-globe-svg {
+  display: block;
+  height: 146px;
+  width: 100%;
+  max-width: 100%;
+  overflow: visible;
+}
+.pb-tools-page .pb-ip-compass text {
+  fill: var(--stage-faint);
+  font: 650 7.5px var(--digits);
+  letter-spacing: 0.12em;
+  text-anchor: middle;
+  opacity: 0.85;
+}
+.pb-tools-page .pb-ip-globe-svg :is(circle, ellipse, path, line) { vector-effect: non-scaling-stroke; }
+.pb-tools-page .pb-ip-orbit-ring { fill: none; stroke: #ffffff1f; stroke-width: 1; stroke-dasharray: 1 7; }
+.pb-tools-page .pb-ip-orbit-tick { fill: none; stroke: color-mix(in srgb, var(--tt-accent) 34%, transparent); stroke-width: 1; stroke-dasharray: 20 62; }
+.pb-tools-page .pb-ip-fixed-ring { fill: none; stroke: #ffffff1c; stroke-width: 1; }
+.pb-tools-page .pb-ip-fixed-ring.is-dashed { stroke-dasharray: 2 5; stroke: #ffffff16; }
+.pb-tools-page .pb-ip-cross path { fill: none; stroke: #ffffff33; stroke-width: 1.2; }
+.pb-tools-page .pb-ip-sphere {
+  fill: url(#pb-ip-sphere);
+  stroke: color-mix(in srgb, var(--tt-accent) 58%, #ffffff40);
+  stroke-width: 1.2;
+  filter: drop-shadow(0 0 16px color-mix(in srgb, var(--tt-accent) 30%, transparent));
+}
+.pb-tools-page .pb-ip-gridline { fill: none; stroke: #d6ecff52; stroke-width: 0.9; }
+.pb-tools-page .pb-ip-gridline.is-faint { opacity: 0.55; }
+.pb-tools-page .pb-ip-gridline.is-axis { stroke: #d6ecff52; }
+.pb-tools-page .pb-ip-globe-orbit { transform-origin: 110px 110px; animation: pb-ip-spin 38s linear infinite; }
+.pb-tools-page .pb-ip-globe-sweep { transform-origin: 110px 110px; animation: pb-ip-spin 9s linear infinite; }
+.pb-tools-page .pb-ip-sweep-edge { stroke: color-mix(in srgb, var(--tt-accent) 70%, #fff); stroke-width: 1.1; }
+.pb-tools-page .pb-ip-globe.is-scanning .pb-ip-globe-sweep { animation-duration: 1.9s; }
+.pb-tools-page .pb-ip-globe.is-active .pb-ip-globe-sweep { animation-duration: 12s; }
+.pb-tools-page .pb-ip-globe-marker { opacity: 0.34; transition: opacity 0.3s ease; }
+.pb-tools-page .pb-ip-globe-marker.is-live { opacity: 1; }
+.pb-tools-page .pb-ip-marker-halo {
+  fill: color-mix(in srgb, var(--tt-accent) 18%, transparent);
+  stroke: color-mix(in srgb, var(--tt-accent) 45%, transparent);
+  stroke-width: 1;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.pb-tools-page .pb-ip-globe-marker.is-live .pb-ip-marker-halo { animation: pb-ip-halo 2.6s ease-out infinite; }
+.pb-tools-page .pb-ip-marker-ring { fill: none; stroke: var(--tt-accent); stroke-width: 1.2; opacity: 0.82; }
+.pb-tools-page .pb-ip-marker-core { fill: var(--tt-accent); filter: drop-shadow(0 0 6px var(--tt-accent)); }
+.pb-tools-page .pb-ip-globe-tag {
+  position: absolute;
+  top: 8px;
+  right: 2px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 9px;
+  line-height: 1.5;
+  color: var(--tt-accent);
+  background: #ffffff0f;
+  border: 1px solid #ffffff20;
+  white-space: nowrap;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pb-tools-page .pb-ip-globe-scanline {
+  position: absolute;
+  left: 14%;
+  right: 14%;
+  top: 50%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--tt-accent) 70%, transparent), transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+.pb-tools-page .pb-ip-globe.is-scanning .pb-ip-globe-scanline { opacity: 0.95; animation: pb-ip-scan 1.7s ease-in-out infinite; }
+.pb-tools-page .pb-ip-globe-foot {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid #ffffff14;
+  min-width: 0;
+}
+.pb-tools-page .pb-ip-globe-cell { min-width: 0; }
+.pb-tools-page .pb-ip-globe-cell small {
+  display: block;
+  font: 600 8px/1.4 var(--digits);
+  letter-spacing: 0.14em;
+  color: var(--stage-faint);
+}
+.pb-tools-page .pb-ip-globe-cell strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--stage-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── IP query card ── */
+.pb-tools-page .pb-ip-form {
+  display: flex;
+  align-items: stretch;
+  gap: 9px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.pb-tools-page .pb-ip-search {
+  position: relative;
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+}
+.pb-tools-page .pb-ip-search > .icon {
+  position: absolute;
+  left: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--main);
+  opacity: 0.82;
+  pointer-events: none;
+  z-index: 1;
+}
+.pb-tools-page .pb-ip-search .pb-tools-input {
+  height: 42px;
+  padding: 0 38px 0 38px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--main) 3%, var(--track)), var(--track) 46%);
+}
+.pb-tools-page .pb-ip-search .pb-tools-input-clear {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+}
+.pb-tools-page .pb-ip-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.pb-tools-page .pb-ip-actions .pb-btn {
+  height: 42px;
+  border-radius: 12px;
+  padding: 0 16px;
+}
+.pb-tools-page .pb-ip-my-btn { font-weight: 500; }
+.pb-tools-page .pb-ip-query-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  margin-top: 11px;
+  min-width: 0;
+}
+.pb-tools-page .pb-ip-query-note { flex: 1 1 420px; margin: 0; min-width: 0; }
+.pb-tools-page .pb-ip-examples {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.pb-tools-page .pb-ip-examples-label {
+  font: 650 8.5px/1.4 var(--digits);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 2px;
+}
+.pb-tools-page .pb-ip-example {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font: 500 10.5px/1 var(--digits);
+  letter-spacing: 0.1px;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.pb-tools-page .pb-ip-example:hover:not(:disabled) {
+  color: var(--main);
+  border-color: color-mix(in srgb, var(--main) 38%, var(--line));
+  background: color-mix(in srgb, var(--main) 8%, var(--panel));
+}
+.pb-tools-page .pb-ip-example:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ── IP result card ── */
+.pb-tools-page .pb-ip-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 8px;
+  min-width: 0;
+}
+.pb-tools-page .pb-probe-kv {
+  position: relative;
+  min-width: 0;
+  min-height: 70px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 11px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(155deg, color-mix(in srgb, var(--panel) 58%, var(--track)), var(--track) 72%);
+  overflow: hidden;
+}
+.pb-tools-page .pb-probe-kv::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--main) 30%, transparent), transparent 72%);
+  opacity: 0.7;
+  pointer-events: none;
+}
+.pb-tools-page .pb-probe-kv:nth-child(5)::after {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--main) 46%, transparent), transparent 80%);
+}
+.pb-tools-page .pb-probe-kv > small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.4;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.pb-tools-page .pb-probe-kv > small > .icon { margin-left: auto; color: var(--main); opacity: 0.55; flex: 0 0 auto; }
+.pb-tools-page .pb-probe-kv-index {
+  font: 650 8px/1.4 var(--digits);
+  letter-spacing: 0.1em;
+  color: var(--main);
+  opacity: 0.78;
+  flex: 0 0 auto;
+}
+.pb-tools-page .pb-probe-kv-value {
+  display: block;
+  color: var(--ink);
+  font: 600 14px/1.42 var(--title);
+  letter-spacing: -0.1px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.pb-tools-page .pb-probe-kv.is-isp .pb-probe-kv-value { font-family: var(--digits); font-size: 12.5px; font-weight: 600; }
+.pb-tools-page .pb-ip-result-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--line);
+  min-width: 0;
+}
+.pb-tools-page .pb-ip-result-foot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.pb-tools-page .pb-ip-result-foot-item > .icon { color: var(--main); flex: 0 0 auto; opacity: 0.85; }
+
+.pb-tools-page .pb-ip-skeleton {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 8px;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.pb-tools-page .pb-ip-skeleton-tile {
+  display: block;
+  height: 70px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--main) 4%, var(--track)), color-mix(in srgb, var(--main) 11%, var(--track)), color-mix(in srgb, var(--main) 4%, var(--track)));
+  background-size: 220% 100%;
+  animation: pb-probe-skeleton 1.5s ease-in-out infinite;
+}
+.pb-tools-page .pb-ip-skeleton-scan {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 28%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--main) 12%, transparent), transparent);
+  animation: pb-probe-sweep 1.6s linear infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* ───────────────────────────── Ping · hero waveform ───────────────────────────── */
+
+.pb-tools-tab-ping .pb-tools-stage-body {
+  grid-template-columns: minmax(0, 1.28fr) minmax(260px, 0.72fr);
+  align-items: center;
+}
+.pb-tools-page .pb-ping-hero-copy { min-width: 0; }
+.pb-tools-page .pb-ping-readout { margin-top: 1px; }
+.pb-tools-page .pb-ping-readout > b { font-size: clamp(38px, 4.2vw, 56px); transition: opacity 0.2s ease; }
+.pb-tools-page .pb-ping-readout.is-placeholder > b { opacity: 0.42; }
+.pb-tools-page .pb-ping-readout > em { font-size: 12px; margin-left: 2px; }
+.pb-tools-page .pb-ping-target-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  margin-top: 3px;
+  min-width: 0;
+}
+.pb-tools-page .pb-ping-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--stage-ink);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.pb-tools-page .pb-ping-target > .icon { color: var(--tt-accent); flex: 0 0 auto; }
+.pb-tools-page .pb-ping-target > strong {
+  font: 600 12.5px/1.5 var(--digits);
+  color: var(--stage-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+.pb-tools-page .pb-ping-target > span { color: var(--stage-muted); font-size: 10.5px; white-space: nowrap; }
+.pb-tools-page .pb-ping-latest {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--stage-muted);
+  white-space: nowrap;
+}
+.pb-tools-page .pb-ping-latest > b { font: 650 11.5px var(--digits); color: var(--tt-accent); }
+.pb-tools-page .pb-ping-latest.is-quiet { color: var(--stage-faint); }
+.pb-tools-page .pb-ping-hero-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+  min-width: 0;
+}
+.pb-tools-page .pb-ping-metrics {
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.pb-tools-page .pb-ping-metrics .pb-tools-stage-metric { padding: 7px 9px; }
+.pb-tools-page .pb-ping-metrics .pb-tools-stage-metric > strong { font-size: 16px; }
+
+/* waveform instrument */
+.pb-tools-page .pb-ping-scope {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 11px 8px;
+  border-radius: 16px;
+  border: 1px solid #ffffff1f;
+  background:
+    radial-gradient(80% 100% at 10% 0%, color-mix(in srgb, var(--tt-accent) 9%, transparent), transparent 66%),
+    linear-gradient(155deg, #ffffff10, #ffffff05 58%, #ffffff0a);
+  box-shadow: inset 0 1px 0 #ffffff1c, 0 18px 34px -22px #00000066;
+  overflow: hidden;
+}
+.pb-tools-page .pb-ping-scope-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.pb-tools-page .pb-ping-scope-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 8.5px;
+  color: var(--stage-faint);
+  white-space: nowrap;
+}
+.pb-tools-page .pb-ping-scope-legend > span { display: inline-flex; align-items: center; gap: 3px; }
+.pb-tools-page .pb-ping-scope-legend i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.pb-tools-page .pb-ping-scope-legend i.is-ok { background: var(--tt-accent); }
+.pb-tools-page .pb-ping-scope-legend i.is-timeout { background: var(--stage-amber); }
+.pb-tools-page .pb-ping-scope-legend i.is-error { background: var(--stage-red); }
+.pb-tools-page .pb-ping-scope-canvas {
+  position: relative;
+  height: 140px;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+}
+.pb-tools-page .pb-ping-wave-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  overflow: visible;
+}
+.pb-tools-page .pb-wave-grid { stroke: #ffffff17; stroke-width: 1; stroke-dasharray: 2 5; }
+.pb-tools-page .pb-wave-grid.is-base { stroke: #ffffff30; stroke-dasharray: none; }
+.pb-tools-page .pb-wave-axis { fill: var(--stage-faint); font: 500 8px var(--digits); letter-spacing: 0.02em; }
+.pb-tools-page .pb-wave-unit { fill: var(--stage-faint); font: 650 7.5px var(--digits); letter-spacing: 0.14em; }
+.pb-tools-page .pb-wave-baseline { stroke: #ffffff2e; stroke-width: 1; stroke-dasharray: 3 4; }
+.pb-tools-page .pb-wave-baseline.is-running { stroke: color-mix(in srgb, var(--stage-amber) 60%, #ffffff20); }
+.pb-tools-page .pb-wave-scanner {
+  stroke: var(--stage-amber);
+  stroke-width: 2;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 5px var(--stage-amber));
+  animation: pb-wave-scan 1.25s ease-in-out infinite;
+}
+.pb-tools-page .pb-wave-idle-dots circle {
+  fill: color-mix(in srgb, var(--tt-accent) 60%, transparent);
+  animation: pb-wave-idle 2.1s ease-in-out infinite;
+}
+.pb-tools-page .pb-wave-bar { fill: url(#pb-ping-bar); }
+.pb-tools-page .pb-wave-line {
+  fill: none;
+  stroke: var(--tt-accent);
+  stroke-width: 2.1;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  filter: drop-shadow(0 3px 6px color-mix(in srgb, var(--tt-accent) 30%, transparent));
+}
+.pb-tools-page .pb-wave-halo { fill: color-mix(in srgb, var(--tt-accent) 12%, transparent); opacity: 0; }
+.pb-tools-page .pb-wave-point.is-success .pb-wave-halo { opacity: 1; }
+.pb-tools-page .pb-wave-dot { fill: var(--tt-accent); stroke: #0b1c3a; stroke-width: 1.4; }
+.pb-tools-page .pb-wave-point.is-timeout .pb-wave-dot.is-timeout { fill: var(--stage-amber); stroke: #1a1a12; }
+.pb-tools-page .pb-wave-point.is-timeout .pb-wave-halo { fill: color-mix(in srgb, var(--stage-amber) 12%, transparent); opacity: 1; }
+.pb-tools-page .pb-wave-cross { fill: none; stroke: var(--stage-red); stroke-width: 1.8; stroke-linecap: round; }
+.pb-tools-page .pb-wave-point.is-error .pb-wave-halo { fill: color-mix(in srgb, var(--stage-red) 12%, transparent); opacity: 1; }
+.pb-tools-page .pb-wave-seq { fill: var(--stage-faint); font: 500 7.5px var(--digits); }
+.pb-tools-page .pb-ping-scope.is-running .pb-wave-axis,
+.pb-tools-page .pb-ping-scope.is-running .pb-wave-seq { opacity: 0.6; }
+
+/* ── Ping parameter card ── */
+.pb-tools-page .pb-ping-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 11px 11px;
+  align-items: stretch;
+  min-width: 0;
+}
+.pb-tools-page .pb-ping-grid > .pb-tools-field { min-width: 0; }
+.pb-tools-page .pb-ping-type-field { grid-column: span 4; min-width: 0; margin-bottom: 0; }
+.pb-tools-page .pb-ping-host-field { grid-column: span 8; min-width: 0; }
+.pb-tools-page .pb-ping-port-field,
+.pb-tools-page .pb-ping-count-field,
+.pb-tools-page .pb-ping-timeout-field,
+.pb-tools-page .pb-ping-interval-field { grid-column: span 3; min-width: 0; }
+.pb-tools-page .pb-ping-seg {
+  display: flex;
+  width: 100%;
+  padding: 3px;
+  border-radius: 11px;
+  height: 40px;
+  align-items: center;
+  gap: 2px;
+}
+.pb-tools-page .pb-ping-seg .pb-tools-seg-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  gap: 5px;
+  font-size: 11.5px;
+}
+.pb-tools-page .pb-ping-host-field .pb-tools-input { font-size: 12.5px; }
+
+/* ── Ping result card ── */
+.pb-tools-page .pb-probe-metrics {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.pb-tools-page .pb-ping-metrics-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+}
+.pb-tools-page .pb-probe-metric.pb-tools-metric {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 64px;
+  height: 100%;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(160deg, color-mix(in srgb, var(--panel) 46%, var(--track)), var(--track) 76%);
+  min-width: 0;
+}
+.pb-tools-page .pb-probe-metric.pb-tools-metric::before {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 2px;
+  border-radius: 2px;
+  margin-bottom: 3px;
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.pb-tools-page .pb-probe-metric.pb-tools-metric.is-accent::before { background: var(--main); }
+.pb-tools-page .pb-probe-metric.pb-tools-metric.is-good::before { background: var(--ok); }
+.pb-tools-page .pb-probe-metric.pb-tools-metric.is-warn::before { background: var(--warn); }
+.pb-tools-page .pb-probe-metric.pb-tools-metric.is-bad::before { background: var(--bad); }
+.pb-tools-page .pb-probe-metric.pb-tools-metric > small {
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.4;
+  letter-spacing: 0.2px;
+}
+.pb-tools-page .pb-probe-metric.pb-tools-metric > strong {
+  display: block;
+  margin-top: 0;
+  font: 650 17px/1.3 var(--digits);
+  letter-spacing: -0.4px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+}
+.pb-tools-page .pb-probe-metric.pb-tools-metric > strong em {
+  font: 500 9.5px var(--title);
+  color: var(--muted);
+  margin-left: 1px;
+}
+.pb-tools-page .pb-probe-metric.pb-tools-metric.is-accent {
+  border-color: color-mix(in srgb, var(--main) 24%, var(--line));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--main) 10%, var(--panel)), color-mix(in srgb, var(--main) 4%, var(--track)) 78%);
+}
+.pb-tools-page .pb-probe-metric.pb-tools-metric.is-accent > strong { color: var(--main); }
+.pb-tools-page .pb-probe-metric.pb-tools-metric.is-good > strong { color: var(--ok); }
+.pb-tools-page .pb-probe-metric.pb-tools-metric.is-warn > strong { color: var(--warn); }
+.pb-tools-page .pb-probe-metric.pb-tools-metric.is-bad > strong { color: var(--bad); }
+.pb-tools-page .pb-ping-result .pb-tools-note { margin-top: 10px; }
+.pb-tools-page .pb-ping-result .pb-tools-probe-table thead th:nth-child(4) { width: auto; }
+.pb-tools-page .pb-ping-result .pb-tools-probe-row.is-error { background: color-mix(in srgb, var(--bad) 5%, transparent); }
+.pb-tools-page .pb-ping-result .pb-tools-probe-row.is-timeout { background: color-mix(in srgb, var(--warn) 5%, transparent); }
+.pb-tools-page .pb-ping-result .pb-tools-seq { height: 22px; min-width: 22px; border-radius: 6px; font-size: 10px; }
+.pb-tools-page .pb-ping-result .pb-tools-probe-table tbody td { font-size: 11px; }
+.pb-tools-page .pb-ping-result .pb-tools-probe-table thead th { padding-top: 7px; padding-bottom: 7px; }
+.pb-tools-page .pb-ping-result .pb-tools-probe-table tbody td { padding-top: 7px; padding-bottom: 7px; }
+
+/* ───────────────────────────── Port scan · hero radar ───────────────────────────── */
+
+.pb-tools-tab-portscan .pb-tools-stage-body {
+  grid-template-columns: minmax(0, 1.42fr) minmax(240px, 0.58fr);
+  align-items: center;
+}
+.pb-tools-page .pb-port-hero-copy { min-width: 0; }
+.pb-tools-page .pb-port-readout { margin-top: 1px; }
+.pb-tools-page .pb-port-readout > b { font-size: clamp(40px, 4.3vw, 58px); }
+.pb-tools-page .pb-port-metrics {
+  width: 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.pb-tools-page .pb-port-metrics .pb-tools-stage-metric { padding: 7px 8px; }
+.pb-tools-page .pb-port-metrics .pb-tools-stage-metric > strong { font-size: 15.5px; }
+.pb-tools-page .pb-port-metrics .pb-tools-stage-metric > small { font-size: 8.5px; }
+
+.pb-tools-page .pb-port-radar {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 11px 10px;
+  border-radius: 16px;
+  border: 1px solid #ffffff1f;
+  background:
+    radial-gradient(86% 78% at 50% 44%, color-mix(in srgb, var(--tt-accent) 10%, transparent), transparent 72%),
+    linear-gradient(155deg, #ffffff10, #ffffff05 58%, #ffffff0a);
+  box-shadow: inset 0 1px 0 #ffffff1c, 0 18px 34px -22px #00000066;
+  overflow: hidden;
+}
+.pb-tools-page .pb-port-radar.is-running .pb-port-radar-mode { color: var(--stage-amber); }
+.pb-tools-page .pb-port-radar.is-hit .pb-port-radar-mode { color: var(--tt-accent); }
+.pb-tools-page .pb-port-radar.is-error .pb-port-radar-mode { color: var(--stage-red); }
+.pb-tools-page .pb-port-radar-scope {
+  position: relative;
+  width: 100%;
+  max-width: 190px;
+  aspect-ratio: 1 / 1;
+  margin: 1px auto 0;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.pb-tools-page .pb-port-radar-scope::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--tt-accent) 11%, transparent), transparent 68%);
+  box-shadow: 0 0 34px -8px color-mix(in srgb, var(--tt-accent) 30%, transparent), inset 0 0 26px #00000030;
+}
+.pb-tools-page .pb-port-radar-ring { position: absolute; border-radius: 50%; border: 1px solid #ffffff26; }
+.pb-tools-page .pb-port-radar-ring.is-1 { inset: 0; border-color: color-mix(in srgb, var(--tt-accent) 34%, #ffffff20); }
+.pb-tools-page .pb-port-radar-ring.is-2 { inset: 17%; border-style: dashed; border-color: #ffffff24; }
+.pb-tools-page .pb-port-radar-ring.is-3 { inset: 34%; border-color: #ffffff2e; }
+.pb-tools-page .pb-port-radar-axis { position: absolute; }
+.pb-tools-page .pb-port-radar-axis.is-x {
+  left: 5%;
+  right: 5%;
+  top: 50%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #ffffff22 18%, #ffffff22 82%, transparent);
+}
+.pb-tools-page .pb-port-radar-axis.is-y {
+  top: 5%;
+  bottom: 5%;
+  left: 50%;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, #ffffff22 18%, #ffffff22 82%, transparent);
+}
+.pb-tools-page .pb-port-radar-sweep {
+  position: absolute;
+  inset: 4%;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 284deg,
+    color-mix(in srgb, var(--tt-accent) 7%, transparent) 320deg,
+    color-mix(in srgb, var(--tt-accent) 46%, transparent) 352deg,
+    color-mix(in srgb, var(--tt-accent) 80%, transparent) 360deg
+  );
+  animation: pb-port-sweep 14s linear infinite;
+  pointer-events: none;
+}
+.pb-tools-page .pb-port-radar.is-running .pb-port-radar-sweep { animation-duration: 1.8s; }
+.pb-tools-page .pb-port-radar.is-hit .pb-port-radar-sweep { animation-duration: 7.5s; }
+.pb-tools-page .pb-port-radar-core {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--tt-accent);
+  background: #ffffff0d;
+  border: 1px solid #ffffff26;
+  box-shadow: 0 0 18px -4px color-mix(in srgb, var(--tt-accent) 50%, transparent);
+  z-index: 3;
+}
+.pb-tools-page .pb-port-radar-blip {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: #ffffff40;
+  z-index: 2;
+  transition: background 0.25s ease, box-shadow 0.25s ease;
+}
+.pb-tools-page .pb-port-radar.is-running .pb-port-radar-blip {
+  background: var(--stage-amber);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--stage-amber) 16%, transparent);
+  animation: pb-port-blip 1.2s ease-in-out infinite;
+}
+.pb-tools-page .pb-port-radar-blip.is-hit {
+  background: var(--tt-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tt-accent) 18%, transparent), 0 0 12px var(--tt-accent);
+}
+.pb-tools-page .pb-port-radar-blip.is-hit::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--tt-accent) 62%, transparent);
+  animation: pb-port-ping 2.4s ease-out infinite;
+}
+.pb-tools-page .pb-port-radar-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding-top: 6px;
+  border-top: 1px solid #ffffff14;
+  font-size: 9px;
+  line-height: 1.5;
+  color: var(--stage-faint);
+  white-space: nowrap;
+}
+.pb-tools-page .pb-port-radar-foot b {
+  color: var(--stage-ink);
+  font: 650 11px var(--digits);
+  margin-right: 2px;
+}
+
+/* ── Port parameter card ── */
+.pb-tools-page .pb-port-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+  min-width: 0;
+}
+.pb-tools-page .pb-port-hosts-field { min-width: 0; }
+.pb-tools-page .pb-port-hosts-field .pb-tools-textarea {
+  flex: 1 1 auto;
+  min-height: 96px;
+  resize: vertical;
+  font-size: 12px;
+}
+.pb-tools-page .pb-port-side {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px 10px;
+  align-content: start;
+  min-width: 0;
+}
+.pb-tools-page .pb-port-ports-field { grid-column: span 2; min-width: 0; }
+.pb-tools-page .pb-port-timeout-field { min-width: 0; }
+.pb-tools-page .pb-port-range-field { min-width: 0; }
+.pb-tools-page .pb-port-range-tile {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 0 9px;
+  border-radius: 11px;
+  border: 1px dashed color-mix(in srgb, var(--main) 28%, var(--line));
+  background: color-mix(in srgb, var(--main) 4%, var(--track));
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
+}
+.pb-tools-page .pb-port-range-tile > .icon { color: var(--main); flex: 0 0 auto; opacity: 0.9; }
+.pb-tools-page .pb-port-range-tile strong { color: var(--ink); font: 650 12.5px/1 var(--digits); margin-left: 1px; }
+.pb-tools-page .pb-port-range-tile i { font-style: normal; color: var(--muted); opacity: 0.7; margin: 0 1px; }
+.pb-tools-page .pb-tools-field[class*='pb-port-'] > .pb-tools-field-head { min-height: 20px; }
+
+.pb-tools-page .pb-port-presets {
+  margin-top: 12px;
+  padding: 11px 12px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(155deg, color-mix(in srgb, var(--panel) 32%, var(--track)), var(--track) 72%);
+  min-width: 0;
+}
+.pb-tools-page .pb-port-presets .pb-tools-port-presets-head { margin-bottom: 9px; }
+.pb-tools-page .pb-port-presets .pb-tools-inline-btn {
+  height: 28px;
+  border-radius: 8px;
+  color: var(--main);
+  border-color: color-mix(in srgb, var(--main) 24%, var(--line));
+  background: color-mix(in srgb, var(--main) 5%, var(--panel));
+}
+.pb-tools-page .pb-port-presets .pb-tools-inline-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--main) 11%, var(--panel));
+  border-color: color-mix(in srgb, var(--main) 42%, var(--line));
+}
+.pb-tools-page .pb-port-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 7px;
+  min-width: 0;
+}
+.pb-tools-page .pb-port-chip {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  overflow: hidden;
+  padding: 0 9px 0 8px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1;
+  white-space: nowrap;
+  transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.pb-tools-page .pb-port-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--main) 34%, var(--line));
+  color: var(--ink);
+}
+.pb-tools-page .pb-port-chip-led {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.32;
+  flex: 0 0 auto;
+  transition: background 0.14s ease, opacity 0.14s ease, box-shadow 0.14s ease;
+}
+.pb-tools-page .pb-port-chip .pb-tools-port-chip-num {
+  flex: 0 0 auto;
+  font: 650 11.5px/1 var(--digits);
+  color: var(--ink);
+  letter-spacing: 0.1px;
+}
+.pb-tools-page .pb-port-chip .pb-tools-port-chip-svc {
+  margin-left: auto;
+  min-width: 0;
+  font-size: 9px;
+  opacity: 0.76;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+.pb-tools-page .pb-port-chip.is-active {
+  background: linear-gradient(150deg, color-mix(in srgb, var(--main) 13%, var(--panel)), color-mix(in srgb, var(--main) 6%, var(--panel)));
+  border-color: color-mix(in srgb, var(--main) 44%, var(--line));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--main) 16%, transparent);
+}
+.pb-tools-page .pb-port-chip.is-active .pb-tools-port-chip-num { color: var(--main); }
+.pb-tools-page .pb-port-chip.is-active .pb-tools-port-chip-svc { color: var(--main); opacity: 0.88; }
+.pb-tools-page .pb-port-chip.is-active .pb-port-chip-led {
+  background: var(--main);
+  opacity: 1;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--main) 65%, transparent);
+}
+.pb-tools-page .pb-port-chip:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ── Port result card ── */
+.pb-tools-page .pb-probe-stats.pb-tools-portstat-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 7px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+.pb-tools-page .pb-probe-stat.pb-tools-portstat {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 62px;
+  height: 100%;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--panel) 46%, var(--track)), var(--track) 76%);
+  min-width: 0;
+}
+.pb-tools-page .pb-probe-stat.pb-tools-portstat::before {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 2px;
+  border-radius: 2px;
+  margin-bottom: 3px;
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.pb-tools-page .pb-probe-stat.pb-tools-portstat.is-good::before { background: var(--ok); }
+.pb-tools-page .pb-probe-stat.pb-tools-portstat.is-warn::before { background: var(--warn); }
+.pb-tools-page .pb-probe-stat.pb-tools-portstat.is-good {
+  border-color: color-mix(in srgb, var(--ok) 26%, var(--line));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--ok) 9%, var(--panel)), color-mix(in srgb, var(--ok) 4%, var(--track)) 78%);
+}
+.pb-tools-page .pb-probe-stat.pb-tools-portstat.is-warn {
+  border-color: color-mix(in srgb, var(--warn) 24%, var(--line));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--warn) 7%, var(--panel)), var(--track) 78%);
+}
+.pb-tools-page .pb-probe-stat.pb-tools-portstat > small { color: var(--muted); font-size: 9.5px; line-height: 1.4; letter-spacing: 0.2px; }
+.pb-tools-page .pb-probe-stat.pb-tools-portstat > strong {
+  color: var(--ink);
+  font: 650 17px/1.3 var(--digits);
+  letter-spacing: -0.4px;
+  font-variant-numeric: tabular-nums;
+}
+.pb-tools-page .pb-probe-stat.pb-tools-portstat > strong.is-text { font-size: 13.5px; letter-spacing: 0; }
+.pb-tools-page .pb-probe-stat.pb-tools-portstat.is-good > strong { color: var(--ok); }
+.pb-tools-page .pb-probe-stat.pb-tools-portstat.is-warn > strong { color: var(--warn); }
+.pb-tools-page .pb-probe-stat.pb-tools-portstat.is-neutral > strong { color: var(--muted); }
+
+.pb-tools-page .pb-port-hosts { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.pb-tools-page .pb-port-host.pb-tools-port-host {
+  padding: 11px 12px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(160deg, color-mix(in srgb, var(--panel) 38%, var(--track)), color-mix(in srgb, var(--track) 70%, transparent) 74%);
+  min-width: 0;
+}
+.pb-tools-page .pb-port-host-head { min-height: 28px; }
+.pb-tools-page .pb-port-host .pb-tools-table-wrap { margin-top: 9px; }
+.pb-tools-page .pb-port-host .pb-tools-port-table tbody td { padding-top: 7px; padding-bottom: 7px; }
+.pb-tools-page .pb-port-host .pb-tools-port-table thead th { padding-top: 7px; padding-bottom: 7px; }
+.pb-tools-page .pb-port-host .pb-tools-port-table thead th:first-child { padding-left: 14px; }
+.pb-tools-page .pb-port-host .pb-tools-port-table tbody td:first-child { padding-left: 14px; }
+.pb-tools-page .pb-port-host .pb-tools-port-table tbody td:last-child { padding-right: 14px; }
+.pb-tools-page .pb-port-row.is-open {
+  background: color-mix(in srgb, var(--ok) 7%, transparent);
+  box-shadow: inset 2px 0 0 var(--ok);
+}
+.pb-tools-page .pb-port-row.is-filtered { background: color-mix(in srgb, var(--warn) 4%, transparent); }
+.pb-tools-page .pb-port-row.is-open .pb-tools-port-number { color: var(--ok); }
+.pb-tools-page .pb-port-row .pb-tools-port-number { font-size: 12px; }
+.pb-tools-page .pb-port-row .pb-tools-service { font-size: 11px; }
+.pb-tools-page .pb-port-row .pb-tools-port-time { font-size: 11px; }
+.pb-tools-page .pb-port-row .pb-tools-port-row-error { max-width: 100%; }
+
+/* ───────────────────────────── keyframes ───────────────────────────── */
+
+@keyframes pb-ip-spin { to { transform: rotate(360deg); } }
+@keyframes pb-ip-halo {
+  0% { transform: scale(0.7); opacity: 0.8; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+@keyframes pb-ip-scan {
+  0%, 100% { transform: translateY(-34px); opacity: 0.15; }
+  50% { transform: translateY(34px); opacity: 0.95; }
+}
+@keyframes pb-probe-shimmer { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+@keyframes pb-probe-sweep { from { transform: translateX(-120%); } to { transform: translateX(420%); } }
+@keyframes pb-probe-skeleton {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+@keyframes pb-wave-scan {
+  0% { transform: translateX(0); opacity: 0.2; }
+  50% { opacity: 1; }
+  100% { transform: translateX(252px); opacity: 0.2; }
+}
+@keyframes pb-wave-idle {
+  0%, 100% { opacity: 0.28; }
+  50% { opacity: 1; }
+}
+@keyframes pb-port-sweep { to { transform: rotate(360deg); } }
+@keyframes pb-port-blip {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+@keyframes pb-port-ping {
+  0% { transform: scale(0.6); opacity: 0.75; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+
+/* ───────────────────────────── responsive ───────────────────────────── */
+
+@media (max-width: 1120px) {
+  .pb-tools-page .pb-probe-card.pb-tools-form-card,
+  .pb-tools-page .pb-probe-card.pb-tools-result { padding: 15px 16px; }
+  .pb-tools-page .pb-ping-target > strong { max-width: 190px; }
+}
+
+@media (max-width: 1000px) {
+  .pb-tools-page .pb-port-fields { grid-template-columns: minmax(0, 1fr); }
+  .pb-tools-page .pb-port-hosts-field .pb-tools-textarea { min-height: 84px; flex: 0 0 auto; }
+}
+
+@media (max-width: 900px) {
+  .pb-tools-page .pb-tools-tab-iplookup .pb-tools-stage-body,
+  .pb-tools-page .pb-tools-tab-ping .pb-tools-stage-body,
+  .pb-tools-page .pb-tools-tab-portscan .pb-tools-stage-body {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 11px;
+  }
+  .pb-tools-page .pb-ip-globe { width: 100%; max-width: 380px; margin: 0 auto; }
+  .pb-tools-page .pb-ping-scope-canvas { height: 156px; }
+  .pb-tools-page .pb-port-radar { width: 100%; max-width: 360px; margin: 0 auto; }
+  .pb-tools-page .pb-port-radar-scope { max-width: 178px; }
+  .pb-tools-page .pb-ping-metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pb-tools-page .pb-probe-stats.pb-tools-portstat-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pb-tools-page .pb-ping-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 760px) {
+  .pb-tools-page .pb-probe-tab { gap: 11px; }
+  .pb-tools-page .pb-probe-card.pb-tools-form-card,
+  .pb-tools-page .pb-probe-card.pb-tools-result { padding: 14px 14px; border-radius: 16px; }
+  .pb-tools-page .pb-probe-card-mark { width: 32px; height: 32px; border-radius: 9px; }
+  .pb-tools-page .pb-probe-card-copy h3 { font-size: 14px; }
+  .pb-tools-page .pb-probe-card-copy p { font-size: 10.5px; }
+  .pb-tools-page .pb-probe-form-foot .pb-tools-actions { width: 100%; }
+  .pb-tools-page .pb-probe-form-foot .pb-tools-actions .pb-btn { flex: 1 1 auto; }
+  .pb-tools-page .pb-probe-form-foot .pb-tools-actions-hint { flex-basis: 100%; text-align: left; margin-left: 0; max-width: none; }
+
+  .pb-tools-page .pb-ip-form { gap: 8px; }
+  .pb-tools-page .pb-ip-search { flex-basis: 100%; }
+  .pb-tools-page .pb-ip-actions { width: 100%; }
+  .pb-tools-page .pb-ip-actions .pb-btn { flex: 1 1 130px; min-width: 0; padding: 0 10px; }
+  .pb-tools-page .pb-ip-query-note { flex-basis: 100%; }
+  .pb-tools-page .pb-ip-examples { flex: 1 1 100%; }
+
+  .pb-tools-page .pb-ping-type-field,
+  .pb-tools-page .pb-ping-host-field { grid-column: span 12; }
+  .pb-tools-page .pb-ping-port-field,
+  .pb-tools-page .pb-ping-count-field,
+  .pb-tools-page .pb-ping-timeout-field,
+  .pb-tools-page .pb-ping-interval-field { grid-column: span 6; }
+  .pb-tools-page .pb-ping-target > strong { max-width: 100%; }
+
+  .pb-tools-page .pb-port-range-tile { padding: 0 7px; gap: 3px; font-size: 9px; }
+  .pb-tools-page .pb-port-chips { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; }
+  .pb-tools-page .pb-port-chip { height: 34px; padding: 0 8px 0 7px; }
+}
+
+@media (max-width: 620px) {
+  .pb-tools-page .pb-ip-kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-ip-skeleton { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-ping-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-probe-stats.pb-tools-portstat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-port-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-probe-card-aside { padding-top: 0; }
+  .pb-tools-page .pb-probe-card-aside .pb-tools-copy-btn { height: 30px; }
+}
+
+@media (max-width: 520px) {
+  .pb-tools-page .pb-probe-card.pb-tools-form-card,
+  .pb-tools-page .pb-probe-card.pb-tools-result { padding: 12px 12px; border-radius: 15px; }
+  .pb-tools-page .pb-probe-card-head { margin-bottom: 11px; gap: 7px 10px; }
+  .pb-tools-page .pb-probe-card-mark { width: 30px; height: 30px; border-radius: 9px; }
+  .pb-tools-page .pb-probe-card-title { gap: 8px; flex-basis: 100%; }
+  .pb-tools-page .pb-probe-card-copy h3 { font-size: 13.5px; }
+  .pb-tools-page .pb-probe-empty { padding: 10px 11px; gap: 10px; }
+  .pb-tools-page .pb-probe-empty-art { width: 46px; height: 40px; border-radius: 10px; }
+  .pb-tools-page .pb-probe-pending { padding: 10px 11px; }
+  .pb-tools-page .pb-ip-hero-loc { font-size: 11px; gap: 3px 10px; }
+  .pb-tools-page .pb-ip-globe-stage { height: 132px; }
+  .pb-tools-page .pb-ip-globe-svg { height: 132px; }
+  .pb-tools-page .pb-ip-kv-grid { gap: 6px; }
+  .pb-tools-page .pb-probe-kv { min-height: 64px; padding: 9px 9px 10px; }
+  .pb-tools-page .pb-probe-kv-value { font-size: 12.5px; }
+  .pb-tools-page .pb-probe-kv.is-isp .pb-probe-kv-value { font-size: 11.5px; }
+  .pb-tools-page .pb-ping-grid { gap: 10px 9px; }
+  .pb-tools-page .pb-ping-target > strong { font-size: 11.5px; }
+  .pb-tools-page .pb-ping-scope-canvas { height: 134px; }
+  .pb-tools-page .pb-ping-result .pb-tools-probe-table thead th,
+  .pb-tools-page .pb-ping-result .pb-tools-probe-table tbody td { padding-left: 8px; padding-right: 8px; }
+  .pb-tools-page .pb-probe-table-wrap .pb-tools-probe-table { min-width: 330px; }
+  .pb-tools-page .pb-tools-probe-table .pb-probe-col-seq { width: 48px; }
+  .pb-tools-page .pb-tools-probe-table .pb-probe-col-status { width: 84px; }
+  .pb-tools-page .pb-tools-probe-table .pb-probe-col-time { width: 84px; }
+  .pb-tools-page .pb-probe-table-wrap .pb-tools-port-table { min-width: 322px; }
+  .pb-tools-page .pb-tools-port-table .pb-port-col-num { width: 62px; }
+  .pb-tools-page .pb-tools-port-table .pb-port-col-status { width: 102px; }
+  .pb-tools-page .pb-tools-port-table .pb-port-col-time { width: 78px; }
+  .pb-tools-page .pb-port-row .pb-tools-port-row-error { font-size: 8.5px; }
+  .pb-tools-page .pb-port-fields { gap: 10px; }
+  .pb-tools-page .pb-port-side { gap: 10px 8px; }
+  .pb-tools-page .pb-port-range-tile { padding: 0 6px; font-size: 8.5px; gap: 2px; }
+  .pb-tools-page .pb-port-range-tile > .icon { display: none; }
+  .pb-tools-page .pb-port-chips { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pb-tools-page .pb-port-chip { padding: 0 6px 0 6px; gap: 4px; }
+  .pb-tools-page .pb-port-chip .pb-tools-port-chip-svc { font-size: 8.5px; }
+  .pb-tools-page .pb-port-host.pb-tools-port-host { padding: 9px 9px 10px; }
+  .pb-tools-page .pb-port-host-head .pb-tools-port-host-title > strong { font-size: 11.5px; }
+  .pb-tools-page .pb-probe-stat.pb-tools-portstat { padding: 8px 9px; min-height: 58px; }
+  .pb-tools-page .pb-probe-metric.pb-tools-metric { padding: 8px 9px; min-height: 60px; }
+  .pb-tools-page .pb-ip-result-foot { gap: 4px 10px; }
+}
+
+@media (max-width: 430px) {
+  .pb-tools-page .pb-probe-card.pb-tools-form-card,
+  .pb-tools-page .pb-probe-card.pb-tools-result { padding: 11px 11px; }
+  .pb-tools-page .pb-ping-metrics .pb-tools-stage-metric > strong { font-size: 14.5px; }
+  .pb-tools-page .pb-probe-metric.pb-tools-metric > strong,
+  .pb-tools-page .pb-probe-stat.pb-tools-portstat > strong { font-size: 15.5px; }
+  .pb-tools-page .pb-probe-metric.pb-tools-metric > strong { white-space: normal; }
+  .pb-tools-page .pb-port-presets { padding: 9px 9px 10px; }
+  .pb-tools-page .pb-port-presets .pb-tools-port-presets-head { gap: 5px 8px; }
+}
+
+/* ───────────────────────────── reduced motion ───────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-tools-page .pb-probe-tab *,
+  .pb-tools-page .pb-probe-tab *::before,
+  .pb-tools-page .pb-probe-tab *::after { animation: none !important; transition: none !important; }
+}
+body.still .pb-tools-page .pb-probe-tab *,
+body.still .pb-tools-page .pb-probe-tab *::before,
+body.still .pb-tools-page .pb-probe-tab *::after { animation: none !important; transition: none !important; }
+
+
+/* extreme narrow fallback: covers shells that keep the desktop rail at 430px (panel ≈ 198px)
+   without touching the normal mobile layout (panel ≈ 360px when the mobile shell is active). */
+@container pb-probe (max-width: 320px) {
+  .pb-tools-page .pb-ip-actions { width: 100%; flex-wrap: wrap; }
+  .pb-tools-page .pb-ip-actions .pb-btn { flex: 1 1 100%; }
+  .pb-tools-page .pb-ip-search { flex-basis: 100%; }
+  .pb-tools-page .pb-ping-type-field,
+  .pb-tools-page .pb-ping-host-field { grid-column: span 12; }
+  .pb-tools-page .pb-ping-port-field,
+  .pb-tools-page .pb-ping-count-field,
+  .pb-tools-page .pb-ping-timeout-field,
+  .pb-tools-page .pb-ping-interval-field { grid-column: span 12; }
+  .pb-tools-page .pb-ping-seg { height: auto; flex-wrap: wrap; }
+  .pb-tools-page .pb-ping-seg .pb-tools-seg-btn { flex: 1 1 100%; }
+  .pb-tools-page .pb-ping-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-port-side { grid-template-columns: minmax(0, 1fr); }
+  .pb-tools-page .pb-port-ports-field { grid-column: span 1; }
+  .pb-tools-page .pb-port-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-ip-kv-grid,
+  .pb-tools-page .pb-ip-skeleton,
+  .pb-tools-page .pb-ping-metrics-grid,
+  .pb-tools-page .pb-probe-stats.pb-tools-portstat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-tools-page .pb-ip-examples { gap: 4px; }
+  .pb-tools-page .pb-ping-scope-canvas { height: 140px; }
+}

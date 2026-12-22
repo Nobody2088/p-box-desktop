@@ -1,0 +1,107 @@
+/* The rail lives outside individual views, keeping focus and scroll on navigation. */
+body #app:not([hidden]){
+  --wide-rail:clamp(184px,16.5vw,238px);--rail:80px;--pad:12px;--row:clamp(40px,5.25vh,48px);
+  display:flex;flex-direction:row;height:100dvh;overflow:hidden;
+}
+body #app[data-sidebar="open"]:not([hidden]){--rail:var(--wide-rail)}
+body #app > aside.pb-sidebar{
+  box-sizing:border-box;position:relative;flex:0 0 auto;
+  /* Reserve the final space once. Animate only the visible edge so that the
+     contents and the canvas backing stores never follow intermediate widths. */
+  width:var(--wide-rail);margin-right:calc(var(--rail) - var(--wide-rail));
+  transform:translateX(calc(var(--rail) - var(--wide-rail)));height:100%;
+  z-index:30;overflow:hidden;align-items:stretch;display:flex;flex-direction:column;
+  padding:18px var(--pad) clamp(12px,2.1vh,22px);border-right:1px solid var(--line);
+  gap:0;transition:transform .18s cubic-bezier(.24,.72,.24,1);user-select:none;
+}
+body.b #app > aside.pb-sidebar{background:linear-gradient(175deg,#161d37ed,#0b1124de);border-color:#c5cffa17}
+/* Counter-translate the contents: icons stay put, only the panel moves. */
+body #app > aside.pb-sidebar > *,body #app > aside.pb-sidebar::before {
+  translate:calc(var(--wide-rail) - var(--rail)) 0;
+  transition:translate .18s cubic-bezier(.24,.72,.24,1);
+}
+body #app > aside.pb-sidebar::before{width:var(--rail)}
+body #app[data-sidebar="closed"] > aside.pb-sidebar :is(.brand,nav button,.rail-toggle){width:calc(80px - var(--pad)*2 - 1px)}
+body #app > .pb-sidebar .windows{
+  display:flex;align-self:flex-start;justify-content:center;margin:0;width:55px;height:16px;gap:7px;
+}
+body #app > .pb-sidebar .windows button{width:12px;height:12px}
+body #app > .pb-sidebar .brand{
+  display:flex;align-items:center;justify-content:flex-start;
+  width:100%;margin:clamp(18px,3.2vh,36px) 0 clamp(20px,3.7vh,44px);
+  height:40px;padding:0 10px;flex:none;gap:12px;overflow:hidden;
+  border-radius:12px;font-size:23px;letter-spacing:-.7px;line-height:1.15
+}
+body.win #app > .pb-sidebar .brand{margin-top:26px}
+body #app > .pb-sidebar .brand img{filter:none;flex:none;width:35px;height:35px}
+body #app > .pb-sidebar .brand:hover{background:var(--hover)}
+#rail-content {flex:1;display:flex;flex-direction:column;gap:20px;justify-content:space-between;min-height:0;overflow:auto;padding:3px 0}
+body #app .pb-sidebar nav{display:flex;align-items:stretch;flex-direction:column;gap:clamp(4px,.75vh,9px);width:100%;margin:0;flex:none}
+body #app .pb-sidebar nav button, body #app .pb-sidebar .rail-toggle{
+  display:flex;justify-content:flex-start;align-items:center;flex:none;gap:15px;
+  border:0;box-shadow:none;white-space:nowrap;overflow:hidden;
+  width:100%;height:var(--row);padding:0 17.5px;line-height:1.4;
+  color:var(--muted);border-radius:13px;font-size:15px;font-weight:500;text-align:left;
+}
+body #app .pb-sidebar button>svg{flex:none}
+body #app .pb-sidebar button>span{display:block;flex:none;transition:opacity .15s ease;white-space:nowrap}
+body #app[data-sidebar="closed"] .pb-sidebar button>span{visibility:hidden;opacity:0}
+body #app .pb-sidebar button:hover{background:var(--hover);color:var(--ink)}
+body #app .pb-sidebar nav button.selected{color:var(--main);background:color-mix(in srgb,var(--main) 12%,transparent);font-weight:600}
+body.a #app .pb-sidebar nav button.selected{background:#dce9ff;color:#2057d2}
+body.b #app .pb-sidebar nav button.selected{background:#9f8dff20;color:#c5baff}
+body.c #app .pb-sidebar nav button.selected{box-shadow:inset 0 0 0 1px #7bfaeb1f}
+body #app .pb-sidebar button:focus-visible{outline:2px solid var(--main);outline-offset:-2px}
+body #app .pb-sidebar .rail-toggle{margin-top:clamp(13px,2.4vh,26px);font-size:13px;position:relative;overflow:visible}
+body #app .pb-sidebar .rail-toggle::before{content:'';position:absolute;top:clamp(-14px,-1.2vh,-7px);height:1px;left:9px;right:9px;background:var(--line)}
+.rail-hint{
+ position:fixed;z-index:1200;max-width:calc(100vw - 16px);padding:7px 12px;
+ background:var(--panel);color:var(--ink);box-shadow:0 5px 19px #030b2040;
+ border:1px solid var(--line);border-radius:9px;font-size:13px;font-weight:500;line-height:1.5;
+ pointer-events:none;user-select:none;app-region:no-drag;-webkit-app-region:no-drag;
+}
+.a .rail-hint{background:#192e55;color:#fff;border-color:#223d67}
+body #app .pb-qing-titlebar{left:var(--rail)}
+body #app > main{min-width:0;flex:1}
+.pb-star-frame{min-width:0;flex:1;display:flex;flex-direction:column;overflow:hidden;container-type:inline-size}
+.b .pb-star-frame .pb-star-header{height:clamp(60px,8vh,76px);min-height:0;flex:none;display:flex;align-items:center;padding:0 2.6vw;gap:16px}
+.pb-star-header strong{font-size:21px;letter-spacing:-.5px}
+.b .pb-star-proxy{display:flex;align-items:center;padding:7px 12px;gap:7px;color:#d8defc;background:#ffffff09;border:1px solid var(--line);border-radius:30px;font-size:13px}
+.b .pb-star-proxy:hover{background:#9f8dff24}
+.b .pb-star-proxy .icon:first-child{color:var(--ok)}
+.win .pb-star-header .windows{margin-right:-1.8vw}
+.b .pb-star-frame>.pb-home-b{min-width:0;min-height:0;display:grid;flex:1;grid-template-columns:minmax(0,1fr) clamp(304px,29cqw,430px)}
+.b .pb-star-frame .space{min-width:0}
+.b .pb-star-frame .station{min-width:0}
+.b .pb-star-frame .console{min-width:min(450px,90%);max-width:94%}
+.b .pb-star-frame footer{padding-inline:3.4cqw;gap:2.5cqw;flex:none}
+.b .pb-star-frame footer .chart{min-width:0;flex:1}
+@container (max-width:1100px) {
+  .b .pb-star-frame .console{padding:11px 14px;gap:11px;bottom:3%}
+  .b .pb-star-frame .console strong{font-size:15px}
+  .b .pb-star-frame footer {padding-block:12px;min-height:91px}
+  .b .pb-star-frame .over{top:5%;left:24px}
+  .b .pb-star-frame .state{font-size:23px}
+  .b .pb-star-frame .station{padding:14px 10px;margin-block:17px}
+}
+@media(prefers-reduced-motion:reduce){
+ body #app > aside.pb-sidebar,body #app .pb-qing-titlebar,body #app .pb-sidebar button>span{transition:none}
+}
+body.still #app > aside.pb-sidebar,body.still #app .pb-qing-titlebar,body.still #app .pb-sidebar button>span{transition:none}
+
+/* Overscan the water layer. The bell's anchor stays at 66.9% of the usable
+   area, without resetting the simulation or reallocating its canvas. */
+body.c #app .pb-home-c .dive-art{
+ width:calc(100vw - 80px);left:calc(80px - var(--rail));right:auto;
+ translate:calc((var(--rail) - 80px) * .331) 0;
+ transition:translate .18s cubic-bezier(.24,.72,.24,1);
+}
+
+@media(prefers-reduced-motion:reduce) {
+ body #app > aside.pb-sidebar > *,body #app > aside.pb-sidebar::before,
+ body.c #app .pb-home-c .dive-art {transition:none}
+}
+body.still #app > aside.pb-sidebar > *,body.still #app > aside.pb-sidebar::before,
+body.still.c #app .pb-home-c .dive-art {transition:none}
+/* Keep the overscan outside the scrollable area and out of hit-testing. */
+.dive-viewport{position:absolute;inset:0;overflow:clip;z-index:-1;pointer-events:none}

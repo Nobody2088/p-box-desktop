@@ -1,0 +1,353 @@
+/* PBox Desktop — standalone Settings page & Help modal additions.
+   Only skin variables are used (--main, --ink, --muted, --line, --track,
+   --panel, --hover, --ok, --warn, --bad, --pb-*) so all three skins follow. */
+
+.pb-page-settings { max-width: 1220px; }
+
+/* ── setting rows ─────────────────────────────────────────────────────── */
+
+.pb-page-settings .pb-setting-line strong .pb-badge { margin-left: 6px; vertical-align: 1px; }
+.pb-page-settings .pb-setting-line small { max-width: 72ch; }
+.pb-page-settings .pb-inline-form { align-items: flex-start; }
+.pb-page-settings .pb-inline-form .pb-btn { height: 34px; }
+.pb-port-form input { flex: 0 0 170px; }
+.pb-inline-form input:disabled { opacity: .6; }
+.pb-inline-form input[aria-invalid='true'] { border-color: color-mix(in srgb, var(--bad) 60%, transparent); }
+.pb-inline-form input[aria-invalid='true']:focus {
+  border-color: color-mix(in srgb, var(--bad) 70%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 14%, transparent);
+}
+
+.pb-field-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 1px;
+  color: var(--bad);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.pb-field-error .icon { flex: 0 0 auto; }
+
+/* ── local HTTP / SOCKS5 listeners ──────────────────────────────────── */
+
+.pb-local-proxy {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 1px 0 2px;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--track) 62%, transparent);
+  min-width: 0;
+}
+.pb-local-proxy-head { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pb-local-proxy-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.pb-local-proxy-title > .icon { color: var(--main); flex: 0 0 auto; }
+.pb-local-proxy-title strong {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.pb-local-proxy-title .pb-badge { margin-left: 0; }
+.pb-local-proxy-head small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.pb-local-proxy-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+.pb-listener-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  min-width: 0;
+  transition: border-color .16s, box-shadow .16s;
+}
+.pb-listener-row.is-enabled {
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 10%, transparent);
+}
+.pb-listener-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.pb-listener-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.pb-listener-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--track);
+  color: var(--muted);
+  transition: color .16s, border-color .16s, background .16s;
+}
+.pb-listener-row.is-enabled .pb-listener-icon {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 34%, var(--line));
+  background: color-mix(in srgb, var(--ok) 9%, var(--track));
+}
+.pb-listener-title strong {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.pb-listener-title .pb-badge { margin-left: 0; }
+.pb-listener-toggle { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; }
+.pb-listener-toggle-label { color: var(--muted); font-size: 11px; line-height: 1; }
+.pb-listener-desc { display: block; color: var(--muted); font-size: 11px; line-height: 1.55; }
+.pb-listener-address {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.pb-listener-address > .icon { color: var(--main); flex: 0 0 auto; }
+.pb-listener-address code {
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--track);
+  color: var(--ink);
+  font: 11px/1.5 var(--digits);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.pb-listener-row.is-enabled .pb-listener-address code {
+  border-color: color-mix(in srgb, var(--ok) 28%, var(--line));
+}
+.pb-listener-address-hint { color: var(--muted); font-size: 10.5px; line-height: 1.5; }
+.pb-listener-address-hint.is-lan { color: var(--warn); font-weight: 500; }
+.pb-listener-port { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.pb-listener-port-label { flex: 0 0 auto; color: var(--muted); font-size: 11px; line-height: 1; }
+.pb-local-proxy .pb-listener-port-form { flex: 1 1 230px; min-width: 0; max-width: 360px; }
+.pb-local-proxy .pb-listener-port-form input {
+  flex: 1 1 120px;
+  width: auto;
+  min-width: 96px;
+  max-width: 170px;
+}
+.pb-listener-error { margin-top: -1px; }
+
+.pb-settings-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.pb-settings-actions-hint {
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* ── loading / error states ───────────────────────────────────────────── */
+
+.pb-settings-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--track);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.pb-settings-loading .icon { color: var(--main); flex: 0 0 auto; }
+
+.pb-settings-load-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bad) 8%, var(--track));
+  border: 1px solid color-mix(in srgb, var(--bad) 24%, var(--line));
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+.pb-settings-load-error > .icon { color: var(--bad); flex: 0 0 auto; margin-top: 2px; }
+.pb-settings-load-error > div { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.pb-settings-load-error strong { display: block; color: var(--ink); font-size: 12px; font-weight: 600; }
+.pb-settings-load-error p { margin: 0; word-break: break-word; }
+.pb-settings-load-error .pb-btn { margin-top: 3px; }
+
+/* ── data paths ───────────────────────────────────────────────────────── */
+
+.pb-path-list { display: flex; flex-direction: column; gap: 6px; }
+.pb-path-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 7px 6px 11px;
+  border-radius: 11px;
+  background: var(--track);
+  border: 1px solid transparent;
+  transition: border-color .16s, background .16s;
+}
+.pb-path-row:hover { border-color: var(--line); }
+.pb-path-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pb-path-label .icon { color: var(--main); flex: 0 0 auto; }
+.pb-path-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font: 11px/1.6 var(--digits);
+}
+.pb-path-copy {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+.pb-path-copy:hover { background: var(--hover); color: var(--main); }
+.pb-path-row.is-copied .pb-path-copy {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 42%, var(--line));
+}
+
+.pb-settings-status-list,
+.pb-settings-core-list { margin-top: 10px; }
+
+/* ── confirmation modal copy ──────────────────────────────────────────── */
+
+.pb-confirm-body { display: flex; flex-direction: column; gap: 9px; padding: 2px 2px 4px; }
+.pb-confirm-body p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.75; }
+/* skins.css makes every <strong> block-level; keep inline emphasis inline here. */
+.pb-confirm-body strong { display: inline; color: var(--ink); font-weight: 600; }
+
+/* ── help modal additions ─────────────────────────────────────────────── */
+
+.help-grid > .help-card-wide { grid-column: 1 / -1; }
+.help-shortcut-note { margin: 9px 0 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.help-about strong { font-variant-numeric: tabular-nums; }
+.help-note-local-proxy strong { color: var(--ink); font-weight: 600; }
+.help-note-local-proxy code {
+  font: 10.5px var(--digits);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 1px 4px;
+  color: var(--ink);
+  word-break: break-all;
+}
+
+/* Slightly denser layout so the whole help sheet fits a 1000px window. */
+.help-modal .modal-body { padding-top: 4px; padding-bottom: 12px; }
+.help-modal .help-card { padding: 12px 13px; border-radius: 14px; }
+.help-modal .help-icon { width: 28px; height: 28px; border-radius: 9px; margin-bottom: 6px; }
+.help-modal .help-card h4 { margin-bottom: 2px; }
+.help-modal .help-card p { font-size: 11.5px; line-height: 1.55; }
+.help-modal .help-shortcuts { margin-top: 10px; padding: 11px 13px; }
+.help-modal .help-shortcuts h4 { margin-bottom: 6px; }
+.help-modal .help-shortcut-note { margin-top: 7px; }
+.help-modal .help-about { margin-top: 9px; padding: 9px 4px; }
+.help-modal .help-note { margin-top: 8px; padding: 9px 11px; }
+.help-modal .help-github { margin-top: 6px; }
+.help-shortcut-grid {
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  column-gap: 10px 16px;
+}
+
+/* ── responsive ───────────────────────────────────────────────────────── */
+
+@media (max-width: 760px) {
+  .pb-page-settings .pb-setting-line { flex-wrap: wrap; }
+  .pb-page-settings .pb-setting-line > .segments { width: 100%; }
+  /* app.css stacks .pb-inline-form vertically here; avoid a 170px tall port input. */
+  .pb-port-form input { flex: 0 0 auto; width: 100%; }
+  .pb-local-proxy .pb-listener-port-form { flex: 1 1 100%; max-width: none; }
+  .pb-local-proxy .pb-listener-port-form input { flex: 0 0 auto; width: 100%; max-width: none; }
+  .pb-local-proxy .pb-listener-port { flex-direction: column; align-items: stretch; gap: 5px; }
+  .pb-local-proxy .pb-listener-port-label { line-height: 1.4; }
+  .pb-settings-actions-hint { flex-basis: 100%; }
+  .pb-path-row { grid-template-columns: 84px minmax(0, 1fr) 28px; }
+  .help-grid > .help-card-wide { grid-column: auto; }
+  .help-shortcut-grid { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); column-gap: 8px 12px; }
+}
+
+@media (max-width: 560px) {
+  .help-shortcut-grid { grid-template-columns: auto minmax(0, 1fr); }
+}
+
+@media (max-width: 520px) {
+  .pb-settings-actions .pb-btn { flex: 1 1 auto; }
+  .pb-local-proxy { padding: 9px; }
+  .pb-listener-row { padding: 9px 10px; }
+  .pb-listener-head { align-items: flex-start; }
+  .pb-listener-toggle-label { display: none; }
+  .pb-path-row { grid-template-columns: 1fr 28px; gap: 4px 8px; padding: 8px 7px 8px 10px; }
+  .pb-path-label { grid-column: 1 / 2; }
+  .pb-path-value { grid-column: 1 / 2; grid-row: 2; }
+  .pb-path-copy { grid-column: 2 / 3; grid-row: 1 / 3; }
+}
+
+
+/* ── full-width local proxy listeners (symmetric 2-column grid) ─────── */
+.pb-local-proxy.is-wide {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.pb-local-proxy-list.is-wide {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px;
+  align-items: stretch;
+}
+.pb-local-proxy-list.is-wide > .pb-listener-row { height: 100%; min-height: 100%; }
+@media (max-width: 900px) {
+  .pb-local-proxy-list.is-wide { grid-template-columns: minmax(0, 1fr); }
+}

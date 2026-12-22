@@ -1,0 +1,1309 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   PBox 网络工具 · 工具概览（GuideTab）— 深空 NOC 主舞台 + 科技化速览
+   ───────────────────────────────────────────────────────────────────────────
+   · 复用共享 .pb-tools-stage.is-display 舞台材质 / 原子，保留旧 .pb-tools-guide-* hooks
+   · 深色雷达仪表：网格 / 同心环 / 扫掠 / 路由连线 / 本机-节点-目标标记 / 信号条
+   · 8 张工具卡严格等高（grid-auto-rows:1fr），探测方式两列四卡等高
+   · 顺带小幅增强 .pb-tools-tabs 活动指示（仅限本页，不动 hooks / 滚动）
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pb-tools-tab-guide {
+  gap: 15px;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+/* ───────────────────────────── 1 · Hero 主舞台 ───────────────────────────── */
+
+.pb-tools-tab-guide .pb-tools-guide-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(300px, 0.88fr);
+  align-items: center;
+  gap: 20px 24px;
+  min-height: 356px;
+  padding: 22px 24px 23px;
+  border-radius: 22px;
+  border: 1px solid #ffffff2b;
+  background: var(--stage-bg);
+  box-shadow: var(--stage-shadow);
+  backdrop-filter: none;
+  overflow: hidden;
+  color: var(--stage-ink);
+  animation: pb-tt-stage-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.pb-tools-tab-guide .pb-tools-guide-hero::before {
+  content: none;
+}
+.pb-tools-tab-guide .pb-tools-guide-hero-copy {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.pb-tools-guide-hero-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  min-width: 0;
+}
+.pb-tools-guide-hero-head .pb-tools-stage-mark {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+.pb-tools-tab-guide .pb-tools-stage.is-display .pb-tools-stage-copy h2 {
+  margin: 3px 0 0;
+  font: 750 clamp(28px, 2.9vw, 38px) / 1.12 var(--title);
+  letter-spacing: -0.9px;
+  color: var(--stage-ink);
+}
+.pb-tools-tab-guide .pb-tools-stage.is-display .pb-tools-stage-copy h2 em {
+  font-style: normal;
+  color: var(--tt-accent);
+  text-shadow: 0 12px 38px color-mix(in srgb, var(--tt-accent) 28%, transparent);
+}
+.pb-tools-guide-lead {
+  margin: 9px 0 0;
+  max-width: 58ch;
+  color: var(--stage-muted);
+  font-size: 11.5px;
+  line-height: 1.72;
+}
+.pb-tools-tab-guide .pb-tools-guide-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 11px;
+}
+.pb-tools-tab-guide .pb-tools-guide-pills > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid #ffffff1f;
+  background: #ffffff0b;
+  color: var(--stage-muted);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+  backdrop-filter: blur(6px);
+}
+.pb-tools-tab-guide .pb-tools-guide-pills .icon {
+  color: var(--tt-accent);
+  flex: 0 0 auto;
+}
+.pb-tools-tab-guide .pb-tools-guide-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 13px;
+}
+/* Stage buttons: re-assert the shared dark-stage button look inside the guide
+   hero (pages-tools.css loads after tools-tech.css, so scope + specificity). */
+.pb-tools-tab-guide .pb-tools-guide-hero .pb-btn {
+  height: 40px;
+  padding: 0 15px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  gap: 7px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  transition: transform 0.16s ease, background 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease,
+    color 0.18s ease, opacity 0.18s ease;
+}
+.pb-tools-tab-guide .pb-tools-guide-hero .pb-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.995);
+}
+.pb-tools-tab-guide .pb-tools-guide-hero .pb-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.pb-tools-tab-guide .pb-tools-guide-hero .pb-btn-primary {
+  color: #fff;
+  background: linear-gradient(135deg, #6fd8ff 0%, #3f8cff 48%, #2f6ef0 100%);
+  border-color: #ffffff3d;
+  box-shadow: 0 12px 26px -10px #3f8cffb8, inset 0 1px 0 #ffffff63;
+}
+.pb-tools-tab-guide .pb-tools-guide-hero .pb-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #85e0ff 0%, #56a0ff 48%, #3c7cff 100%);
+  box-shadow: 0 15px 30px -10px #4c9bffd1, inset 0 1px 0 #ffffff73;
+  transform: translateY(-1px);
+}
+body.b .pb-tools-tab-guide .pb-tools-guide-hero .pb-btn-primary {
+  background: linear-gradient(135deg, #b3a1ff 0%, #8b73f5 48%, #6f54ea 100%);
+  border-color: #ffffff47;
+  box-shadow: 0 12px 28px -10px #8b73f5b8, inset 0 1px 0 #ffffff6b;
+}
+body.b .pb-tools-tab-guide .pb-tools-guide-hero .pb-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #c3b4ff 0%, #9b85ff 48%, #7d61f7 100%);
+  box-shadow: 0 15px 32px -10px #9b85ffd1, inset 0 1px 0 #ffffff7a;
+}
+body.c .pb-tools-tab-guide .pb-tools-guide-hero .pb-btn-primary {
+  color: #042433;
+  background: linear-gradient(135deg, #a6fff5 0%, #7bf7eb 46%, #4be0dd 100%);
+  border-color: #ffffff6b;
+  box-shadow: 0 12px 28px -10px #4be0ddb8, inset 0 1px 0 #ffffff9e;
+}
+body.c .pb-tools-tab-guide .pb-tools-guide-hero .pb-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #c0fffa 0%, #90fff4 46%, #61ebe8 100%);
+  box-shadow: 0 15px 32px -10px #61ebe8d1, inset 0 1px 0 #ffffffb3;
+}
+.pb-tools-tab-guide .pb-tools-guide-hero .pb-btn-ghost {
+  color: var(--stage-ink);
+  background: #ffffff0f;
+  border-color: #ffffff2b;
+  backdrop-filter: blur(8px);
+}
+.pb-tools-tab-guide .pb-tools-guide-hero .pb-btn-ghost:hover:not(:disabled) {
+  background: #ffffff19;
+  border-color: #ffffff3d;
+  transform: translateY(-1px);
+}
+
+.pb-tools-tab-guide .pb-tools-guide-conn {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #ffffff1f;
+  background: #ffffff0a;
+  color: var(--stage-muted);
+  font-size: 10px;
+  line-height: 1.62;
+  max-width: 100%;
+  backdrop-filter: blur(8px);
+}
+.pb-tools-guide-conn-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--tt-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tt-accent) 18%, transparent);
+  animation: pb-tt-pulse-dot 2.4s ease-in-out infinite;
+}
+.pb-tools-tab-guide .pb-tools-guide-conn.is-on {
+  border-color: color-mix(in srgb, var(--stage-green) 32%, transparent);
+  background: color-mix(in srgb, var(--stage-green) 8%, transparent);
+}
+.pb-tools-tab-guide .pb-tools-guide-conn.is-off {
+  border-color: color-mix(in srgb, var(--stage-amber) 30%, transparent);
+  background: color-mix(in srgb, var(--stage-amber) 7%, transparent);
+}
+
+/* ── 深色雷达仪表 ─────────────────────────────────────────────────────────── */
+
+.pb-tools-tab-guide .pb-tools-guide-radar {
+  position: relative;
+  z-index: 0;
+  align-self: stretch;
+  min-height: 308px;
+  border-radius: 18px;
+  border: 1px solid #ffffff21;
+  background:
+    radial-gradient(circle at 50% 47%, color-mix(in srgb, var(--tt-accent) 16%, transparent), transparent 62%),
+    linear-gradient(180deg, #ffffff0d, #ffffff05),
+    #06152e66;
+  box-shadow: inset 0 1px 0 #ffffff14, 0 24px 50px -30px #000000b3;
+  overflow: hidden;
+}
+.pb-tools-tab-guide .pb-tools-guide-radar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(90% 70% at 50% 100%, #0000004d, transparent 70%);
+  pointer-events: none;
+  z-index: 0;
+}
+.pb-tools-tab-guide .pb-tools-guide-radar-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-image:
+    linear-gradient(to right, #ffffff0d 1px, transparent 1px),
+    linear-gradient(to bottom, #ffffff0d 1px, transparent 1px);
+  background-size: 24px 24px;
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 10%, transparent 78%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 10%, transparent 78%);
+  opacity: 0.85;
+}
+.pb-tools-guide-radar-top {
+  position: absolute;
+  z-index: 4;
+  top: 11px;
+  left: 13px;
+  right: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.pb-tools-guide-radar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 650 8px/1.4 var(--digits);
+  letter-spacing: 0.17em;
+  color: var(--stage-muted);
+  white-space: nowrap;
+}
+.pb-tools-guide-radar-label > i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--tt-accent);
+  box-shadow: 0 0 8px var(--tt-accent);
+  animation: pb-tt-pulse-dot 2.2s ease-in-out infinite;
+}
+.pb-tools-guide-radar-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tt-accent) 30%, transparent);
+  background: color-mix(in srgb, var(--tt-accent) 10%, transparent);
+  color: var(--tt-accent);
+  font: 650 7px/1.5 var(--digits);
+  letter-spacing: 0.13em;
+  white-space: nowrap;
+}
+.pb-tools-guide-radar-state > i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.pb-tools-tab-guide .pb-tools-radar-rings {
+  position: absolute;
+  top: 47%;
+  left: 50%;
+  width: min(68%, 244px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  z-index: 1;
+}
+.pb-tools-tab-guide .pb-tools-radar-rings > i {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--tt-accent) 30%, #ffffff10);
+  pointer-events: none;
+}
+.pb-tools-tab-guide .pb-tools-radar-rings > i:nth-child(1) {
+  inset: 0;
+  border-style: dashed;
+  opacity: 0.62;
+}
+.pb-tools-tab-guide .pb-tools-radar-rings > i:nth-child(2) {
+  inset: 14%;
+  opacity: 0.66;
+}
+.pb-tools-tab-guide .pb-tools-radar-rings > i:nth-child(3) {
+  inset: 28%;
+  opacity: 0.8;
+}
+.pb-tools-tab-guide .pb-tools-radar-rings > i:nth-child(4) {
+  inset: 42%;
+  border-color: color-mix(in srgb, var(--tt-accent) 62%, #ffffff1a);
+  box-shadow: 0 0 18px -6px color-mix(in srgb, var(--tt-accent) 45%, transparent);
+}
+.pb-tools-tab-guide .pb-tools-radar-rings::before,
+.pb-tools-tab-guide .pb-tools-radar-rings::after {
+  content: '';
+  position: absolute;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--tt-accent) 34%, transparent), transparent);
+  pointer-events: none;
+}
+.pb-tools-tab-guide .pb-tools-radar-rings::before {
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--tt-accent) 34%, transparent), transparent);
+}
+.pb-tools-tab-guide .pb-tools-radar-rings::after {
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+.pb-tools-tab-guide .pb-tools-radar-sweep {
+  position: absolute;
+  left: 50%;
+  top: 47%;
+  width: 34%;
+  aspect-ratio: 1;
+  border-radius: 0 100% 0 0;
+  background: conic-gradient(
+    from 0deg,
+    color-mix(in srgb, var(--tt-accent) 40%, transparent),
+    color-mix(in srgb, var(--tt-accent) 9%, transparent) 52%,
+    transparent 74%
+  );
+  transform-origin: 0 0;
+  animation: pb-tools-sweep 7s linear infinite;
+  pointer-events: none;
+  opacity: 0.9;
+  z-index: 1;
+}
+.pb-tools-tab-guide .pb-tools-radar-core {
+  position: absolute;
+  top: 47%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--tt-accent);
+  background: color-mix(in srgb, var(--tt-accent) 14%, #0b1d3a);
+  border: 1px solid color-mix(in srgb, var(--tt-accent) 52%, transparent);
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--tt-accent) 7%, transparent),
+    0 0 0 16px color-mix(in srgb, var(--tt-accent) 4%, transparent),
+    0 14px 34px color-mix(in srgb, var(--tt-accent) 30%, transparent);
+}
+.pb-tools-tab-guide .pb-tools-radar-core::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  border-radius: 50%;
+  border: 1px dashed color-mix(in srgb, var(--tt-accent) 30%, transparent);
+  animation: pb-guide-spin 24s linear infinite;
+}
+.pb-tools-tab-guide .pb-tools-radar-tag {
+  position: absolute;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid #ffffff24;
+  background: #0a1b38cc;
+  backdrop-filter: blur(7px);
+  color: var(--stage-muted);
+  font: 550 9px/1.5 var(--digits);
+  white-space: nowrap;
+  transition: opacity 0.25s ease, border-color 0.25s ease;
+}
+.pb-tools-tab-guide .pb-tools-radar-tag::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--tt-accent);
+  box-shadow: 0 0 6px var(--tt-accent);
+  flex: 0 0 auto;
+}
+.pb-tools-tab-guide .pb-tools-radar-tag.is-origin {
+  left: 9%;
+  top: 68%;
+}
+.pb-tools-tab-guide .pb-tools-radar-tag.is-proxy {
+  right: 7%;
+  top: 20%;
+  color: var(--stage-ink);
+  border-color: color-mix(in srgb, var(--tt-accent) 36%, transparent);
+}
+.pb-tools-tab-guide .pb-tools-radar-tag.is-proxy::before {
+  background: var(--tt-accent);
+}
+.pb-tools-tab-guide .pb-tools-radar-tag.is-target {
+  right: 12%;
+  bottom: 16%;
+}
+.pb-tools-tab-guide .pb-tools-radar-tag.is-target::before {
+  background: var(--stage-green);
+  box-shadow: 0 0 6px var(--stage-green);
+}
+.pb-tools-tab-guide .pb-tools-guide-radar[data-on='false'] .pb-tools-radar-tag.is-proxy {
+  opacity: 0.5;
+}
+.pb-tools-tab-guide .pb-tools-guide-radar-route {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  overflow: visible;
+  pointer-events: none;
+}
+.pb-tools-tab-guide .pb-tools-guide-radar-route path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--tt-accent) 44%, #ffffff1f);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+  vector-effect: non-scaling-stroke;
+  animation: pb-guide-dash 7s linear infinite;
+  opacity: 0.85;
+}
+.pb-tools-tab-guide .pb-tools-guide-radar-route path.is-on {
+  stroke: color-mix(in srgb, var(--stage-green) 68%, #ffffff26);
+  opacity: 1;
+}
+.pb-tools-tab-guide .pb-tools-guide-radar-route path.is-off {
+  stroke: color-mix(in srgb, var(--stage-amber) 48%, #ffffff1a);
+  opacity: 0.6;
+}
+.pb-tools-tab-guide .pb-tools-guide-radar-route circle {
+  fill: var(--tt-accent);
+  opacity: 0.85;
+}
+.pb-tools-tab-guide .pb-tools-guide-radar-route circle.is-on {
+  fill: var(--stage-green);
+}
+.pb-tools-tab-guide .pb-tools-guide-radar-route circle.is-off {
+  fill: var(--stage-amber);
+  opacity: 0.6;
+}
+.pb-tools-tab-guide .pb-tools-radar-readout {
+  position: absolute;
+  z-index: 4;
+  left: 13px;
+  bottom: 11px;
+  color: var(--stage-faint);
+  font: 600 7.5px/1.4 var(--digits);
+  letter-spacing: 0.18em;
+  opacity: 0.86;
+}
+.pb-tools-radar-meta {
+  position: absolute;
+  z-index: 4;
+  right: 13px;
+  bottom: 11px;
+  color: var(--stage-faint);
+  font: 600 7.5px/1.4 var(--digits);
+  letter-spacing: 0.12em;
+  opacity: 0.86;
+  white-space: nowrap;
+}
+.pb-tools-radar-meta b {
+  display: inline;
+  color: var(--tt-accent);
+  font-weight: 700;
+}
+.pb-tools-radar-bars {
+  position: absolute;
+  z-index: 4;
+  right: 13px;
+  bottom: 29px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 15px;
+  opacity: 0.75;
+}
+.pb-tools-radar-bars > i {
+  display: block;
+  width: 2px;
+  border-radius: 1px;
+  background: linear-gradient(180deg, var(--tt-accent), color-mix(in srgb, var(--tt-accent) 34%, transparent));
+  animation: pb-guide-bar 2.4s ease-in-out infinite;
+  transform-origin: bottom;
+}
+.pb-tools-radar-bars > i:nth-child(2n) {
+  animation-delay: 0.35s;
+}
+.pb-tools-radar-bars > i:nth-child(3n) {
+  animation-delay: 0.7s;
+}
+.pb-tools-radar-bars > i:nth-child(5n) {
+  animation-delay: 1.05s;
+}
+
+@keyframes pb-guide-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes pb-guide-dash {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+@keyframes pb-guide-bar {
+  0%,
+  100% {
+    transform: scaleY(0.55);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+/* ───────────────────────────── 2 · 区块标题 ───────────────────────────── */
+
+.pb-tools-tab-guide .pb-tools-guide-section {
+  min-width: 0;
+}
+.pb-tools-tab-guide .pb-tools-guide-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 5px 16px;
+  flex-wrap: wrap;
+  margin: 1px 2px 9px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid color-mix(in srgb, var(--main) 13%, var(--line));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--main) 22%, transparent), transparent 42%) left bottom / 100% 1px
+    no-repeat;
+  min-width: 0;
+}
+.pb-tools-guide-section-title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.pb-tools-tab-guide .pb-tools-guide-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--main);
+  font: 650 8.5px/1.4 var(--digits);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  margin-bottom: 1px;
+}
+.pb-tools-tab-guide .pb-tools-guide-kicker > i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--main) 65%, transparent);
+}
+.pb-tools-tab-guide .pb-tools-guide-section-head h3 {
+  margin: 0;
+  font: 600 15px/1.4 var(--title);
+  color: var(--ink);
+  letter-spacing: -0.2px;
+}
+.pb-tools-tab-guide .pb-tools-guide-section-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.pb-tools-guide-section-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--main) 24%, var(--line));
+  background: color-mix(in srgb, var(--main) 7%, transparent);
+  color: var(--main);
+  font: 650 8px/1 var(--digits);
+  letter-spacing: 0.06em;
+}
+
+/* ───────────────────────────── 3 · 8 工具速览卡 ───────────────────────────── */
+
+.pb-tools-tab-guide .pb-tools-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  align-items: stretch;
+  gap: 9px;
+  min-width: 0;
+}
+.pb-tools-tab-guide .pb-tools-guide-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 11px 11px 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--main) 11%, var(--line));
+  border-radius: 14px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--panel) 82%, var(--pb-card-bg)),
+    color-mix(in srgb, var(--pb-card-bg) 90%, var(--track))
+  );
+  color: var(--ink);
+  text-align: left;
+  overflow: hidden;
+  transition: border-color 0.18s, background 0.18s, transform 0.18s, box-shadow 0.18s;
+}
+.pb-tools-tab-guide .pb-tools-guide-card::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: -1px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--main) 72%, transparent),
+    color-mix(in srgb, var(--ok) 40%, transparent),
+    transparent
+  );
+  opacity: 0.7;
+  transition: opacity 0.18s;
+  pointer-events: none;
+}
+.pb-tools-tab-guide .pb-tools-guide-card::after {
+  content: '';
+  position: absolute;
+  right: -40px;
+  top: -52px;
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--main) 15%, transparent), transparent 68%);
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+.pb-tools-tab-guide .pb-tools-guide-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--main) 36%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--panel) 94%, var(--pb-card-bg)),
+    color-mix(in srgb, var(--pb-card-bg) 86%, var(--track))
+  );
+  box-shadow: 0 16px 30px -20px color-mix(in srgb, var(--main) 50%, transparent);
+}
+.pb-tools-tab-guide .pb-tools-guide-card:hover::before,
+.pb-tools-tab-guide .pb-tools-guide-card:hover::after {
+  opacity: 1;
+}
+.pb-tools-tab-guide .pb-tools-guide-card:active {
+  transform: translateY(0) scale(0.988);
+}
+.pb-tools-tab-guide .pb-tools-guide-card:focus-visible {
+  outline: 2px solid var(--main);
+  outline-offset: 2px;
+}
+.pb-tools-guide-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+.pb-tools-tab-guide .pb-tools-guide-card-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: var(--main);
+  background:
+    linear-gradient(150deg, color-mix(in srgb, var(--main) 15%, var(--panel)), color-mix(in srgb, var(--main) 5%, var(--panel)));
+  border: 1px solid color-mix(in srgb, var(--main) 22%, var(--line));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 34%, transparent);
+  transition: background 0.18s, color 0.18s, border-color 0.18s, transform 0.18s;
+}
+.pb-tools-tab-guide .pb-tools-guide-card:hover .pb-tools-guide-card-icon {
+  background: color-mix(in srgb, var(--main) 16%, var(--panel));
+  border-color: color-mix(in srgb, var(--main) 38%, var(--line));
+  transform: translateY(-1px);
+}
+.pb-tools-guide-card-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pb-tools-guide-card-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  min-width: 0;
+}
+.pb-tools-tab-guide .pb-tools-guide-card-top > strong {
+  color: var(--ink);
+  font: 600 12px/1.45 var(--title);
+  letter-spacing: -0.05px;
+}
+.pb-tools-tab-guide .pb-tools-guide-card-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--track);
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 550;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+.pb-tools-tab-guide .pb-tools-guide-card-tag.is-proxy {
+  color: var(--main);
+  background: color-mix(in srgb, var(--main) 9%, transparent);
+  border-color: color-mix(in srgb, var(--main) 20%, var(--line));
+}
+.pb-tools-tab-guide .pb-tools-guide-card-desc {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.62;
+  overflow-wrap: anywhere;
+}
+.pb-tools-tab-guide .pb-tools-guide-card-arrow {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  color: var(--muted);
+  opacity: 0.75;
+  transition: transform 0.18s, color 0.18s, opacity 0.18s;
+}
+.pb-tools-tab-guide .pb-tools-guide-card:hover .pb-tools-guide-card-arrow {
+  color: var(--main);
+  opacity: 1;
+  transform: translateX(3px);
+}
+.pb-tools-guide-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px dashed color-mix(in srgb, var(--line) 88%, transparent);
+  min-width: 0;
+}
+.pb-tools-guide-card-code {
+  font: 650 7px/1.4 var(--digits);
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pb-tools-guide-card-rule {
+  flex: 1 1 auto;
+  height: 1px;
+  min-width: 6px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--main) 28%, transparent), transparent);
+}
+.pb-tools-guide-card-open {
+  font: 650 7px/1.4 var(--digits);
+  letter-spacing: 0.14em;
+  color: var(--main);
+  opacity: 0.78;
+  white-space: nowrap;
+  transition: opacity 0.18s;
+}
+.pb-tools-tab-guide .pb-tools-guide-card:hover .pb-tools-guide-card-open {
+  opacity: 1;
+}
+
+/* ───────────────────────────── 4 · 探测方式 ───────────────────────────── */
+
+.pb-tools-tab-guide .pb-tools-guide-notes-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.62fr) minmax(250px, 0.88fr);
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
+}
+.pb-tools-tab-guide .pb-tools-guide-routes,
+.pb-tools-tab-guide .pb-tools-guide-aside {
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  height: 100%;
+  min-width: 0;
+}
+.pb-tools-tab-guide .pb-tools-guide-route {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  height: 100%;
+  min-width: 0;
+  padding: 10px 12px 10px 11px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--main) 12%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--panel) 80%, var(--pb-card-bg)),
+    color-mix(in srgb, var(--pb-card-bg) 90%, var(--track))
+  );
+  overflow: hidden;
+}
+.pb-tools-tab-guide .pb-tools-guide-route::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--main) 58%, transparent), transparent);
+  opacity: 0.7;
+  pointer-events: none;
+}
+.pb-tools-guide-route-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  width: 36px;
+}
+.pb-tools-tab-guide .pb-tools-guide-route-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: var(--main);
+  background:
+    linear-gradient(150deg, color-mix(in srgb, var(--main) 15%, var(--panel)), color-mix(in srgb, var(--main) 5%, var(--panel)));
+  border: 1px solid color-mix(in srgb, var(--main) 22%, var(--line));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 34%, transparent);
+}
+.pb-tools-tab-guide .pb-tools-guide-route-icon.is-proxy {
+  color: var(--main);
+  background: color-mix(in srgb, var(--main) 10%, var(--panel));
+  border-color: color-mix(in srgb, var(--main) 24%, var(--line));
+}
+.pb-tools-guide-route-wire {
+  flex: 1 1 auto;
+  width: 1px;
+  min-height: 12px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--main) 42%, transparent), transparent);
+}
+.pb-tools-guide-route-wire.is-proxy {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--main) 52%, transparent), transparent);
+}
+.pb-tools-guide-route-no {
+  font: 650 7px/1.4 var(--digits);
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pb-tools-guide-route-no.is-proxy {
+  color: var(--main);
+}
+.pb-tools-guide-route-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pb-tools-guide-route-kicker {
+  display: block;
+  margin-bottom: 2px;
+  font: 650 7px/1.4 var(--digits);
+  letter-spacing: 0.15em;
+  color: var(--main);
+  opacity: 0.86;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pb-tools-guide-route-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  min-width: 0;
+}
+.pb-tools-tab-guide .pb-tools-guide-route-title > strong {
+  color: var(--ink);
+  font: 600 12px/1.5 var(--title);
+}
+.pb-tools-tab-guide .pb-tools-guide-route-chip {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--track);
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 550;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+.pb-tools-tab-guide .pb-tools-guide-route-chip.is-proxy {
+  color: var(--main);
+  background: color-mix(in srgb, var(--main) 9%, transparent);
+  border-color: color-mix(in srgb, var(--main) 20%, var(--line));
+}
+.pb-tools-tab-guide .pb-tools-guide-route-body p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.68;
+  overflow-wrap: anywhere;
+}
+
+.pb-tools-tab-guide .pb-tools-guide-aside-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  height: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--main) 12%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--panel) 76%, var(--pb-card-bg)),
+    color-mix(in srgb, var(--pb-card-bg) 88%, var(--track))
+  );
+  overflow: hidden;
+}
+.pb-tools-tab-guide .pb-tools-guide-aside-card::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--main) 52%, transparent), transparent);
+  opacity: 0.65;
+  pointer-events: none;
+}
+.pb-tools-tab-guide .pb-tools-guide-aside-card.is-warn {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--warn) 8%, var(--panel)),
+    color-mix(in srgb, var(--warn) 5%, var(--pb-card-bg))
+  );
+  border-color: color-mix(in srgb, var(--warn) 26%, var(--line));
+}
+.pb-tools-tab-guide .pb-tools-guide-aside-card.is-warn::before {
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--warn) 62%, transparent), transparent);
+}
+.pb-tools-guide-aside-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 1px;
+  min-width: 0;
+}
+.pb-tools-tab-guide .pb-tools-guide-aside-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  margin-top: 0;
+  color: var(--main);
+  background: color-mix(in srgb, var(--main) 9%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--main) 20%, var(--line));
+}
+.pb-tools-tab-guide .pb-tools-guide-aside-card.is-warn .pb-tools-guide-aside-icon {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 9%, var(--panel));
+  border-color: color-mix(in srgb, var(--warn) 24%, var(--line));
+}
+.pb-tools-guide-aside-kicker {
+  font: 650 7px/1.4 var(--digits);
+  letter-spacing: 0.15em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pb-tools-tab-guide .pb-tools-guide-aside-card strong {
+  display: block;
+  color: var(--ink);
+  font: 600 11.5px/1.5 var(--title);
+}
+.pb-tools-tab-guide .pb-tools-guide-aside-card p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.68;
+  overflow-wrap: anywhere;
+}
+
+/* ───────────────────────────── 5 · tab 栏小幅增强 ───────────────────────────── */
+
+.pb-tools-page .pb-tools-tabs {
+  border-radius: 15px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--track) 88%, var(--panel)), var(--track));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--panel) 55%, transparent),
+    0 10px 24px -22px color-mix(in srgb, var(--main) 60%, transparent);
+}
+.pb-tools-page .pb-tools-tab-btn {
+  position: relative;
+  height: 36px;
+  border-radius: 11px;
+}
+.pb-tools-page .pb-tools-tab-btn.is-active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--panel) 97%, transparent),
+    color-mix(in srgb, var(--panel) 82%, var(--track))
+  );
+  box-shadow: 0 4px 14px -6px color-mix(in srgb, var(--main) 40%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--main) 22%, transparent);
+}
+.pb-tools-page .pb-tools-tab-btn.is-active::after {
+  content: '';
+  position: absolute;
+  left: 26%;
+  right: 26%;
+  bottom: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--main), transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--main) 80%, transparent);
+  opacity: 0.95;
+  pointer-events: none;
+}
+body.b .pb-tools-page .pb-tools-tab-btn.is-active {
+  box-shadow: 0 4px 14px -6px color-mix(in srgb, var(--main) 55%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--main) 30%, transparent);
+}
+body.c .pb-tools-page .pb-tools-tab-btn.is-active {
+  box-shadow: 0 4px 14px -6px color-mix(in srgb, var(--main) 38%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--main) 22%, transparent);
+}
+
+/* ───────────────────────────── 6 · 响应式 ───────────────────────────── */
+
+@media (max-width: 1120px) {
+  .pb-tools-tab-guide .pb-tools-guide-hero {
+    grid-template-columns: minmax(0, 1.08fr) minmax(272px, 0.92fr);
+    gap: 16px 18px;
+    padding: 20px 20px 21px;
+    min-height: 336px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pb-tools-tab-guide .pb-tools-guide-notes-grid {
+    grid-template-columns: minmax(0, 1.5fr) minmax(232px, 0.9fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .pb-tools-tab-guide .pb-tools-guide-hero {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 14px;
+    min-height: 0;
+    padding: 18px 18px 19px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-radar {
+    min-height: 236px;
+    align-self: stretch;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-notes-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .pb-tools-tab-guide .pb-tools-guide-hero {
+    padding: 17px 15px 18px;
+    border-radius: 20px;
+  }
+  .pb-tools-tab-guide .pb-tools-stage.is-display .pb-tools-stage-copy h2 {
+    font-size: clamp(25px, 6.4vw, 32px);
+    letter-spacing: -0.7px;
+  }
+  .pb-tools-guide-lead {
+    font-size: 11px;
+    line-height: 1.68;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-radar {
+    min-height: 222px;
+    border-radius: 16px;
+  }
+  .pb-tools-tab-guide .pb-tools-radar-rings {
+    width: min(62%, 210px);
+  }
+  .pb-tools-tab-guide .pb-tools-guide-route-kicker {
+    font-size: 6.5px;
+  }
+}
+
+@media (max-width: 620px) {
+  .pb-tools-tab-guide .pb-tools-guide-hero {
+    padding: 15px 13px 16px;
+    border-radius: 18px;
+  }
+  .pb-tools-guide-hero-head {
+    gap: 9px;
+  }
+  .pb-tools-guide-hero-head .pb-tools-stage-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+  .pb-tools-tab-guide .pb-tools-stage.is-display .pb-tools-stage-copy h2 {
+    font-size: clamp(24px, 7.2vw, 30px);
+  }
+  .pb-tools-tab-guide .pb-tools-guide-radar {
+    min-height: 204px;
+  }
+  .pb-tools-tab-guide .pb-tools-radar-core {
+    width: 54px;
+    height: 54px;
+  }
+  .pb-tools-tab-guide .pb-tools-radar-tag {
+    font-size: 8px;
+    padding: 2px 5px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-conn {
+    font-size: 9.5px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-hero-actions {
+    width: 100%;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-hero-actions .pb-btn {
+    flex: 1 1 130px;
+    justify-content: center;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-route {
+    padding: 9px 10px 9px 9px;
+    gap: 8px;
+  }
+  .pb-tools-guide-route-rail {
+    width: 32px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-route-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-card {
+    padding: 10px 10px 8px 11px;
+  }
+}
+
+@media (max-width: 460px) {
+  .pb-tools-tab-guide {
+    gap: 12px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-pills > span {
+    font-size: 9.5px;
+    padding: 3px 7px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-radar {
+    min-height: 194px;
+  }
+  .pb-tools-guide-radar-top {
+    top: 9px;
+    left: 10px;
+    right: 10px;
+  }
+  .pb-tools-radar-readout {
+    left: 10px;
+    bottom: 9px;
+  }
+  .pb-tools-radar-meta {
+    right: 10px;
+    bottom: 9px;
+  }
+  .pb-tools-radar-bars {
+    display: none;
+  }
+  .pb-tools-tab-guide .pb-tools-radar-tag.is-origin {
+    left: 7%;
+    top: 66%;
+  }
+  .pb-tools-tab-guide .pb-tools-radar-tag.is-proxy {
+    right: 5%;
+    top: 18%;
+  }
+  .pb-tools-tab-guide .pb-tools-radar-tag.is-target {
+    right: 8%;
+    bottom: 15%;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-section-head {
+    margin-left: 0;
+    margin-right: 0;
+  }
+}
+
+@container (max-width: 560px) {
+  .pb-tools-tab-guide .pb-tools-stage.is-display .pb-tools-stage-copy h2 {
+    font-size: 25px;
+    letter-spacing: -0.6px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-hero {
+    padding: 14px 12px 15px;
+    gap: 11px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-radar {
+    min-height: 186px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-section-meta {
+    white-space: normal;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-card-desc {
+    font-size: 9.5px;
+  }
+  .pb-tools-tab-guide .pb-tools-radar-bars {
+    display: none;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-hero-actions .pb-btn {
+    flex: 1 1 120px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+}
+
+@container (max-width: 320px) {
+  .pb-tools-tab-guide .pb-tools-stage.is-display .pb-tools-stage-copy h2 {
+    font-size: 21px;
+    letter-spacing: -0.4px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-hero {
+    padding: 12px 10px 13px;
+    gap: 10px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-hero-head {
+    gap: 7px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-radar {
+    min-height: 180px;
+  }
+  .pb-tools-tab-guide .pb-tools-guide-section-head {
+    gap: 4px 8px;
+  }
+}
+
+/* ───────────────────────────── 7 · 减少动态效果 ───────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-tools-tab-guide *,
+  .pb-tools-tab-guide *::before,
+  .pb-tools-tab-guide *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+body.still .pb-tools-tab-guide *,
+body.still .pb-tools-tab-guide *::before,
+body.still .pb-tools-tab-guide *::after {
+  animation: none !important;
+  transition: none !important;
+}
+body.still .pb-tools-tab-guide .pb-tools-guide-hero {
+  opacity: 1;
+  transform: none;
+}

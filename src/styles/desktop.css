@@ -1,0 +1,80 @@
+/* Native frame gestures are scoped to actual chrome, not the document. */
+html, body, * { scrollbar-width:none !important; }
+*::-webkit-scrollbar { display:none !important; width:0 !important; height:0 !important; }
+.pb-titlebar, .boot-screen::before, #app > aside::before {
+  -webkit-app-region:drag;
+  app-region:drag;
+  user-select:none;
+}
+.boot-screen::before { content:""; position:fixed; inset:0 0 auto; height:36px; }
+:is(button,a,input,textarea,select,label,summary,[contenteditable],[role=button],.windows,.no-drag,.modal-layer,.modal-card,#toast),
+body:has(.modal-layer,dialog[open]) .pb-titlebar,
+body:has(.modal-layer,dialog[open]) #app > aside::before {
+  -webkit-app-region:no-drag;
+  app-region:no-drag;
+}
+.pb-titlebar > .grow { position:relative; align-self:stretch; min-width:56px; }
+.pb-titlebar > .grow::after {
+  content:""; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+  width:38px; height:4px; border-radius:4px; background:currentColor; opacity:.17;
+}
+.pb-qing-titlebar { position:fixed; top:0; left:clamp(190px,17.5vw,252px); right:0; height:40px; display:flex; z-index:24; }
+.a.win .pb-qing-titlebar .windows { position:static; margin:0; }
+.a.win .pb-home-a .windows { background:#f9fbffee; border-bottom-left-radius:12px; overflow:hidden; }
+.a main.pb-submain-a { margin-top:40px; padding-top:12px; }
+.a:has(.pb-submain) #app { background:linear-gradient(110deg,#f8fbff,#eaf3ff); }
+.c main.pb-submain-c > .pb-shengbo-header { position:sticky; top:0; z-index:24; min-height:68px; background:#fffffff5; border-bottom:1px solid var(--line); }
+.c main.pb-submain-c > .pb-page { width:100%; flex:none; padding:24px clamp(24px,3.6vw,56px) 16px; }
+.b .station .pb-empty-mini { min-height:210px; height:100%; padding:24px; display:flex; flex-direction:column; gap:10px; align-items:center; justify-content:center; text-align:center; color:#b4bfda; font-size:13px; }
+.b .station .pb-empty-mini > .icon { color:#ae9afa; }
+.b .station .pb-empty-mini p { margin:0; color:var(--ink); font-weight:600; font-size:16px; }
+.b .station .pb-inline-link, .b .console strong .pb-inline-link { display:inline-flex; align-items:center; justify-content:center; gap:5px; white-space:nowrap; width:auto; }
+.b .station .pb-inline-link { margin-top:8px; padding:9px 15px; background:#9985ff24; color:#c4baff; border-radius:10px; }
+.pb-page .pb-page-head p, .pb-page .pb-card-head p { color:color-mix(in srgb,var(--ink) 28%,var(--muted)); }
+@media(min-width:1060px) {
+ .pb-page-head { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:20px; }
+ .pb-page-actions { justify-content:flex-end; max-width:42vw; }
+ .pb-page-title-wrap > div { min-width:0; }
+ .pb-page .pb-stat-row { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
+@media(max-width:900px){ .pb-qing-titlebar {left:86px;} }
+@media(max-width:760px){ .pb-qing-titlebar {position:relative;left:0;} .a main.pb-submain-a {margin-top:0;} }
+
+@media(min-width:901px) {
+ #app > aside { position:relative; flex-shrink:0; }
+ #app > aside::before { content:""; position:absolute; inset:0 0 auto; height:42px; }
+ .a .pb-home-a .pb-titlebar .grow::after { background:#fff; opacity:.77; box-shadow:0 1px 4px #18253c40; }
+ .b .pb-titlebar { gap:clamp(8px,calc(7vw - 73px),22px); padding-inline:clamp(16px,calc(7vw - 63px),32px); }
+ .b .pb-titlebar nav { margin-left:clamp(0px,calc(17vw - 195px),3vw); gap:clamp(4px,calc(5vw - 55px),1vw); }
+ .b .pb-titlebar nav button { font-size:clamp(13px,calc(1.1vw + .6px),15px); white-space:nowrap; }
+ .pb-titlebar > .grow { min-width:80px; }
+}
+
+.a .forest [data-forest-scene] { overflow:hidden; background:#f9fbff; mask-image:linear-gradient(to bottom,#000 75%,transparent 100%); }
+.a .forest [data-forest-scene] img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:65% center; }
+.a .forest .pb-snow-photo { opacity:0; }
+.a .forest [data-forest-scene]::after { content:''; position:absolute; inset:0; background:linear-gradient(97deg,#f9fbff 4%,#f9fbfff5 19%,#f9fbffaf 32%,transparent 51%); }
+.b .pb-locate { display:flex; align-items:center; gap:6px; margin-top:15px; max-width:clamp(156px,17vw,230px); font-size:12px; font-weight:500; padding:7px 11px; color:#cad4ff; border-radius:18px; border:1px solid #8799de40; background:#172040ce; }
+.b .pb-locate span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.b .pb-locate:hover { background:#27335f; }
+.pb-origin-details { display:grid; gap:13px; font-size:14px; line-height:1.65; }
+.pb-origin-details p { margin:0; color:#bdc8e6; }
+.pb-origin-details label { display:flex; gap:12px; justify-content:space-between; align-items:center; padding-top:14px; border-top:1px solid var(--line); cursor:pointer; }
+.pb-origin-details input { flex:none; width:37px; height:22px; appearance:none; border-radius:15px; background:#49536c; cursor:pointer; }
+.pb-origin-details input::before { content:''; display:block; background:white; height:16px; width:16px; margin:3px; border-radius:50%; }
+.pb-origin-details input:checked { background:#8e76f9; }
+.pb-origin-details input:checked::before { transform:translateX(15px); }
+.pb-origin-details .pb-origin-alert { color:#ffcf9b; }
+.b.off .space .paths { opacity:.81; filter:none; }
+
+.a .summit .conn { position:relative; isolation:isolate; }
+.a .summit .conn::before { content:''; position:absolute; inset:-32px -62px -38px -38px; background:radial-gradient(ellipse at center,#f9fbffe0 15%,#f9fbff80 48%,transparent 72%); z-index:-1; pointer-events:none; }
+.a .summit .conn span { color:#465e82; font-weight:500; }
+.b .pb-locate { max-width:clamp(154px,16vw,224px); }
+.b .pb-locate .icon { flex:none; }
+.pb-origin-details { overflow-wrap:anywhere; }
+.pb-origin-details input { padding:0; margin:0; border:0; }
+.b .console > div { min-width:0; }
+.b .console strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.b .station .server button:first-child { min-width:0; }
+.b .station .server button:first-child span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

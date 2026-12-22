@@ -1,0 +1,38 @@
+/// <reference types="vite/client" />
+
+import type { ElectronBootstrap, RuntimeInfo } from './lib/types'
+
+declare global {
+  interface Window {
+    pbox?: {
+      quick?: import('./lib/quick').QuickBridge
+      origin?: (action: 'check' | 'once' | 'enable' | 'clear') => Promise<{
+        place: {city: string; lon:number; lat:number; at:number} | null
+        auto:boolean; blocked:boolean; pending:boolean; error:string
+      } | null>
+      backup?: (action:'export'|'import'|'rollback',payload:unknown)=>Promise<string>
+      bootstrap: () => Promise<ElectronBootstrap>
+      openExternal: (url: string) => Promise<{ ok?: boolean; error?: string } | void>
+      quit: () => Promise<void> | void
+      restartEngine: () => Promise<{
+        ok?: boolean
+        error?: string
+        apiBase?: string | null
+        token?: string | null
+        engine?: RuntimeInfo['engine']
+      }>
+      getDiagnostics: () => Promise<{ engine?: RuntimeInfo['engine']; logs?: string[]; [k: string]: unknown }>
+      onEngineState?: (cb: (state: { engine?: RuntimeInfo['engine']; apiBase?: string | null; token?: string | null }) => void) => () => void
+      setBadge?: (count: number) => Promise<void> | void
+      windowControls?: {
+        minimize: () => Promise<void> | void
+        toggleMaximize: () => Promise<void> | void
+        close: () => Promise<void> | void
+        isMaximized: () => Promise<boolean>
+        onMaximizedChange?: (cb: (maximized: boolean) => void) => () => void
+      }
+    }
+  }
+}
+
+export {}

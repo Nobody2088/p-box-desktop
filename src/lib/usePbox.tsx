@@ -1,0 +1,937 @@
+/* eslint-disable react-refresh/only-export-components */
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import {
+  api,
+  BootFailure,
+  getRuntime,
+  initRuntime,
+  restartDesktopEngine,
+  setRuntime,
+} from './api'
+import { sleep } from './format'
+import { getPrefs, setPrefs, toggleFavorite as toggleFavoritePref, usePrefs } from './prefs'
+import { buildNodeLabels, labelForProxyName, nodeDestination, type NodeLabel } from './regions'
+import type {
+  ActivityEntry,
+  CoreStatus,
+  LicenseInfo,
+  NodeItem,
+  ProxyEntry,
+  ProxySettings,
+  ProxyStatus,
+  RouteStats,
+  RuleItem,
+  RuntimeInfo,
+  SystemInfo,
+  SystemProxyState,
+  TrafficRecord,
+} from './types'
+
+export type BootPhase = 'booting' | 'ready' | 'error'
+export type BusyKind =
+  | null
+  | 'connecting'
+  | 'disconnecting'
+  | 'mode'
+  | 'tun'
+  | 'system'
+  | 'node'
+  | 'test'
+  | 'restart'
+
+export interface ToastMessage {
+  id: number
+  kind: 'success' | 'error' | 'info'
+  title: string
+  message?: string
+}
+
+export interface TrafficSample {
+  up: number
+  down: number
+}
+
+interface PboxContextValue {
+  phase: BootPhase
+  bootError: { message: string; logTail: string[] } | null
+  runtime: RuntimeInfo | null
+  status: ProxyStatus | null
+  core: CoreStatus | null
+  nodes: NodeItem[]
+  proxies: Record<string, ProxyEntry>
+  rules: RuleItem[]
+  systemProxy: SystemProxyState | null
+  routeStats: RouteStats | null
+  license: LicenseInfo | null
+  systemInfo: SystemInfo | null
+  traffic: { up: number; down: number; samples: TrafficSample[]; connected: boolean }
+  activities: ActivityEntry[]
+  delays: Record<string, number>
+  testing: Set<string>
+  testingAll: boolean
+  busy: BusyKind
+  toast: ToastMessage | null
+  prefs: ReturnType<typeof usePrefs>
+  nodeLabels: Record<string, NodeLabel>
+  currentNodeName: string
+  currentNode: NodeItem | null
+  currentLabel: NodeLabel
+  currentGroup: string | null
+  uptime: number
+  isConnected: boolean
+  isStopping: boolean
+  transition: ProxyStatus['transition']
+  powerLabel: string
+  connectionLabel: string
+  visualConnected: boolean
+  systemProxyOn: boolean
+  tunOn: boolean
+  tunSupported: boolean
+  notify: (kind: ToastMessage['kind'], title: string, message?: string) => void
+  refresh: () => Promise<void>
+  refreshRules: () => Promise<void>
+  refreshNodes: () => Promise<void>
+  togglePower: (connect?: boolean) => Promise<void>
+  setMode: (mode: string) => Promise<void>
+  followEgress: () => Promise<void>
+  selectNode: (name: string, confirmed?:boolean) => Promise<void>
+  testNode: (name: string) => Promise<number>
+  testAll: () => Promise<void>
+  toggleSystemProxy: () => Promise<void>
+  toggleTun: () => Promise<void>
+  toggleFavorite: (name: string) => void
+  toggleRuleDisabled: (index: number, disabled: boolean) => Promise<void>
+  retryBoot: () => Promise<void>
+  restartEngine: () => Promise<void>
+  refreshSystemProxy: () => Promise<void>
+  clearToast: () => void
+}
+
+const PboxContext = createContext<PboxContextValue | null>(null)
+
+function valueOf<T>(result: PromiseSettledResult<T>): T | undefined {
+  return result.status === 'fulfilled' ? result.value : undefined
+}
+
+const ZERO_TRAFFIC: TrafficSample[] = Array.from({ length: 48 }, () => ({ up: 0, down: 0 }))
+
+export function PboxProvider({ children }: { children: ReactNode }) {
+  const prefs = usePrefs()
+  const prefsRef = useRef(prefs)
+  prefsRef.current = prefs
+  const labelByNameRef = useRef<Record<string, NodeLabel>>({})
+  const currentNameRef = useRef('')
+  const runPowerRef = useRef<(connect: boolean) => Promise<void>>(async () => {})
+
+  const [phase, setPhase] = useState<BootPhase>('booting')
+  const [bootError, setBootError] = useState<{ message: string; logTail: string[] } | null>(null)
+  const [runtime, setRuntimeState] = useState<RuntimeInfo | null>(null)
+  const [status, setStatus] = useState<ProxyStatus | null>(null)
+  const [core, applyCoreState] = useState<CoreStatus | null>(null)
+  const [nodes, setNodes] = useState<NodeItem[]>([])
+  const [proxies, setProxies] = useState<Record<string, ProxyEntry>>({})
+  const [rules, setRules] = useState<RuleItem[]>([])
+  const [systemProxy, setSystemProxyState] = useState<SystemProxyState | null>(null)
+  const [routeStats, setRouteStats] = useState<RouteStats | null>(null)
+  const [license, setLicense] = useState<LicenseInfo | null>(null)
+  const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null)
+  const [traffic, setTraffic] = useState<{ up: number; down: number; samples: TrafficSample[]; connected: boolean }>({
+    up: 0,
+    down: 0,
+    samples: ZERO_TRAFFIC,
+    connected: false,
+  })
+  const [activities, setActivities] = useState<ActivityEntry[]>([])
+  const [delays, setDelays] = useState<Record<string, number>>({})
+  const [testing, setTesting] = useState<Set<string>>(new Set())
+  const [testingAll, setTestingAll] = useState(false)
+  const [operation, renderBusy] = useState<BusyKind>(null)
+  const pending = status?.transition ?? (status?.stopping ? 'disconnecting' : status?.starting ? 'connecting' : undefined)
+  const busy = operation ?? (pending === 'restarting' ? 'restart' : pending ?? null)
+  const [toast, setToast] = useState<ToastMessage | null>(null)
+  const [clock, setClock] = useState(() => Date.now())
+  const [runtimeVersion, setRuntimeVersion] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
+
+  const toastSeq = useRef(0)
+  const toastTimer = useRef<number | null>(null)
+  const activitySeq = useRef(0)
+  const autoTried = useRef(false)
+  const initialBoot = useRef(false)
+  const pollingRef = useRef(false)
+  const busyRef = useRef<BusyKind>(null)
+  const generation = useRef(0)
+  // Acquire before React commits. Invalidate in-flight reads on both edges.
+  const setBusy = useCallback((value: BusyKind) => {
+    generation.current++
+    busyRef.current = value
+    renderBusy(value)
+  }, [])
+  const syncStatus = useCallback(async () => {
+    const token = generation.current
+    const next = await api.proxyStatus().catch(() => null)
+    if (next && token === generation.current) setStatus(next)
+    return next
+  }, [])
+  const phaseRef = useRef<BootPhase>('booting')
+  phaseRef.current = phase
+  const prevRunningRef = useRef<boolean | null>(null)
+
+  const notify = useCallback((kind: ToastMessage['kind'], title: string, message?: string) => {
+    const id = ++toastSeq.current
+    setToast({ id, kind, title, message })
+    if (toastTimer.current) window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => {
+      setToast((current) => (current?.id === id ? null : current))
+    }, 3600)
+  }, [])
+
+  const clearToast = useCallback(() => {
+    if (toastTimer.current) window.clearTimeout(toastTimer.current)
+    setToast(null)
+  }, [])
+
+  const addActivity = useCallback((kind: ActivityEntry['kind'], text: string) => {
+    setActivities((prev) => [{ id: ++activitySeq.current, at: Date.now(), kind, text }, ...prev].slice(0, 100))
+  }, [])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimer.current) window.clearTimeout(toastTimer.current)
+    }
+  }, [])
+
+  const refreshRuntimeData = useCallback(async () => {
+    const token = generation.current
+    const [proxiesRes, rulesRes] = await Promise.allSettled([api.proxies(), api.rules()])
+    if (token !== generation.current) return
+    const p = valueOf(proxiesRes)
+    if (p && p.proxies && typeof p.proxies === 'object') setProxies(p.proxies)
+    const r = valueOf(rulesRes)
+    if (r && Array.isArray(r.rules)) setRules(r.rules)
+  }, [])
+
+  const refreshAllInner = useCallback(async () => {
+    const token = generation.current
+    const [stRes, coreRes, nodesRes, sysRes, licRes, infoRes, statsRes] = await Promise.allSettled([
+      api.proxyStatus(),
+      api.coreStatus(),
+      api.nodes(),
+      api.systemProxyStatus(),
+      api.licenseStatus(),
+      api.systemInfo(),
+      api.routeStats(),
+    ])
+    if (token !== generation.current) return
+    const st = valueOf(stRes)
+    if (st) setStatus(st)
+    const c = valueOf(coreRes)
+    if (c) applyCoreState(c)
+    const n = valueOf(nodesRes)
+    if (Array.isArray(n)) setNodes(n)
+    const sy = valueOf(sysRes)
+    if (sy) setSystemProxyState(sy)
+    const li = valueOf(licRes)
+    if (li?.license) setLicense(li.license)
+    const info = valueOf(infoRes)
+    if (info) setSystemInfo(info)
+    const stats = valueOf(statsRes)
+    if (stats) setRouteStats(stats)
+    if (st?.running) {
+      await refreshRuntimeData()
+    } else {
+      // The core is stopped: try reading cached rules when a previous session left them.
+      try {
+        const r = await api.rules()
+        if (token === generation.current && Array.isArray(r.rules)) setRules(r.rules)
+      } catch {
+        // expected when everything is stopped
+      }
+    }
+    return st
+  }, [refreshRuntimeData])
+
+  const boot = useCallback(async (forceRestart = false) => {
+    setPhase('booting')
+    setBootError(null)
+    try {
+      let rt: RuntimeInfo | null = getRuntime()
+      if (forceRestart && window.pbox?.restartEngine) {
+        rt = await restartDesktopEngine()
+      } else if (!rt) {
+        rt = await initRuntime()
+      }
+      if (!rt) throw new Error('无法初始化 P-BOX 运行时')
+      setRuntimeState(rt)
+      setRuntimeVersion((v) => v + 1)
+      const st = await refreshAllInner()
+      prevRunningRef.current = st?.running ?? null
+      autoTried.current = autoTried.current || rt.firstLaunch === false || forceRestart || !st
+      setActivities([{ id: ++activitySeq.current, at: Date.now(), kind: 'info', text: 'P-BOX 本机引擎已就绪' }])
+      setPhase('ready')
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      const logTail = err instanceof BootFailure ? err.logTail : []
+      setBootError({ message, logTail })
+      setPhase('error')
+    }
+  }, [refreshAllInner])
+
+  const retryBoot = useCallback(async () => {
+    await boot(true)
+  }, [boot])
+
+  const restartEngine = useCallback(async () => {
+    if (busyRef.current || pending) return
+    setBusy('restart')
+    try {
+      const rt = await restartDesktopEngine()
+      if (rt) setRuntimeState(rt)
+      setRuntimeVersion((v) => v + 1)
+      await refreshAllInner()
+      notify('success', '本机引擎已重启', '认证与代理状态已重新同步')
+      addActivity('info', '本机引擎已重启')
+    } catch (err) {
+      await syncStatus()
+      notify('error', '重启引擎失败', err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(null)
+    }
+  }, [addActivity, notify, refreshAllInner, pending, syncStatus])
+
+  // Initial boot.
+  useEffect(() => {
+    if (initialBoot.current) return
+    initialBoot.current = true
+    void boot(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Live state polling. Keeps power, uptime, system proxy and the selected node in sync
+  // with changes made from the bundled full console as well.
+  useEffect(() => {
+    if (phase !== 'ready') return
+    let stopped = false
+    let tick = 0
+    const poll = async () => {
+      if (stopped || pollingRef.current || busyRef.current) return
+      const token = generation.current
+      const stale = () => stopped || token !== generation.current
+      pollingRef.current = true
+      try {
+        const st = await api.proxyStatus()
+        if (stale()) return
+        setStatus(st)
+        const sys = await api.systemProxyStatus().catch(() => null)
+        if (stale()) return
+        if (sys) setSystemProxyState(sys)
+        if (st.running && tick % 2 === 0) {
+          await refreshRuntimeData()
+        }
+        if (!stale() && st.running && tick % 4 === 0) {
+          const stats = await api.routeStats().catch(() => null)
+          if (!stale() && stats) setRouteStats(stats)
+        }
+      } catch {
+        // Keep last known state; the boot error screen handles a dead engine.
+      } finally {
+        pollingRef.current = false
+        tick += 1
+      }
+    }
+    const iv = window.setInterval(() => void poll(), 2800)
+    void poll()
+    return () => {
+      stopped = true
+      window.clearInterval(iv)
+    }
+  }, [phase, refreshRuntimeData])
+
+  // The wallpaper season / status dot follows the real proxy state.
+  useEffect(() => {
+    if (phase !== 'ready' || !status) return
+    const prev = prevRunningRef.current
+    prevRunningRef.current = status.running
+    if (prev === null) return
+    if (prev !== status.running) {
+      addActivity(status.running ? 'connect' : 'disconnect', status.running ? '代理已连接' : '代理已断开')
+    }
+  }, [phase, status, addActivity])
+
+  // Consume the launch decision even when already running. A delayed request
+  // may only connect, and any intervening operation cancels it.
+  useEffect(() => {
+    if (phase !== 'ready' || !status || autoTried.current) return
+    autoTried.current = true
+    if (!prefsRef.current.autoConnect || status.running || status.stopping || status.starting || status.transition) return
+    const token = generation.current
+    const timer = window.setTimeout(() => {
+      if (token === generation.current && prefsRef.current.autoConnect) void runPowerRef.current(true)
+    }, 500)
+    return () => window.clearTimeout(timer)
+  }, [phase, status?.running, status?.stopping, status?.starting, status?.transition])
+
+  const lastTrafficAt = useRef(0)
+  // Live traffic polling. The local engine samples the bundled core's cumulative
+  // byte counters once per second (GET /api/traffic/live), so this works
+  // without any renderer-side WebSocket.
+  useEffect(() => {
+    if (phase !== 'ready' || !status?.running) {
+      setTraffic((prev) => ({ ...prev, up: 0, down: 0, connected: false }))
+      return
+    }
+    let stopped = false
+    let inFlight = false
+    const poll = async () => {
+      if (stopped || inFlight) return
+      inFlight = true
+      try {
+        const data = await api.trafficLive()
+        if (stopped) return
+        const up = Number(data?.up) || 0
+        const down = Number(data?.down) || 0
+        const now = Date.now()
+        const gap = Math.min(59, Math.max(0, Math.round((now - lastTrafficAt.current) / 1000) - 1))
+        lastTrafficAt.current = now
+        setTraffic((prev) => ({
+          ...prev,
+          up,
+          down,
+          connected: true,
+          samples: [...(gap === 59 ? [] : prev.samples.slice(gap - 59)), ...Array(gap).fill({ up: 0, down: 0 }), { up, down }],
+        }))
+      } catch {
+        if (!stopped) setTraffic((prev) => ({ ...prev, connected: false }))
+      } finally {
+        inFlight = false
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), 1000)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+      setTraffic((prev) => ({ ...prev, connected: false }))
+    }
+  }, [phase, status?.running, runtimeVersion])
+
+  const refreshSystemProxy = useCallback(async () => {
+    try {
+      const token = generation.current
+      const sys = await api.systemProxyStatus()
+      if (token === generation.current) setSystemProxyState(sys)
+    } catch {
+      // noop
+    }
+  }, [])
+
+  const waitForStatus = useCallback(
+    async (predicate: (s: ProxyStatus) => boolean, timeoutMs = 30_000): Promise<ProxyStatus> => {
+      const deadline = Date.now() + timeoutMs
+      let last: ProxyStatus | null = null
+      while (Date.now() < deadline) {
+        try {
+          last = await api.proxyStatus()
+          setStatus(last)
+          if (predicate(last)) return last
+        } catch {
+          // transient error while the core restarts
+        }
+        await sleep(450)
+      }
+      throw new Error(last ? '操作超时，请稍后重试' : '无法获取代理状态')
+    },
+    [],
+  )
+
+  const doPower = useCallback(async (connect: boolean) => {
+    if (busyRef.current || !status || status.stopping || status.starting || status.transition || status.running === connect || testingAll) return
+    setBusy(connect ? 'connecting' : 'disconnecting')
+    try {
+      // Reconcile stale UI without ever inverting the requested action.
+      const current = await api.proxyStatus()
+      setStatus(current)
+      if (current.stopping || current.starting || current.transition || current.running === connect) {
+        await refreshSystemProxy()
+        return
+      }
+      if (!connect) {
+        const result = await api.proxyStop()
+        if (result?.status) setStatus(result.status)
+        await waitForStatus((s) => !s.running && !s.stopping && !s.starting && !s.transition, 35_000)
+        await refreshSystemProxy()
+        notify('success', '已断开连接', '本机代理端口已关闭')
+        return
+      }
+      const { tun: wantTun, systemProxy: applySystem } = prefsRef.current
+      if (wantTun && !(current.supportedModes || ['tun', 'off']).includes('tun')) {
+        throw new Error(current.tunUnavailableReason || '当前平台不支持 TUN 模式')
+      }
+      await api.setTransparentMode(wantTun ? 'tun' : 'off')
+      const result = await api.proxyStart()
+      if (result?.status) setStatus(result.status)
+      const started = await waitForStatus((s) => s.running && !s.stopping && !s.starting && !s.transition, 30_000)
+      let detail = wantTun ? 'TUN 模式已启用' : '仅启动本机代理端口'
+      let failed = false
+      if (!wantTun && applySystem) {
+        try {
+          await api.enableSystemProxy('127.0.0.1', started.mixedPort || 7890)
+          detail = '系统代理已指向本机端口'
+        } catch (err) {
+          failed = true
+          detail = err instanceof Error ? err.message : String(err)
+        }
+      }
+      await refreshSystemProxy()
+      const confirmed = await api.proxyStatus()
+      setStatus(confirmed)
+      if (!confirmed.running || confirmed.stopping || confirmed.transition) throw new Error('核心未保持运行，请查看连接日志')
+      notify(failed ? 'error' : 'success', failed ? '本机端口已启动，系统代理设置失败' : '已连接到 P-BOX', detail)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      const [actual] = await Promise.all([syncStatus(), refreshSystemProxy()])
+      const action = connect ? '连接' : '断开连接'
+      const title = !actual ? '无法确认代理状态' : actual.running === connect
+        ? (connect ? '核心已运行，连接流程未完成' : '核心已停止，断开流程未完成')
+        : action + '失败'
+      addActivity('error', title + '：' + msg)
+      notify('error', title, msg)
+    } finally {
+      setBusy(null)
+      // Ancillary statistics must not hold the power control hostage.
+      const token = generation.current
+      void refreshRuntimeData()
+      void api.routeStats().then(stats => {
+        if (generation.current === token) setRouteStats(stats)
+      }).catch(() => {})
+    }
+  }, [addActivity, notify, refreshRuntimeData, refreshSystemProxy, status, syncStatus, testingAll, waitForStatus])
+
+  runPowerRef.current = doPower
+
+  const togglePower = useCallback(async (connect = !status?.running) => {
+    await doPower(connect)
+  }, [doPower, status?.running])
+
+  const setMode = useCallback(
+    async (mode: string) => {
+      if (busyRef.current || pending || !status || status.mode === mode) return
+      const wasRunning = status.running
+      setBusy('mode')
+      try {
+        await api.setMode(mode)
+        if (wasRunning) {
+          await waitForStatus((s) => s.mode === mode && !s.stopping && s.running, 30_000)
+        } else {
+          await waitForStatus((s) => s.mode === mode && !s.stopping, 8_000)
+        }
+        await refreshRuntimeData()
+        const names: Record<string, string> = { rule: '规则', global: '全局', direct: '直连' }
+        addActivity('mode', `代理模式已切换为${names[mode] || mode}`)
+        notify('success', `${names[mode] || mode}模式已启用`)
+      } catch (err) {
+        await syncStatus()
+        notify('error', '切换代理模式失败', err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy(null)
+      }
+    },
+    [addActivity, notify, refreshRuntimeData, status, waitForStatus, pending, syncStatus],
+  )
+
+  const followEgress = useCallback(async()=>{
+    if (busyRef.current || pending) return
+    setBusy('node')
+    try {
+      await api.followEgress()
+      await Promise.all([refreshRuntimeData(),syncStatus()])
+      notify('success','已跟随策略出口')
+    } catch (err) {
+      await syncStatus()
+      notify('error','跟随失败',String(err))
+    } finally { setBusy(null) }
+  },[notify,refreshRuntimeData,pending,syncStatus])
+
+  const selectNode = useCallback(
+    async (name: string, confirmed=false) => {
+      if (busyRef.current || pending || !name) return
+      if (name === currentNameRef.current && status?.running && !status.egress?.follow) return
+      if (status?.egress?.follow && !confirmed && !window.confirm('手选节点会退出自动策略，绕过默认出口的主备与前置链。要固定到此节点吗？')) return
+      setBusy('node')
+      try {
+        await api.selectNode(name)
+        await Promise.all([refreshRuntimeData(),syncStatus()])
+        setPrefs({ lastNode: name })
+        const label = labelByNameRef.current[name]?.label || labelForProxyName(name).label
+        addActivity('node', `已切换到 ${label}`)
+        notify('success', `已选择 ${label}`)
+      } catch (err) {
+        await syncStatus()
+        notify('error', '切换节点失败', err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy(null)
+      }
+    },
+    [addActivity, notify, status, refreshRuntimeData, pending, syncStatus],
+  )
+
+  const testNode = useCallback(
+    async (name: string): Promise<number> => {
+      setTesting((prev) => new Set(prev).add(name))
+      try {
+        const url = prefsRef.current.delayTestUrl || 'https://www.gstatic.com/generate_204'
+        const res = await api.probeDelay(name, url, 5000)
+        const delay = Number((res as { delay?: number } | null)?.delay) || 0
+        setDelays((prev) => ({ ...prev, [name]: delay }))
+        return delay
+      } catch {
+        setDelays((prev) => ({ ...prev, [name]: 0 }))
+        return 0
+      } finally {
+        setTesting((prev) => {
+          const next = new Set(prev)
+          next.delete(name)
+          return next
+        })
+      }
+    },
+    [],
+  )
+
+  const testAll = useCallback(async () => {
+    if (testingAll || busyRef.current) return
+    setTestingAll(true)
+    try {
+      const names = nodes.filter((n) => n.enabled !== false).map((n) => n.name)
+      if (!names.length) {
+        notify('info', '还没有可测速的节点', '先在「节点」中添加分享链接或订阅，并启用至少一个节点')
+        return
+      }
+      let cursor = 0
+      const worker = async () => {
+        while (cursor < names.length) {
+          const index = cursor
+          cursor += 1
+          await testNode(names[index])
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(4, names.length) }, () => worker()))
+      addActivity('info', `已完成 ${names.length} 个节点的延迟测速`)
+      notify('success', '测速完成', `已更新 ${names.length} 个节点的延迟`)
+    } finally {
+      setTestingAll(false)
+    }
+  }, [addActivity, nodes, notify, testNode, testingAll])
+
+  const toggleSystemProxy = useCallback(async () => {
+    if (busyRef.current || pending) return
+    const current = status
+    const wantOn = !(current?.running
+      ? current.transparentMode === 'off' && !!systemProxy?.enabled
+      : !prefsRef.current.tun && prefsRef.current.systemProxy)
+    if(systemProxy?.pending){
+      setBusy('system')
+      try{await api.disableSystemProxy();await refreshSystemProxy();notify('success','已处理系统代理恢复请求')}
+      catch(err){notify('error','系统代理尚未恢复',String(err))}
+      finally{setBusy(null)}
+      return
+    }
+    if (!current?.running) {
+      setPrefs({ systemProxy: wantOn, tun: false })
+      notify('info', wantOn ? '已记住系统代理设置' : '已关闭系统代理', wantOn ? '下次连接时会自动设置系统代理' : '下次连接时仅启动本机代理端口')
+      return
+    }
+    setBusy('system')
+    try {
+      if (!wantOn) {
+        await api.disableSystemProxy()
+        setPrefs({ systemProxy: false })
+        await refreshSystemProxy()
+        addActivity('settings', '已关闭系统代理')
+        notify('success', '已关闭系统代理', '代理仍在运行，端口保持可用')
+      } else {
+        if (current.transparentMode !== 'off') {
+          await api.setTransparentMode('off',true)
+          await waitForStatus((s) => s.running && !s.stopping && s.transparentMode === 'off', 30_000)
+        }
+        if(current.transparentMode==='off')await api.enableSystemProxy('127.0.0.1', current.mixedPort || 7890)
+        setPrefs({ systemProxy: true, tun: false })
+        await refreshSystemProxy()
+        addActivity('settings', '已开启系统代理')
+        notify('success', '系统代理已开启')
+      }
+    } catch (err) {
+      notify('error', '切换系统代理失败', err instanceof Error ? err.message : String(err))
+      await refreshSystemProxy()
+    } finally {
+      setBusy(null)
+    }
+  }, [addActivity, notify, refreshSystemProxy, status, systemProxy, pending, waitForStatus])
+
+  const toggleTun = useCallback(async () => {
+    if (busyRef.current || pending) return
+    const current = status
+    const running = !!current?.running
+    const currentlyOn = running ? current?.transparentMode === 'tun' : prefsRef.current.tun
+    const wantOn = !currentlyOn
+    if (wantOn && !(current?.supportedModes || ['tun', 'off']).includes('tun')) {
+      notify('error', current?.tunUnavailableReason||'当前平台不支持 TUN 模式')
+      return
+    }
+    if (!running) {
+      setBusy('tun')
+      try {
+        await api.setTransparentMode(wantOn ? 'tun' : 'off')
+        setPrefs({ tun: wantOn, systemProxy: wantOn ? false : true })
+        await waitForStatus((s) => !s.stopping && s.transparentMode === (wantOn ? 'tun' : 'off'), 8_000)
+        notify('info', wantOn ? '已选择 TUN 模式' : '已切换为系统代理模式', wantOn ? '下次连接时使用 TUN 接管流量' : '下次连接时使用系统代理')
+      } catch (err) {
+        notify('error', '设置代理模式失败', err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy(null)
+      }
+      return
+    }
+    setBusy('tun')
+    try {
+      if (wantOn) {
+        await api.setTransparentMode('tun')
+        const next = await waitForStatus((s) => s.running && !s.stopping && s.transparentMode === 'tun', 35_000)
+        setPrefs({ tun: true, systemProxy: false })
+        setStatus(next)
+        await refreshSystemProxy()
+        addActivity('settings', '已开启 TUN 模式')
+        notify('success', 'TUN 模式已开启', '流量由系统虚拟网卡接管')
+      } else {
+        await api.setTransparentMode('off',true)
+        await waitForStatus((s) => s.running && !s.stopping && s.transparentMode === 'off', 35_000)
+        setPrefs({ tun: false, systemProxy: true })
+        await refreshSystemProxy()
+        addActivity('settings', '已关闭 TUN 模式，恢复系统代理')
+        notify('success', '已切换为系统代理模式')
+      }
+    } catch (err) {
+      notify('error', wantOn ? '开启 TUN 模式失败' : '关闭 TUN 模式失败', err instanceof Error ? err.message : String(err))
+      await refreshSystemProxy()
+      const st = await api.proxyStatus().catch(() => null)
+      if (st) setStatus(st)
+    } finally {
+      setBusy(null)
+    }
+  }, [addActivity, notify, refreshSystemProxy, status, pending, waitForStatus])
+
+  const toggleRuleDisabled = useCallback(
+    async (index: number, disabled: boolean) => {
+      try {
+        await api.toggleRule(index, disabled)
+        const r = await api.rules()
+        if (Array.isArray(r.rules)) setRules(r.rules)
+        notify('success', disabled ? '规则已停用' : '规则已启用')
+      } catch (err) {
+        notify('error', '更新规则失败', err instanceof Error ? err.message : String(err))
+      }
+    },
+    [notify],
+  )
+
+  const refresh = useCallback(async () => {
+    if (refreshing || busyRef.current) return
+    setRefreshing(true)
+    try {
+      await refreshAllInner()
+      notify('success', '状态已刷新')
+    } catch (err) {
+      notify('error', '刷新失败', err instanceof Error ? err.message : String(err))
+    } finally {
+      setRefreshing(false)
+    }
+  }, [notify, refreshAllInner, refreshing])
+
+  const refreshRules = useCallback(async () => {
+    try {
+      const r = await api.rules()
+      if (Array.isArray(r.rules)) setRules(r.rules)
+    } catch {
+      // noop
+    }
+  }, [])
+
+  const refreshNodes = useCallback(async () => {
+    const token = generation.current
+    const [n, p, c] = await Promise.allSettled([api.nodes(), api.proxies(), api.coreStatus()])
+    if (token !== generation.current) return
+    const nv = valueOf(n)
+    if (Array.isArray(nv)) setNodes(nv)
+    const pv = valueOf(p)
+    if (pv?.proxies) setProxies(pv.proxies)
+    const cv = valueOf(c)
+    if (cv) applyCoreState(cv)
+  }, [])
+
+  const nodeLabels = useMemo(() => buildNodeLabels(nodes), [nodes])
+  const labelById = nodeLabels
+  const labelByName = useMemo(() => {
+    const map: Record<string, NodeLabel> = {}
+    for (const node of nodes) {
+      if (labelById[node.id]) map[node.name] = labelById[node.id]
+    }
+    return map
+  }, [nodes, labelById])
+  labelByNameRef.current = labelByName
+
+  const currentGroup = useMemo(() => {
+    if (status?.mode === 'global' && proxies.GLOBAL) return 'GLOBAL'
+    if (proxies.proxy) return 'proxy'
+    if (proxies['proxy-main']) return 'proxy-main'
+    return null
+  }, [proxies, status?.mode])
+
+  const resolvedNodeName = useMemo(() => {
+    if (!proxies) return ''
+    const pick = (root: string): string => {
+      let name = root
+      const seen = new Set<string>()
+      for (let i = 0; i < 8; i += 1) {
+        const entry = proxies[name]
+        if (!entry) return name
+        if (!entry.all || entry.all.length === 0) return name
+        if (!entry.now) return ''
+        if (seen.has(entry.now)) return ''
+        seen.add(entry.now)
+        name = entry.now
+      }
+      return ''
+    }
+    for (const root of ['proxy', 'proxy-main']) {
+      if (proxies[root]) {
+        const found = pick(root)
+        if (found) return found
+      }
+    }
+    const leaf = Object.values(proxies).find((p) => !p.all || p.all.length === 0)
+    return leaf?.name || ''
+  }, [proxies])
+
+  const fallbackSelected = prefs.lastNode && nodes.some((n) => n.name === prefs.lastNode)
+    ? prefs.lastNode
+    : nodes[0]?.name || ''
+  const known = (name?: string) => name && nodes.some(n=>n.name===name) ? name : ''
+  const currentNodeName = status?.egress?.follow ? (!['single','failover'].includes(status.egress.strategy) ? '负载均衡' : status.running ? known(proxies['proxy-main']?.now) || '策略出口' : status.egress.primary) : known(resolvedNodeName) || known(status?.selectedNode) || resolvedNodeName || fallbackSelected
+  currentNameRef.current = currentNodeName
+
+  const currentNode = useMemo(
+    () => nodes.find((n) => n.name === currentNodeName) || null,
+    [nodes, currentNodeName],
+  )
+  const currentLabel = useMemo(
+    () => (currentNode ? nodeLabels[currentNode.id] : null) || labelForProxyName(currentNodeName || 'P-BOX'),
+    [currentNode, currentNodeName, nodeLabels],
+  )
+
+  const uptime = useMemo(() => {
+    if (!status?.running) return 0
+    if (status.startTime && !status.startTime.startsWith('0001')) {
+      const started = Date.parse(status.startTime)
+      if (!Number.isNaN(started)) return Math.max(0, Math.floor((clock - started) / 1000))
+    }
+    return status.uptime || 0
+  }, [clock, status?.running, status?.startTime, status?.uptime])
+
+  const systemProxyOn = systemProxy?.pending ? true : status?.running
+    ? status.transparentMode === 'off' && !!systemProxy?.enabled
+    : !prefs.tun && prefs.systemProxy
+  const tunOn = status?.running ? status.transparentMode === 'tun' : prefs.tun
+  const tunSupported = (status?.supportedModes || ['tun', 'off']).includes('tun')
+
+  const toggleFavorite = useCallback((name: string) => {
+    toggleFavoritePref(name)
+  }, [])
+
+  const transition = busy === 'connecting' || busy === 'disconnecting' ? busy
+    : busy === 'restart' ? 'restarting'
+    : pending
+  const connectionLabel = transition === 'connecting' ? '正在连接'
+    : transition === 'disconnecting' ? '正在断开连接'
+    : transition === 'restarting' ? '正在重载'
+    : !status ? '正在同步' : status.running ? '已连接' : '未连接'
+  const powerLabel = transition || !status ? connectionLabel : status.running ? '断开连接' : '立即连接'
+  const visualConnected = !!status?.running && !transition
+
+  const value: PboxContextValue = {
+    phase,
+    bootError,
+    runtime,
+    status,
+    core,
+    nodes,
+    proxies,
+    rules,
+    systemProxy,
+    routeStats,
+    license,
+    systemInfo,
+    traffic,
+    activities,
+    delays,
+    testing,
+    testingAll,
+    busy,
+    toast,
+    prefs,
+    nodeLabels,
+    currentNodeName,
+    currentNode,
+    currentLabel,
+    currentGroup,
+    uptime,
+    isConnected: !!status?.running,
+    transition, connectionLabel, powerLabel, visualConnected,
+    isStopping: transition === 'disconnecting',
+    systemProxyOn,
+    tunOn,
+    tunSupported,
+    notify,
+    refresh,
+    refreshRules,
+    refreshNodes,
+    togglePower,
+    setMode,
+    followEgress,
+    selectNode,
+    testNode,
+    testAll,
+    toggleSystemProxy,
+    toggleTun,
+    toggleFavorite,
+    toggleRuleDisabled,
+    retryBoot,
+    restartEngine,
+    refreshSystemProxy,
+    clearToast,
+  }
+
+  return <PboxContext.Provider value={value}>{children}</PboxContext.Provider>
+}
+
+export function usePbox(): PboxContextValue {
+  const ctx = useContext(PboxContext)
+  if (!ctx) throw new Error('usePbox 必须在 PboxProvider 内使用')
+  return ctx
+}
+
+export { nodeDestination }
+export type { TrafficRecord, ProxySettings }

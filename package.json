@@ -1,0 +1,47 @@
+{
+  "name": "pbox-desktop",
+  "productName": "P-BOX",
+  "version": "1.0.0",
+  "private": true,
+  "description": "P-BOX desktop for macOS and Windows",
+  "main": "electron/main.cjs",
+  "author": "P-BOX",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5175",
+    "dev:desktop": "node scripts/dev.mjs",
+    "typecheck": "tsc --noEmit",
+    "build:renderer": "tsc --noEmit && vite build",
+    "build": "npm run build:renderer",
+    "resources": "node scripts/build-resources.mjs",
+    "start": "electron .",
+    "pack:mac": "bash scripts/build-mac.sh",
+    "pack:win": "bash scripts/build-win.sh",
+    "dist:mac": "electron-builder --mac --arm64 --config electron-builder.config.cjs",
+    "dist:win": "electron-builder --win --x64 --config electron-builder.config.cjs",
+    "test:config": "node --test electron/config/__tests__",
+    "test:smoke": "npm run typecheck && npm run test:routing",
+    "test:origin": "node --test electron/origin.test.cjs",
+    "test": "npm run typecheck && npm run test:config && npm run test:origin && npm run test:tools && npm run test:sites && npm run test:speedtest && npm run test:rulesets && npm run test:routing",
+    "test:tools": "node --test electron/network-tools.test.cjs",
+    "test:sites": "node --test electron/site-catalog.test.cjs",
+    "test:speedtest": "node --test electron/speedtest.test.cjs",
+    "test:rulesets": "node --test electron/rulesets.test.cjs",
+    "test:routing": "node --test electron/routing.test.cjs"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^5.2.0",
+    "electron": "39.8.10",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.8"
+  }
+}
