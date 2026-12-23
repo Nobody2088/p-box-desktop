@@ -1,0 +1,21 @@
+name: Windows native isolation
+on:
+  push:
+    branches: [verify/windows-003]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/build-native.cjs
+      - run: npm run build
+      - run: node --test electron/system-proxy.test.cjs
+      - run: node native/win-boot.cjs
+      - run: node native/win-test.cjs
+        if: always()
