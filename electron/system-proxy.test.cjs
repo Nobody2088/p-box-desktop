@@ -22,7 +22,7 @@ test('proxy journal restores all original keys after relaunch, never overwrites 
  // Windows exposes synthetic POSIX mode bits. Inspect the actual DACL instead.
  if(process.platform==='win32'){
   const cmd=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
-  const script=`$acl=Get-Acl -LiteralPath $env:PB_TEST_JOURNAL
+  const script=`$acl=[System.IO.File]::GetAccessControl($env:PB_TEST_JOURNAL)
   if(!$acl){exit 1}
   foreach($a in $acl.Access){
    if($a.AccessControlType -eq 'Allow' -and ($a.FileSystemRights -band 1) -and ($a.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -in @('S-1-1-0','S-1-5-32-545','S-1-5-11'))){exit 2}
