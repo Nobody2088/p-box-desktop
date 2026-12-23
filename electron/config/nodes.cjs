@@ -624,7 +624,7 @@ function toSingboxOutbound(rawInput, nodeType, server, port, name) {
         const reality = { enabled: true };
         if (publicKey) reality.public_key = String(publicKey);
         if (shortId !== undefined && shortId !== null) reality.short_id = String(shortId);
-        if (realitySrc.mldsa65_verify) reality.mldsa65_verify = realitySrc.mldsa65_verify;
+        Object.assign(reality, realityVerification(realitySrc));
         tls.reality = reality;
         tls.enabled = true;
         if (!tls.utls) tls.utls = { enabled: true, fingerprint: 'chrome' };
@@ -686,6 +686,26 @@ function toSingboxOutbound(rawInput, nodeType, server, port, name) {
 // Share-link parsers
 // ---------------------------------------------------------------------------
 
+// REALITY share links use pqv; sing-box expects the nested option below.
+// Keep URLSearchParams' single decode and preserve the original key exactly.
+function realityVerification(source, fallback) {
+  const names = ['mldsa65_verify', 'mldsa65Verify', 'pqv'];
+  const query = source instanceof URLSearchParams;
+  const keys = names.flatMap(name => query ? source.getAll(name) : [source?.[name]])
+    .filter(value => value !== '' && value != null);
+  const key = keys[0];
+  if (keys.length) {
+    // Never silently downgrade a malformed or ambiguous REALITY URI.
+    if (query && keys.some(value => value !== key)) throw fail('Conflicting REALITY pqv values');
+    if (typeof key !== 'string' || key.length !== 2603 ||
+        Buffer.from(key, 'base64url').toString('base64url') !== key) {
+      throw fail('Invalid REALITY pqv verification key');
+    }
+    return { mldsa65_verify: key };
+  }
+  return fallback ? realityVerification(fallback) : {};
+}
+
 function parseVless(link) {
   const u = parseUrl(link, 'vless');
   const server = hostFromUrl(u);
@@ -725,7 +745,7 @@ function parseVless(link) {
       enabled: true,
       server_name: sni || server,
       utls: { enabled: true, fingerprint: fp || 'chrome' },
-      reality: { enabled: true, public_key: pbk, short_id: sid },
+      reality: { enabled: true, public_key: pbk, short_id: sid, ...realityVerification(q) },
     };
   } else if (isTls) {
     const tls = { enabled: true };
@@ -827,6 +847,7 @@ function parseVmess(link) {
             enabled: true,
             public_key: String(pk),
             short_id: String(firstDefined(json.sid, json.reality && json.reality.short_id, '') || ''),
+            ...realityVerification(json.reality, json),
           };
           if (!tls.utls) tls.utls = { enabled: true, fingerprint: 'chrome' };
         }
@@ -914,6 +935,7 @@ function parseVmess(link) {
           enabled: true,
           public_key: pbk,
           short_id: q.get('sid') || '',
+          ...realityVerification(q),
         };
       }
       cfg.tls = tls;
@@ -963,7 +985,7 @@ function parseTrojan(link) {
     const pbk = q.get('pbk');
     if (!pbk) throw fail('Trojan REALITY link is missing pbk (public key)');
     tls.utls = { enabled: true, fingerprint: fp || 'chrome' };
-    tls.reality = { enabled: true, public_key: pbk, short_id: q.get('sid') || '' };
+    tls.reality = { enabled: true, public_key: pbk, short_id: q.get('sid') || '', ...realityVerification(q) };
   }
 
   const cfg = { type: 'trojan', server, server_port: serverPort, password, tls };

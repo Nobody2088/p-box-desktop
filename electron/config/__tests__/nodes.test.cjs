@@ -638,7 +638,7 @@ test('normalizeNode: manual VLESS + Reality flat fields become a clean sing-box 
       reality_enabled: true,
       reality_public_key: PBK,
       reality_short_id: 'abcd',
-      reality_mldsa65_verify: 'ml-dsa-verify-key',
+      reality_mldsa65_verify: Buffer.alloc(1952, 9).toString('base64url'),
     },
   });
   assert.equal(node.type, 'vless');
@@ -650,7 +650,7 @@ test('normalizeNode: manual VLESS + Reality flat fields become a clean sing-box 
     insecure: false,
     alpn: ['h2', 'http/1.1'],
     utls: { enabled: true, fingerprint: 'chrome' },
-    reality: { enabled: true, public_key: PBK, short_id: 'abcd', mldsa65_verify: 'ml-dsa-verify-key' },
+    reality: { enabled: true, public_key: PBK, short_id: 'abcd', mldsa65_verify: Buffer.alloc(1952, 9).toString('base64url') },
   });
   // Flat form keys must be consumed, not leaked into the sing-box outbound.
   for (const key of ['tls_enabled', 'tls_server_name', 'reality_enabled', 'reality_public_key', 'alpn', 'fingerprint', 'network']) {
@@ -758,4 +758,52 @@ test('normalizeNode: manual node missing required credential is rejected with a 
     () => normalizeNode({ name: 'Bad SS', type: 'ss', server: 'x.example.com', serverPort: 8388, config: { method: 'aes-256-gcm' } }),
     /missing required field "password"/,
   );
+});
+
+test('REALITY share links carry the verification key through subscription and speed-test normalization', () => {
+  const key = Buffer.alloc(1952, 0xfb).toString('base64url');
+  const encoded = key.replace(/_/g, '%5F').replace(/-/g, '%2D');
+  const link = VLESS_REALITY.replace('#', '&pqv=' + encoded + '#');
+  const input = [link, Buffer.from(link).toString('base64'), Buffer.from(link).toString('base64url')];
+  for (const text of input) {
+    const result = parseSubscriptionBody(text);
+    assert.equal(result.nodes.length, 1);
+    const [node] = result.nodes;
+    assert.equal(node.config.tls.reality.mldsa65_verify, key);
+    const restored = normalizeNode(JSON.parse(JSON.stringify(node)));
+    assert.equal(restored.config.tls.reality.mldsa65_verify, key);
+    assert.equal(restored.config.tls.reality.short_id, '152417');
+    assert.equal(restored.config.tls.reality.public_key, PBK);
+    assert.equal(restored.config.flow, 'xtls-rprx-vision');
+  }
+  assert.equal(parseShareLink(VLESS_REALITY).config.tls.reality.mldsa65_verify, undefined);
+  assert.equal(parseShareLink(VLESS_WS.replace('#', '&pqv=' + key + '#')).config.tls.reality, undefined);
+  for (const field of ['mldsa65_verify', 'mldsa65Verify']) {
+    assert.equal(parseShareLink(link.replace('pqv=', field+'=')).config.tls.reality.mldsa65_verify, key);
+  }
+});
+
+test('other supported REALITY URI formats preserve verification data', () => {
+  const key = Buffer.alloc(1952, 7).toString('base64url');
+  for (const link of [
+    'trojan://test@proxy.example:443?security=reality&pbk=' + PBK + '&pqv=' + key,
+    vmessJson({tls:'reality',pbk:PBK,pqv:key}),
+    'vmess://' + UUID_A + '@proxy.example:443?security=reality&pbk=' + PBK + '&pqv=' + key,
+  ]) assert.equal(parseShareLink(link).config.tls.reality.mldsa65_verify, key);
+  const raw = parseShareLink(VLESS_REALITY);
+  raw.config.tls.reality.mldsa65_verify = key;
+  raw.config.tls.reality.pqv = 'do-not-overwrite';
+  assert.equal(normalizeNode(raw).config.tls.reality.mldsa65_verify, key);
+});
+
+test('malformed or conflicting REALITY URI verification data fails closed', () => {
+  const key = Buffer.alloc(1952, 1).toString('base64url');
+  const malformed = ['not_a_valid_key', key+'=', key.slice(1), key+'&pqv=other'];
+  for (const value of malformed) {
+    const link = VLESS_REALITY.replace('#', '&pqv=' + value + '#');
+    assert.throws(() => parseShareLink(link), /REALITY pqv/);
+    const result = parseSubscriptionBody(link);
+    assert.equal(result.nodes.length, 0);
+    assert.equal(result.errors.some(error => error.includes(value)), false);
+  }
 });
