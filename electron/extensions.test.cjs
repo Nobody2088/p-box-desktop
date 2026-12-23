@@ -120,3 +120,37 @@ test('signed update channel requires HTTPS and monotonic upstream + numeric revi
  assert(!updates.allowed('https://github.com@invalid.example/'))
  assert.throws(()=>updates.newer('../anything','0.0.1'))
 })
+
+test('refresh retains identity across reordered links and refuses recycled rule targets',async t=>{
+ const {e}=fixture(t)
+ const {parseShareLink}=require('./config/nodes.cjs')
+ const link='trojan://example@example.org:443?security=tls'
+ const a=parseShareLink(link+'#A'),b=parseShareLink(link+'&type=ws#A')
+ e.state.subscriptions.push({id:'s',url:'https://example.org/sub',name:'test'})
+ e._mutateState=async fn=>fn()
+ const refresh=async list=>{e._fetchSubscription=async()=>({list,skipped:0});await e.refreshSubscription('s')}
+ await refresh([a,b])
+ const [x,y]=e.state.nodes
+ e.state.customRules.push({target:x.name})
+ x.enabled=false
+ await refresh([b,a])
+ assert.deepEqual(e.state.nodes.map(n=>n.id),[y.id,x.id])
+ assert.equal(e.state.nodes[1].enabled,false)
+ await assert.rejects(refresh([b,parseShareLink(link.replace('example.org','other.example.org')+'#A')]))
+ assert.equal(e.state.nodes[1].id,x.id)
+ await refresh([a,b])
+ assert.deepEqual(e.state.nodes.map(n=>n.id),[x.id,y.id])
+})
+
+test('unsupported imports are isolated and never reveal URLs or replace working data',async t=>{
+ const {e}=fixture(t)
+ e._mutateState=async fn=>fn()
+ const bad='trojan://private-credential@example.org?pcs=private-pin'
+ const good='trojan://sample@example.org:443?sni=example.org'
+ const mixed=await e.importNodeLinks([bad,good].join('\n'))
+ assert.equal(mixed.added,1)
+ assert.equal(mixed.skipped,1)
+ assert.ok(mixed.errors[0].includes('证书'))
+ await assert.rejects(e.importNodeLinks(bad),err=>!err.message.includes('private')&&err.message.includes('证书'))
+ assert.equal(e.state.nodes.length,1)
+})

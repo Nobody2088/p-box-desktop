@@ -20,8 +20,8 @@
 const crypto = require('node:crypto');
 const net = require('node:net');
 
-const SUPPORTED_SHARE_SCHEMES = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'hy2', 'tuic'];
-const KNOWN_NODE_TYPES = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic'];
+const SUPPORTED_SHARE_SCHEMES = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'hy2', 'tuic', 'anytls', 'socks', 'socks5', 'http-proxy', 'https-proxy'];
+const KNOWN_NODE_TYPES = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic', 'anytls', 'socks', 'http'];
 
 function fail(message, code = 'INVALID_LINK') {
   const err = new Error(message);
@@ -241,6 +241,95 @@ function buildWsTransport({ path, host, headers, maxEarlyData, headerName, edPar
   return tr;
 }
 
+function checkedTransportExtras(tr, q) {
+  const mode = q.get('mode');
+  if (tr.type === 'grpc') {
+    if (q.get('authority') || (mode && mode !== 'gun')) throw fail('Unsupported gRPC authority or multi mode');
+    return tr;
+  }
+  if (mode && !['auto','packet-up','stream-up','stream-one'].includes(mode)) throw fail('Invalid XHTTP mode');
+  if (mode) tr.mode = mode;
+  const raw = q.get('extra');
+  if (!raw) return tr;
+  let extra;
+  try { extra = JSON.parse(raw); } catch { throw fail('Invalid XHTTP extra JSON'); }
+  const validate = (obj, ranges, numbers, flags, xmux) => {
+    if (!obj || Array.isArray(obj) || typeof obj !== 'object') throw fail('Invalid XHTTP extra');
+    for (const [key,value] of Object.entries(obj)) {
+      if (key === 'xmux' && xmux) {
+        validate(value,['maxConcurrency','maxConnections','cMaxReuseTimes','hMaxRequestTimes','hMaxReusableSecs'],['hKeepAlivePeriod'],[],false);
+      } else if (ranges.includes(key)) {
+        const pair = typeof value === 'object' && value && !Array.isArray(value) && Object.keys(value).every(k=>k==='from'||k==='to')
+          ? [value.from,value.to] : typeof value === 'string' && /^\d+(-\d+)?$/.test(value) ? value.split('-').map(Number) : [value];
+        if (pair.some(x=>!Number.isInteger(x)||x<0||x>2147483647) || pair[0]>pair[1]) throw fail('Invalid XHTTP range');
+      } else if (numbers.includes(key) && Number.isSafeInteger(value) && value>=0) continue;
+      else if (flags.includes(key) && typeof value === 'boolean') continue;
+      else throw fail('Unsupported XHTTP extra option');
+    }
+  };
+  validate(extra,['xPaddingBytes','scMaxEachPostBytes','scMinPostsIntervalMs','scStreamUpServerSecs'],['scMaxBufferedPosts'],['noGRPCHeader','noSSEHeader'],true);
+  tr.extra = extra;
+  return tr;
+}
+
+// Xray leaf-certificate hashes are not sing-box SPKI hashes. Never silently drop a pin.
+function securityOptions(q, cfg) {
+  for (const key of ['pcs','pinSHA256','vcn','fm','pinnedPeerCertificateChainSha256','verifyPeerCertInNames']) {
+    if (q.get(key)) throw fail('Unsupported verification or transport parameter: ' + key);
+  }
+  const ech = q.get('ech');
+  if (!ech) return;
+  if (!cfg.tls?.enabled || cfg.tls.reality || cfg.tls.utls || ech.includes('://')) throw fail('Unsupported ECH combination or custom resolver');
+  const value = ech.replace(/ /g, '+');
+  const bytes = Buffer.from(value,'base64');
+  if (bytes.length<6 || bytes.readUInt16BE(0)!==bytes.length-2 ||
+      bytes.toString('base64').replace(/=+$/, '')!==value.replace(/=+$/, '')) throw fail('Invalid ECH config list');
+  cfg.tls.ech = {enabled:true,config:['-----BEGIN ECH CONFIGS-----\n'+bytes.toString('base64')+'\n-----END ECH CONFIGS-----']};
+}
+
+function parseSimpleProxy(text, scheme) {
+  const any = scheme === 'anytls';
+  const http = scheme.endsWith('-proxy');
+  if (!any && !http && !text.includes('@')) {
+    const [,encoded,fragment=''] = text.match(/^[^:]+:\/\/([^#]+)(#.*)?$/) || [];
+    const decoded = encoded && tryBase64Text(encoded);
+    if (decoded && decoded.includes('@') && !/[?#\s]/.test(decoded)) text = scheme+'://'+decoded+fragment;
+  }
+  const u = parseUrl(text,scheme);
+  const server=hostFromUrl(u),serverPort=portFromUrl(u,any||scheme==='https-proxy'?443:http?8080:1080);
+  const q=u.searchParams;
+  if (u.pathname && u.pathname!=='/') throw fail('Invalid proxy link path');
+  const type=any?'anytls':http?'http':'socks';
+  const cfg={type,server,server_port:serverPort};
+  let user, password;
+  try { user=decodeURIComponent(u.username);password=decodeURIComponent(u.password); }
+  catch { throw fail('Malformed proxy credentials'); }
+  if (any) {
+    cfg.password=user+(password?':'+password:'');
+    if (!cfg.password) throw fail('AnyTLS password required');
+  } else {
+    if (!http && user && !password) {
+      const decoded=tryBase64Text(user);
+      if (decoded?.includes(':')) {
+        user=decoded.slice(0,decoded.indexOf(':'));password=decoded.slice(user.length+1);
+      }
+    }
+    if (user) cfg.username=user;
+    if (password) cfg.password=password;
+    if (!http) cfg.version='5';
+  }
+  if (any || scheme==='https-proxy') {
+    const sn=defaultServerName(q.get('sni')||q.get('peer'),server);
+    cfg.tls={enabled:true};
+    if (sn) cfg.tls.server_name=sn;
+    if (paramAlpn(q)) cfg.tls.alpn=paramAlpn(q);
+    if (paramBool(q,['insecure','allowInsecure','allow_insecure'])) cfg.tls.insecure=true;
+    if (q.get('fp')) cfg.tls.utls={enabled:true,fingerprint:q.get('fp')};
+    if (q.get('security')==='reality'||q.get('pbk')) throw fail('Unsupported REALITY on this proxy');
+  } else if (q.get('security')==='tls'||q.get('tls')==='1') throw fail('Use an explicit TLS proxy scheme');
+  return {name:fragmentName(u,server,serverPort),type,server,serverPort,config:cfg};
+}
+
 function buildTransportFromQuery(params, { allowHeaderType = true } = {}) {
   const t = String(params.get('type') || params.get('network') || 'tcp').trim().toLowerCase();
   const path = params.get('path') || '';
@@ -250,6 +339,7 @@ function buildTransportFromQuery(params, { allowHeaderType = true } = {}) {
   const ed = params.get('ed') || '';
 
   if (!t || t === 'tcp' || t === 'raw' || t === 'none') {
+    if (allowHeaderType && headerType && headerType !== 'none' && headerType !== 'http') throw fail('Unsupported raw header');
     if (allowHeaderType && headerType === 'http') {
       throw fail('TCP + HTTP header transport is not supported by sing-box');
     }
@@ -259,7 +349,7 @@ function buildTransportFromQuery(params, { allowHeaderType = true } = {}) {
     return buildWsTransport({ path, host: host || undefined, edParam: ed });
   }
   if (t === 'grpc') {
-    return { type: 'grpc', service_name: serviceName || path || '' };
+    return checkedTransportExtras({ type: 'grpc', service_name: serviceName || path || '' }, params);
   }
   if (t === 'http' || t === 'h2') {
     const tr = { type: 'http', path: path || '/' };
@@ -279,7 +369,7 @@ function buildTransportFromQuery(params, { allowHeaderType = true } = {}) {
   if (t === 'xhttp' || t === 'splithttp') {
     const tr = { type: 'xhttp', path: path || '/' };
     if (host) tr.host = host;
-    return tr;
+    return checkedTransportExtras(tr, params);
   }
   throw fail(`Unsupported transport type "${t}"`);
 }
@@ -667,6 +757,7 @@ function toSingboxOutbound(rawInput, nodeType, server, port, name) {
     vless: ['uuid'],
     vmess: ['uuid'],
     trojan: ['password'],
+    anytls: ['password'],
     shadowsocks: ['method', 'password'],
     hysteria2: ['password'],
     tuic: ['uuid', 'password'],
@@ -856,11 +947,12 @@ function parseVmess(link) {
     }
 
     const netType = String(firstDefined(json.net, json.network, 'tcp')).trim().toLowerCase();
-    const headerType = String(firstDefined(json.type, json.headerType, '')).trim().toLowerCase();
+    const headerType = String(firstDefined(json.type, json.headerType) || '').trim().toLowerCase();
     const path = json.path ? String(json.path) : '';
     const host = json.host ? String(json.host) : '';
     let transport;
     if (!netType || netType === 'tcp' || netType === 'raw') {
+      if (headerType && headerType !== 'none' && headerType !== 'http') throw fail('Unsupported VMess raw header');
       if (headerType === 'http') throw fail('VMess TCP + HTTP header transport is not supported by sing-box');
     } else if (netType === 'ws' || netType === 'websocket') {
       transport = buildWsTransport({ path, host: host || undefined, edParam: json.ed });
@@ -886,7 +978,12 @@ function parseVmess(link) {
     } else {
       throw fail(`Unsupported VMess transport "${netType}"`);
     }
-    if (transport) cfg.transport = transport;
+    const opts=new URLSearchParams();
+    for (const k of ['mode','extra','authority','ech','pcs','pinSHA256','vcn','fm','pinnedPeerCertificateChainSha256','verifyPeerCertInNames']) {
+      if(json[k])opts.set(k,typeof json[k]==='object'?JSON.stringify(json[k]):String(json[k]));
+    }
+    securityOptions(opts,cfg);
+    if (transport) cfg.transport = ['grpc','xhttp'].includes(transport.type) ? checkedTransportExtras(transport,opts) : transport;
 
     const psName = typeof json.ps === 'string' ? json.ps.trim() : '';
     const name = hashName || psName || `${server}:${serverPort}`;
@@ -1106,6 +1203,13 @@ function parseSs(link) {
 }
 
 function parseHysteria2(link) {
+  let ports;
+  link = link.replace(/^(hy2|hysteria2):\/\/((?:[^/?#@]*@)?(?:\[[^\]]+\]|[^/?#:@]+)):([0-9,:-]+)(?=[/?#]|$)/i,
+    (full,scheme,host,list) => {
+      if (/^\d+$/.test(list)) return full;
+      ports=list;
+      return scheme+'://'+host+':'+list.split(/[-,:]/)[0];
+    });
   const u = parseUrl(link, 'hysteria2');
   const server = hostFromUrl(u);
   const serverPort = portFromUrl(u, 443);
@@ -1130,6 +1234,16 @@ function parseHysteria2(link) {
   if (alpn) tls.alpn = alpn;
 
   const cfg = { type: 'hysteria2', server, server_port: serverPort, password, tls };
+  const portList = q.get('mport') || ports;
+  if (portList) {
+    cfg.server_ports=portList.split(',').map(item=>{
+      const match=item.match(/^(\d+)(?:[-:](\d+))?$/);
+      if (!match) throw fail('Invalid Hysteria2 port range');
+      const first=Number(match[1]),last=Number(match[2]||first);
+      if (first<1||last>65535||last<first) throw fail('Invalid Hysteria2 port range');
+      return first+':'+last;
+    });
+  }
   const obfs = q.get('obfs');
   if (obfs && obfs.trim() && obfs.trim().toLowerCase() !== 'none') {
     cfg.obfs = {
@@ -1137,6 +1251,14 @@ function parseHysteria2(link) {
       password: firstDefined(q.get('obfs-password'), q.get('obfs_password'), q.get('obfsPassword'), '') || '',
     };
   }
+  if (obfs==='gecko') {
+    for (const [key,target] of [['minPacketSize','min_packet_size'],['maxPacketSize','max_packet_size']]) {
+      if (!q.has(key)) continue;
+      const size=Number(q.get(key));
+      if (!Number.isInteger(size)||size<1||size>65535) throw fail('Invalid Gecko packet size');
+      cfg.obfs[target]=size;
+    }
+  } else if (cfg.obfs && obfs!=='salamander') throw fail('Unsupported Hysteria2 obfs');
   const up = firstDefined(q.get('up'), q.get('upmbps'), q.get('up_mbps'));
   const down = firstDefined(q.get('down'), q.get('downmbps'), q.get('down_mbps'));
   if (up !== undefined && Number(up) > 0) cfg.up_mbps = Number(up);
@@ -1190,6 +1312,11 @@ function parseTuic(link) {
   if (cc) cfg.congestion_control = cc.trim();
   const urm = firstDefined(q.get('udp_relay_mode'), q.get('udp-relay-mode'), q.get('udp_relay_mode'));
   if (urm) cfg.udp_relay_mode = urm.trim();
+  if (paramBool(q,['zero_rtt_handshake','zero-rtt-handshake'])) cfg.zero_rtt_handshake=true;
+  if (q.has('heartbeat')) {
+    if (!/^\d+(ms|s|m|h)$/.test(q.get('heartbeat'))) throw fail('Invalid TUIC heartbeat');
+    cfg.heartbeat=q.get('heartbeat');
+  }
 
   return {
     name: fragmentName(u, server, serverPort),
@@ -1221,6 +1348,9 @@ function parseShareLink(link) {
 
   let node;
   switch (scheme) {
+    case 'socks': case 'socks5': case 'anytls': case 'http-proxy': case 'https-proxy':
+      node = parseSimpleProxy(text, scheme);
+      break;
     case 'vless':
       node = parseVless(text);
       break;
@@ -1248,6 +1378,10 @@ function parseShareLink(link) {
   if (!node || !node.config || !node.server || !Number.isInteger(node.serverPort)) {
     throw fail(`Invalid ${scheme.toUpperCase()} link`);
   }
+  if (scheme !== 'vmess' || text.includes('?')) {
+    const params = new URLSearchParams(text.split('#')[0].split('?').slice(1).join('?'));
+    securityOptions(params,node.config);
+  }
   return node;
 }
 
@@ -1264,32 +1398,27 @@ function shortenForError(link) {
 function describeLinkForError(link) {
   const s = String(link || '').trim();
   const m = s.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
-  if (!m) return shortenForError(s);
-  // Never echo credentials / query strings into logs.
-  const rest = s.slice(m[0].length);
-  const at = rest.lastIndexOf('@');
-  if (at < 0) return shortenForError(s);
-  const hostPart = rest
-    .slice(at + 1)
-    .split(/[/?#]/)[0]
-    .slice(0, 64);
-  return `${m[1].toLowerCase()}://…@${hostPart}`;
+  if (!m) return 'Invalid share link';
+  return m[1].toLowerCase()+'://…';
 }
 
 function nodeDedupeKey(node) {
   const c = (node && node.config) || {};
   const type = canonicalNodeType((node && node.type) || c.type);
-  let cred = c.uuid || c.password || c.auth_str || '';
-  if (type === 'tuic') cred = `${c.uuid || ''}:${c.password || ''}`;
-  else if (type === 'ss' || type === 'shadowsocks') cred = `${c.method || ''}:${c.password || ''}`;
-  else if (type === 'vmess') cred = `${c.uuid || ''}:${c.alter_id === undefined ? 0 : c.alter_id}`;
-  return `${type}|${String((node && node.server) || '').toLowerCase()}|${(node && node.serverPort) || c.server_port || ''}|${cred}`;
+  const stable = x => Array.isArray(x) ? x.map(stable) : x && typeof x === 'object'
+    ? Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])) : x;
+  const host=String(node.server||c.server||'').toLowerCase();
+  const port=node.serverPort||c.server_port;
+  const settings={...c,server:host};
+  for(const key of ['name','tag','id','source','createdAt','updatedAt','enabled','subscriptionId','speed','delay']) delete settings[key];
+  const digest=crypto.createHash('sha256').update(JSON.stringify(stable(settings))).digest('hex');
+  return [type,host,port,digest].join('|');
 }
 
 function looksLikeClashYaml(text) {
   if (!/^\s*(proxies|proxy-providers|proxy-groups)\s*:/m.test(text)) return false;
   // If real share links are present, let the line scanner handle them.
-  return !/^\s*(vless|vmess|trojan|ss|hysteria2|hy2|tuic):\/\//m.test(text);
+  return !/^\s*(vless|vmess|trojan|ss|hysteria2|hy2|tuic|socks5?|anytls|https?-proxy):\/\//m.test(text);
 }
 
 function subscriptionNodeFromOutbound(obj) {
@@ -1299,6 +1428,7 @@ function subscriptionNodeFromOutbound(obj) {
   if (['selector', 'urltest', 'direct', 'block', 'dns', 'load_balance', 'fallback'].includes(String(rawType).toLowerCase())) {
     return null;
   }
+  if (['naive','wireguard'].includes(rawType)) throw fail('Unsupported endpoint');
   const normalized = normalizeNode(obj);
   return {
     name: normalized.name,
@@ -1317,7 +1447,7 @@ function subscriptionNodeFromOutbound(obj) {
  *   - JSON array of share links or sing-box outbounds; { outbounds: [...] } is accepted too
  *   - Clash YAML is NOT parsed (no YAML dependency); a clear message is returned via `errors`
  *
- * Dedupe key: `type|server|port|uuid/password` (see nodeDedupeKey).
+ * Dedupe key includes all effective settings (see nodeDedupeKey).
  *
  * @param {string} text
  * @param {{ dedupe?: boolean, namePrefix?: string }} [opts]
@@ -1368,7 +1498,7 @@ function parseSubscriptionBody(text, opts = {}) {
       addNode(parseShareLink(textLink));
     } catch (err) {
       skipped += 1;
-      addError(`${describeLinkForError(textLink)}: ${err && err.message ? err.message : String(err)}`);
+      addError(`${describeLinkForError(textLink)}: ${String(err.message||'Invalid link').replace(/"[^"]*"/g,'').slice(0,100)}`);
     }
   };
 
@@ -1391,7 +1521,7 @@ function parseSubscriptionBody(text, opts = {}) {
       else skipped += 1;
     } catch (err) {
       skipped += 1;
-      addError(`JSON outbound: ${err && err.message ? err.message : String(err)}`);
+      addError('Invalid JSON outbound');
     }
   };
 
@@ -1486,7 +1616,12 @@ function parseSubscriptionBody(text, opts = {}) {
     }
     let nonLinkTokens = 0;
     for (const tok of linkTokens) {
-      if (/^(vless|vmess|trojan|ss|hysteria2|hy2|tuic):\/\//i.test(tok)) {
+      if (/^(naive(\+https?)?|wireguard|wg):/i.test(tok)) {
+        skipped++;
+        addError(/^naive/i.test(tok)?'Naive requires Cronet':'WireGuard requires an endpoint');
+        continue;
+      }
+      if (/^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|socks5?|anytls|https?-proxy):\/\//i.test(tok)) {
         addLink(tok);
       } else {
         nonLinkTokens += 1;

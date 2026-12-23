@@ -383,7 +383,7 @@ function AddNodeModal({
             disabled={pending}
             aria-invalid={Boolean(error) && !text.trim() ? true : undefined}
             aria-describedby="pb-import-hint"
-            placeholder={'vless://…\nvmess://…\ntrojan://…\nss://…\nhysteria2://…\ntuic://…'}
+            placeholder={'vless://…\nvmess://…\ntrojan://…\nss://…\nhysteria2://…\ntuic://…\nanytls://…\nsocks://…\nhttp-proxy://…\nhttps-proxy://…'}
             onChange={(event) => {
               setText(event.target.value)
               if (error) setError(null)
@@ -480,7 +480,7 @@ function AddSubscriptionModal({
       notify(
         'success',
         t('订阅已添加'),
-        count > 0
+        res.errors?.length ? clipText(localizeBackendText(res.errors[0]), 140) : count > 0
           ? t('{name} · 获取到 {n} 个节点', { name: label, n: count })
           : t('{name} · 订阅已保存，暂未发现可用节点', { name: label }),
       )
@@ -2652,7 +2652,7 @@ export function NodesPage() {
         notify(
           'success',
           t('订阅已刷新'),
-          typeof count === 'number'
+          res.errors?.length ? clipText(localizeBackendText(res.errors[0]),140) : typeof count === 'number'
             ? t('{name} · {n} 个节点', { name: subscriptionName, n: count })
             : subscriptionName,
         )

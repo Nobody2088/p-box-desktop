@@ -257,7 +257,7 @@ test('parseShareLink: IPv6 hosts and transport variants', () => {
 });
 
 test('parseShareLink: rejects unsupported schemes and malformed links with useful errors', () => {
-  for (const link of ['https://example.com/sub', 'http://user:pass@example.com:8080/path', 'socks5://1.2.3.4:1080']) {
+  for (const link of ['https://example.com/sub', 'http://user:pass@example.com:8080/path', 'ftp://example.com']) {
     assert.throws(
       () => parseShareLink(link),
       (err) => err.code === 'UNSUPPORTED_SCHEME' && /Unsupported share link scheme/.test(err.message),
@@ -341,16 +341,16 @@ test('parseSubscriptionBody: JSON array of sing-box outbounds and {outbounds}', 
   assert.deepEqual(b64json.nodes.map((n) => n.name), ['JSON-VLESS', 'JSON-Trojan']);
 });
 
-test('parseSubscriptionBody: dedupe key is type|server|port|credential (case-insensitive host)', () => {
+test('parseSubscriptionBody: dedupe key is effective settings (case-insensitive host)', () => {
   const a = `vless://${UUID_A}@example.com:443?security=tls&sni=example.com&type=ws&path=%2F#A`;
   const b = `vless://${UUID_A}@EXAMPLE.com:443?security=tls&sni=other.example.com&type=tcp#B`;
   const c = `vless://22222222-2222-2222-2222-222222222222@example.com:443?security=tls#C`;
   const res = parseSubscriptionBody([a, b, c].join('\n'));
-  assert.deepEqual(res.nodes.map((n) => n.name), ['A', 'C']);
-  assert.equal(res.duplicates, 1);
-  assert.equal(res.skipped, 1);
+  assert.deepEqual(res.nodes.map((n) => n.name), ['A', 'B', 'C']);
+  assert.equal(res.duplicates, 0);
+  assert.equal(res.skipped, 0);
   const key1 = nodeDedupeKey(res.nodes[0]);
-  assert.match(key1, /^vless\|example\.com\|443\|11111111/);
+  assert.match(key1, /^vless\|example\.com\|443\|[a-f0-9]{64}$/);
 });
 
 test('parseSubscriptionBody: Clash YAML returns a clear error instead of throwing', () => {
@@ -807,3 +807,66 @@ test('malformed or conflicting REALITY URI verification data fails closed', () =
     assert.equal(result.errors.some(error => error.includes(value)), false);
   }
 });
+
+test('encoded credentials, IPv6, SIP002, false booleans, TLS pins', () => {
+  for(const scheme of ['trojan','anytls','hy2']){
+    const c=parseShareLink(scheme+'://a%2Bb+c%25%3Ad@[2001:db8::1]:8443?sni=example.com&insecure=false').config
+    assert.equal(c.server,'2001:db8::1')
+    assert.equal(c.password,'a+b+c%:d')
+    assert.ok(!c.tls.insecure)
+  }
+  const creds=Buffer.from('aes-128-gcm:a+b%:c').toString('base64url')
+  const ss=parseShareLink('ss://'+creds+'@[2001:db8::2]:443').config
+  assert.equal(ss.password,'a+b%:c')
+  assert.equal(ss.server,'2001:db8::2')
+  assert.throws(()=>parseShareLink('hy2://a@example.com?pinSHA256=xyz&insecure=1'))
+  assert.throws(()=>parseShareLink('trojan://a@example.com?pcs=xyz'))
+  assert.throws(()=>parseShareLink('trojan://a@example.com?vcn=xyz'))
+})
+
+test('multi-port, Gecko, TUIC and encoded SOCKS credentials',()=>{
+  const hy=parseShareLink('hy2://pass@example.org:100-200,400?obfs=gecko&obfs-password=x&minPacketSize=30&maxPacketSize=200').config
+  assert.deepEqual(hy.server_ports,['100:200','400:400'])
+  assert.equal(hy.obfs.max_packet_size,200)
+  assert.deepEqual(parseShareLink('hy2://pass@example.org?mport=100%3A200%2C400').config.server_ports,hy.server_ports)
+  assert.throws(()=>parseShareLink('hy2://pass@example.org?mport=200-100'))
+  const t=parseShareLink('tuic://'+UUID_A+':p%2B%25@example.org?heartbeat=10s&zero_rtt_handshake=1').config
+  assert.equal(t.password,'p+%');assert.equal(t.zero_rtt_handshake,true);assert.equal(t.heartbeat,'10s')
+  const socks='socks://'+Buffer.from('user:p:+').toString('base64url')+'@example.org:1080'
+  const {config}=normalizeNode(parseShareLink(socks))
+  assert.equal(config.password,'p:+');assert.equal(config.username,'user')
+  for(const scheme of ['http','https']) {
+    assert.throws(()=>parseShareLink(scheme+'://example.org:8443'))
+    assert.equal(parseShareLink(scheme+'-proxy://example.org:8443').type,'http')
+  }
+})
+
+test('only identical effective settings are deduplicated',()=>{
+  const link='trojan://fake@example.org?sni=example.org'
+  const a=parseShareLink(link)
+  const aliases={...a,source:'subscription',id:'x',createdAt:'T',name:'renamed',enabled:false,config:{...a.config,tag:'ignored'}}
+  assert.equal(nodeDedupeKey(a),nodeDedupeKey(aliases))
+  const p=parseSubscriptionBody([link,link+'#alias',link+'&insecure=1',link+'&type=ws',link+'&alpn=h2',link+'&type=grpc&mode=multi',link+'&type=kcp'].join('\n'))
+  assert.equal(p.nodes.length,4)
+  assert.equal(p.duplicates,1)
+  assert.equal(p.errors.length,2)
+  assert(!p.errors.join('').includes('fake'))
+})
+
+test('XHTTP options survive import and reload, unsafe fields fail closed',()=>{
+  const query='?security=tls&type=xhttp&mode=packet-up&extra='+encodeURIComponent(JSON.stringify({xPaddingBytes:'100-200',noGRPCHeader:true,xmux:{maxConcurrency:4}}))
+  const link='vless://'+UUID_A+'@example.org'
+  const cfg=normalizeNode(parseShareLink(link+query)).config
+  assert.equal(cfg.transport.mode,'packet-up')
+  assert.equal(cfg.transport.extra.xmux.maxConcurrency,4)
+  assert.throws(()=>parseShareLink(link+'?type=xhttp&extra=%7Bbad'))
+  for(const q of ['type=grpc&authority=custom','type=grpc&mode=multi','fm=mask','type=raw&headerType=http','type=kcp&seed=abc','ech=abc','type=xhttp&extra='+encodeURIComponent('{"downloadSettings":{}}')]){
+    assert.throws(()=>parseShareLink(link+'?'+q))
+  }
+})
+
+test('VMess implicit TCP header is empty, explicit unsupported masks are rejected',()=>{
+ const link=(type)=>'vmess://'+Buffer.from(JSON.stringify({id:UUID_A,add:'example.org',port:443,net:'tcp',type})).toString('base64')
+ assert.equal(parseShareLink(link()).config.transport,undefined)
+ assert.throws(()=>parseShareLink(link('srtp')))
+})

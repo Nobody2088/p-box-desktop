@@ -26,7 +26,7 @@ const crypto = require('node:crypto');
 const tunAuth=require('./tun-authorization.cjs');
 const { spawn, execFile } = require('node:child_process');
 
-const { parseShareLink, parseSubscriptionBody, normalizeNode } = require('./config/nodes.cjs');
+const { parseShareLink, parseSubscriptionBody, normalizeNode, nodeDedupeKey } = require('./config/nodes.cjs');
 const {
   DEFAULT_SETTINGS,
   ROUTE_PRESETS,
@@ -501,6 +501,23 @@ function defaultState() {
 
 const LOG_LEVELS = ['debug', 'info', 'warn', 'error'];
 const TUN_STACKS = ['gvisor', 'system', 'mixed'];
+
+// Only fixed messages cross IPC. Parser exceptions may contain raw input.
+function importIssue(error) {
+  const msg=String(error?.message||error);
+  if (/gRPC authority|multi mode/i.test(msg)) return '当前核心不支持 gRPC authority 或 multi 模式';
+  if (/XHTTP/i.test(msg)) return 'XHTTP 参数无效或当前核心不支持';
+  if (/KCP|mkcp|kcp/i.test(msg)) return '当前核心不支持 KCP 传输';
+  if (/ECH/i.test(msg)) return 'ECH 配置无效或当前核心不支持此组合';
+  if (/pcs|vcn|pinSHA256|pinnedPeer|verifyPeer/i.test(msg)) return '当前核心无法等价验证指定的证书限制，已拒绝该节点';
+  if (/fm|raw header|HTTP header/i.test(msg)) return '当前核心不支持该流量伪装或请求头';
+  if (/WireGuard/i.test(msg)) return 'WireGuard 需要独立端点配置，暂不支持通过节点导入';
+  if (/Naive/i.test(msg)) return '此版本不含 Naive 所需的 Cronet 组件';
+  if (/pqv/i.test(msg)) return 'REALITY 验证密钥无效或冲突';
+  if (/transport/i.test(msg)) return '此版本不支持该传输方式';
+  if (/Clash YAML/i.test(msg)) return '暂不支持 Clash YAML，请改用分享链接或 sing-box JSON';
+  return '节点链接无效或协议不受支持';
+}
 
 class StandaloneEngine {
   constructor(opts = {}) {
@@ -2106,7 +2123,7 @@ class StandaloneEngine {
       try {
         parsed = parseShareLink(input.link.trim());
       } catch (err) {
-        throw new HttpError(400, `无法解析分享链接：${err.message || err}`);
+        throw new HttpError(400, importIssue(err));
       }
       if (!parsed) throw new HttpError(400, '无法解析分享链接');
       if (input.name) parsed.name = String(input.name).trim().slice(0, 120);
@@ -2207,7 +2224,7 @@ class StandaloneEngine {
       throw new HttpError(400, `无法解析节点链接：${err.message || err}`);
     }
     const list = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
-    if (!list.length) throw new HttpError(400, '没有识别到有效的节点链接');
+    if (!list.length) throw new HttpError(400, importIssue(parsed?.errors?.[0]));
     const addedNodes = [];
     await this._mutateState(() => {
       for (const item of list) {
@@ -2223,7 +2240,7 @@ class StandaloneEngine {
       nodes: this._nodeItems(),
       added: addedNodes.length,
       skipped: Number(parsed?.skipped) || 0,
-      ...(Array.isArray(parsed?.errors) && parsed.errors.length ? { errors: parsed.errors.slice(0, 8).map(String) } : {}),
+      ...(Array.isArray(parsed?.errors) && parsed.errors.length ? { errors: parsed.errors.slice(0, 8).map(importIssue) } : {}),
     };
   }
 
@@ -2525,7 +2542,7 @@ class StandaloneEngine {
       if (!res.ok) throw new Error(`订阅服务器返回 HTTP ${res.status}`);
       text = await res.text();
     } catch (err) {
-      const msg = err && err.name === 'TimeoutError' ? '请求订阅超时（25 秒）' : err.message || String(err);
+      const msg = err?.name === 'TimeoutError' ? '请求订阅超时（25 秒）' : /^订阅服务器返回 HTTP \d+$/.test(err?.message) ? err.message : '订阅刷新失败';
       throw new HttpError(502, `获取订阅失败：${msg}`);
     }
     if (!text.trim()) throw new HttpError(400, '订阅返回内容为空');
@@ -2537,8 +2554,8 @@ class StandaloneEngine {
       throw new HttpError(400, `无法解析订阅内容：${err.message || err}`);
     }
     const list = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
-    if (!list.length) throw new HttpError(400, '订阅里没有识别到有效节点（支持常见分享链接/Base64）');
-    return { list, skipped: Number(parsed?.skipped) || 0, errors: Array.isArray(parsed?.errors) ? parsed.errors : [] };
+    if (!list.length) throw new HttpError(400, importIssue(parsed.errors?.[0]));
+    return { list, skipped: Number(parsed?.skipped) || 0, errors: Array.isArray(parsed?.errors) ? parsed.errors.map(importIssue) : [] };
   }
 
   async listSubscriptions() {
@@ -2573,6 +2590,7 @@ class StandaloneEngine {
       nodes: this._nodeItems(),
       added: fetched.list.length,
       skipped: fetched.skipped,
+      errors: fetched.errors?.slice(0,8),
       subscription,
       subscriptions: this._subscriptionViews(),
     };
@@ -2585,35 +2603,83 @@ class StandaloneEngine {
     try {
       fetched = await this._fetchSubscription(sub.url, sub.name);
     } catch (err) {
-      sub.lastError = err.message || String(err);
-      await this._saveState();
+      const current=this.state.subscriptions.find(s=>s.id===id);
+      if (current && current.url===sub.url && current.updatedAt===sub.updatedAt && (!stillValid || stillValid())) {
+        current.lastError=err instanceof HttpError ? err.message : '订阅刷新失败';
+        await this._saveState();
+      }
       throw err instanceof HttpError ? err : new HttpError(502, err.message || String(err));
     }
     await this._mutateState(() => {
       const liveSub = this.state.subscriptions.find((s) => s.id === id);
-      if (stillValid && (!stillValid() || !liveSub || sub.url!==liveSub.url || liveSub.updatedAt!==sub.updatedAt)) throw new Error('恢复设置或订阅已变化');
+      if ((stillValid && !stillValid()) || !liveSub || sub.url!==liveSub.url || liveSub.updatedAt!==sub.updatedAt) throw new Error('恢复设置或订阅已变化');
       if (!liveSub) throw new Error('订阅已不存在');
       const old=new Map(this.state.nodes.filter(n=>n.subscriptionId===id).map(n=>[n.name,n]));
       const policy=egress.normalize(this.state.egress);
       const linked=new Set([...(policy.enabled?policy.backups:[]),...(policy.frontEnabled?policy.fronts:[]),
         ...(egress.active(policy)?[policy.primary]:[]),...policy.groups.flatMap(g=>g.fronts)]);
       for(const group of getRouteGroups(this.state)){
-        if(!policy.groups.some(g=>g.id===group.id))continue;
-        for(const n of old.values())if(group.outbounds?.some(x=>x===n.name||x===n.id))linked.add(n.id);
+
+        for(const n of old.values())if(group.outbounds?.some(x=>x===n.name||x===n.id)||group.target===n.name||group.target===n.id)linked.add(n.id);
       }
-      // A name can be recycled or deduplicated on subscription refresh.
-      // Preserve identity only for a matching protocol and endpoint.
-      const matched=new Set();
-      this.state.nodes = this.state.nodes.filter((n) => n.subscriptionId !== id);
-      for (const item of fetched.list) {
-        const fresh=this._makeNode(item,{source:'subscription',subscriptionId:id});
-        const prior=old.get(fresh.name);
-        if(prior && prior.type===fresh.type && prior.server===fresh.server && prior.serverPort===fresh.serverPort){
-          fresh.id=prior.id;fresh.enabled=prior.enabled;old.delete(fresh.name);matched.add(prior.id);
-        }else if(prior)fresh.enabled=prior.enabled;
+      for(const n of old.values()){
+        if(this.state.customRules?.some(r=>r.target===n.name || r.target===n.id))linked.add(n.id);
+      }
+      // Resolve stable identities before allocating names. A recycled display
+      // name alone never grants access to existing route / failover targets.
+      const peers = [...old.values()];
+      const claimed = new Set();
+      const rows = fetched.list.map(item=>({item}));
+      const signatures = new Map();
+      const index = (items, key) => {
+        const map = new Map();
+        for (const item of items) {
+          const k = key(item);
+          map.set(k, map.has(k) ? null : item);
+        }
+        return map;
+      };
+      const identity = n => {
+        if (!signatures.has(n)) signatures.set(n,nodeDedupeKey(n));
+        return signatures.get(n);
+      };
+      const endpoint = n => JSON.stringify([n.type,n.server.toLowerCase(),n.serverPort]);
+      const credential = n => JSON.stringify([endpoint(n),n.config.uuid,n.config.username,n.config.password,n.config.method]);
+      const bind = (key, unique = false) => {
+        const prev=index(peers,key);
+        const next=index(fetched.list,key);
+        for(const row of rows) {
+          if(row.prior) continue;
+          const k=key(row.item), prior=prev.get(k);
+          if (!prior || claimed.has(prior.id) || next.get(k)!==row.item) continue;
+          if (unique && linked.has(prior.id) && credential(prior)!==credential(row.item)) continue;
+          row.prior=prior;
+          claimed.add(prior.id);
+        }
+      };
+      bind(identity);
+      bind(n=>JSON.stringify([credential(n),n.name]));
+      bind(credential);
+      bind(n=>JSON.stringify([endpoint(n),n.name]),true);
+      for (const n of peers) if(linked.has(n.id)&&!claimed.has(n.id)) throw new Error('订阅中的策略节点已移除或地址变更，请先重新配置主备或前置');
+      const keep = this.state.nodes.filter(n=>n.subscriptionId!==id);
+      const reserved = new Set([...keep,...peers.filter(n=>claimed.has(n.id))].map(n=>n.name));
+      this.state.nodes = keep;
+      for (const {item,prior} of rows) {
+        let name = prior?.name || item.name;
+        if (!prior) {
+          let i=2;
+          while(reserved.has(name)) name=item.name+' '+i++;
+        }
+        reserved.add(name);
+        const fresh=this._makeNode(item,{name,source:'subscription',subscriptionId:id});
+        if (prior) {
+          fresh.id=prior.id;
+          fresh.enabled=prior.enabled;
+          fresh.createdAt=prior.createdAt;
+        }
         this.state.nodes.push(fresh);
       }
-      for(const n of old.values())if(linked.has(n.id)&&!matched.has(n.id))throw new Error('订阅中的策略节点已移除或地址变更，请先重新配置主备或前置');
       liveSub.updatedAt = nowIso();
       liveSub.lastError = null;
       if (!this._enabledNodes().some((n) => n.name === this.state.settings.selectedNode)) {
@@ -2625,6 +2691,7 @@ class StandaloneEngine {
       nodes: this._nodeItems(),
       added: fetched.list.length,
       skipped: fetched.skipped,
+      errors: fetched.errors?.slice(0,8),
       subscriptions: this._subscriptionViews(),
       subscription: this._subscriptionViews().find((s) => s.id === id) || null,
     };

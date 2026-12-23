@@ -7,6 +7,19 @@
  * Populated by the i18n backend-dict agent (electron source literals audit).
  */
 const dict: Record<string, string> = {
+  "当前核心不支持 gRPC authority 或 multi 模式": "This core does not support gRPC authority or multi mode.",
+  "XHTTP 参数无效或当前核心不支持": "Invalid or unsupported XHTTP settings.",
+  "当前核心不支持 KCP 传输": "KCP transport is unavailable in this core.",
+  "ECH 配置无效或当前核心不支持此组合": "Invalid ECH settings or unsupported ECH combination.",
+  "当前核心无法等价验证指定的证书限制，已拒绝该节点": "This core cannot enforce the requested certificate restrictions. Node rejected.",
+  "当前核心不支持该流量伪装或请求头": "This core does not support this traffic mask or header.",
+  "WireGuard 需要独立端点配置，暂不支持通过节点导入": "WireGuard requires separate endpoint configuration.",
+  "此版本不含 Naive 所需的 Cronet 组件": "This build lacks Cronet support for Naive.",
+  "REALITY 验证密钥无效或冲突": "Invalid or conflicting REALITY verification keys.",
+  "此版本不支持该传输方式": "This build does not support this transport.",
+  "暂不支持 Clash YAML，请改用分享链接或 sing-box JSON": "Use share links or sing-box JSON instead of Clash YAML.",
+  "节点链接无效或协议不受支持": "Invalid link or unsupported protocol.",
+
   "当前环境无临时 TUN 权限，请使用普通用户启动完整客户端。": "TUN authorization is unavailable. Run the full app as a standard user.",
   "请先更新到支持临时 TUN 授权的核心（r2 或更高）": "First install a core with temporary TUN authorization (r2 or later).",
   "已取消 TUN 管理员授权": "TUN authorization was cancelled.",
