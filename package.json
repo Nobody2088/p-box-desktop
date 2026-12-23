@@ -1,7 +1,7 @@
 {
   "name": "pbox-desktop",
   "productName": "P-BOX",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "P-BOX desktop for macOS and Windows",
   "main": "electron/entry.cjs",
@@ -11,7 +11,7 @@
     "dev": "vite --host 127.0.0.1 --port 5175",
     "dev:desktop": "node scripts/dev.mjs",
     "typecheck": "tsc --noEmit",
-    "build:renderer": "tsc --noEmit && vite build",
+    "build:renderer": "node scripts/build-native.cjs && tsc --noEmit && vite build",
     "build": "npm run build:renderer",
     "resources": "node scripts/build-resources.mjs",
     "start": "electron .",

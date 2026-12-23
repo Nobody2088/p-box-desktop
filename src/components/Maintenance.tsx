@@ -9,7 +9,7 @@ type Action='export'|'import'|'rollback'
 const names:Record<Action,string>={export:'加密备份',import:'从文件恢复',rollback:'撤销上次恢复'}
 export function Maintenance(){
  const {prefs,notify,busy,isConnected}=usePbox()
- const {t}=useI18n('shell')
+ const {t,isEn}=useI18n('shell')
  const [action,choose]=useState<Action|null>(null)
  const [secret,setSecret]=useState('')
  const [confirm,repeat]=useState('')
@@ -26,7 +26,7 @@ export function Maintenance(){
  return <><Section title={t('连接健康与故障恢复')} icon="activity" className="pb-shell-maintenance" description={t('节点质量历史、故障订阅刷新、Cloudflare 优选、切网处理和中断原因。所有联动默认关闭。')}>
   <button className="pb-btn pb-btn-ghost" id="pb-health-open" aria-expanded={show} onClick={()=>toggle(!show)}>{show?t('收起'):t('查看记录与配置策略')}</button>
   {show&&<Suspense fallback={<p>{t('正在打开本机记录…')}</p>}><HealthPanel/></Suspense>}
- </Section><Section title={t('独立更新')} icon="download" className="pb-shell-maintenance" description={t('仅手动检查 GitHub Releases。应用层与核心使用不同的签名公钥，安装前请保存编辑并断开连接。')}>
+ </Section><Section title={t('独立更新')} icon="download" className="pb-shell-maintenance" description={isEn?'Optional checks contact both P-BOX GitHub repositories. Updates use separate signing keys.':'开启检查后将访问两个 P-BOX GitHub 仓库，应用和核心分别验签。'}>
   <Updates kind="app"/><Updates kind="core"/>
  </Section><Section title={t('数据备份与恢复')} icon="shield-check" className="pb-shell-maintenance" description={t('加密保存节点、订阅、规则、DNS、流量历史、工具数据与外观。缓存、生成文件、系统授权和密钥不会导出。')}>
   <div className="pb-settings-actions">{(Object.keys(names) as Action[]).map(a=><button key={a} className="pb-btn pb-btn-ghost" disabled={!!busy||!window.pbox?.backup||(a!=='export'&&isConnected)} onClick={()=>choose(a)}>{t(names[a])}</button>)}</div>
@@ -45,27 +45,43 @@ export function Maintenance(){
 }
 
 function Updates({kind}:{kind:'app'|'core'}){
- const [result,set]=useState<{version:string;message:string;latest?:string}>({version:'',message:''})
+ const [result,set]=useState<{version:string;message:string;latest?:string;prefs?:UpdatePolicy;busy?:boolean}>({version:'',message:''})
  const [pending,busy]=useState(false)
- const {isConnected,busy:locked}=usePbox()
- const {t}=useI18n('shell')
+ const {busy:locked}=usePbox()
+ const {t,isEn}=useI18n('shell')
  const bridge=window.pbox?.updates
  const name=kind==='app'?t('应用层'):t('核心发行版')
  useEffect(()=>{let alive=true;bridge?.(kind,'status').then(r=>{if(alive)set(r)}).catch(e=>{if(alive)set({version:'',message:e instanceof Error?e.message:'操作失败'})});return ()=>{alive=false}},[bridge,kind])
- async function request(action:'check'|'local'|'download'|'rollback'){
+ useEffect(()=>{
+  if(!bridge||pending||!result.prefs)return
+  let active=true
+  const timer=setInterval(()=>{if(!document.hidden)bridge(kind,'status').then(r=>{if(active)set(p=>({...r,message:r.message||p.message}))}).catch(()=>{})},5000)
+  return ()=>{active=false;clearInterval(timer)}
+ },[pending,bridge,kind,!!result.prefs])
+ async function request(action:'check'|'local'|'download'|'rollback'|'repair'|'full'|'prefs',patch?:Partial<UpdatePolicy>){
   if(pending||!bridge)return
   busy(true)
-  try{set(await bridge(kind,action))}
+  try{set(await bridge(kind,action,patch&&result.prefs?{...result.prefs,...patch}:undefined))}
   catch(error){set(r=>({...r,message:error instanceof Error?error.message:t('操作失败')}))}
   finally{busy(false)}
  }
- const stop=pending||!!locked||isConnected||!bridge
+ const stop=pending||!!locked||!!result.busy||!bridge
+ const p=result.prefs
+ const L=(cn:string,en:string)=>isEn?en:cn
  return <div style={{padding:'12px 0'}}>
-  <div className="pb-settings-actions">
+  {kind==='app'&&p&&<div style={{display:'flex',gap:12,alignItems:'center',flexWrap:'wrap',marginBottom:14,fontSize:13}}>
+   <label><input disabled={pending} type="checkbox" checked={p.startup} onChange={e=>request('prefs',{startup:e.target.checked})}/> {L('启动检查','Check on startup')}</label>
+   <label>{L('定时检查','Interval')} <select disabled={pending} value={p.hours} onChange={e=>request('prefs',{hours:Number(e.target.value)})}>{[0,1,6,12,24].map(n=><option key={n} value={n}>{n?n+L(' 小时',' h'):L('关闭','Off')}</option>)}</select></label>
+   <label><input disabled={pending||p.automatic} type="checkbox" checked={p.download||p.automatic} onChange={e=>request('prefs',{download:e.target.checked})}/> {L('后台下载','Download in background')}</label>
+   <label><input disabled={pending} type="checkbox" checked={p.automatic} onChange={e=>request('prefs',{automatic:e.target.checked})}/> {L('空闲自动安装','Install when idle')}</label>
+   <small style={{width:'100%'}}>{p.automatic?L('自动检查发现更新后会下载，断开代理且隐藏窗口时可能自动重启应用。','Automatic checks download updates. A hidden, disconnected app may restart automatically.'):L('默认先确认安装。更新应用将重启窗口，核心更新只重启运行中的核心。','Installation requires confirmation. App updates restart the app. Core updates restart only the running core.')}</small>
+  </div>}
+  <div className="pb-settings-actions" style={{flexWrap:'wrap'}}>
    <strong style={{marginRight:'auto'}}>{name} · {result.version==='0.0.0'?t('未安装'):result.version||'—'}</strong>
    <button className="pb-btn pb-btn-ghost" disabled={!bridge||pending} onClick={()=>request('check')}>{t('检查更新')}</button>
    <button className="pb-btn pb-btn-ghost" disabled={stop} onClick={()=>request('local')}>{t('本地清单')}</button>
    <button className="pb-btn pb-btn-ghost" disabled={stop} onClick={()=>request('rollback')}>{t('回滚')}</button>
+   <button className="pb-btn pb-btn-ghost" disabled={stop} onClick={()=>request(kind==='app'?'full':'repair')}>{kind==='app'?L('整包升级或修复','Update or repair installation'):L('同版修复','Repair version')}</button>
    {result.latest&&<button className="pb-btn pb-btn-primary" disabled={stop} onClick={()=>request('download')}>{t('下载并安装')}</button>}
   </div>
   <small role="status">{pending?t('正在处理…'):result.message?t(result.message):'Nobody2088/p-box-'+(kind==='app'?'desktop':'core')}</small>

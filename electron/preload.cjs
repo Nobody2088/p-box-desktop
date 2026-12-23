@@ -66,7 +66,7 @@ const pbox = {
   isDesktop: true,
 
   // Engine / bootstrap
-  updates: (kind,action) => invoke('pbox:updates',kind,action),
+  updates: (kind,action,payload) => invoke('pbox:updates',kind,action,payload),
   backup: (action,payload) => invoke('pbox:backup',action,payload),
   bootstrap: () => invoke('pbox:bootstrap'),
   restartEngine: () => invoke('pbox:restart-engine'),

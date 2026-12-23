@@ -645,7 +645,7 @@ async function restartEngineFromIpc() {
 
 let quick
 function createTrayHandle() {
-  quick=require('./quick.cjs').createQuick({state,showMainWindow,baseWebPreferences,logWarn})
+  state.quickPanel=quick=require('./quick.cjs').createQuick({state,showMainWindow,baseWebPreferences,logWarn})
   try {
     state.trayHandle = createTray({
       brandDir: state.paths.brandDir,
@@ -827,9 +827,9 @@ function registerIpc() {
     });
   };
 
-  handle('pbox:updates',(e,kind,action)=>{
+  handle('pbox:updates',(e,kind,action,payload)=>{
     if (!e.senderFrame || e.senderFrame!==e.sender.mainFrame || !isSameOrigin(e.senderFrame.url,state.rendererOrigin) || !globalThis.pboxUpdates) throw Error('当前环境无法执行更新');
-    return globalThis.pboxUpdates.ipc(kind,action,{app,state,dialog:updateDialogs(dialog,state.language,kind)});
+    return globalThis.pboxUpdates.ipc(kind,action,payload);
   });
   const backup = require('./backup.cjs').controller({app,state,dialog});
   handle('pbox:backup', (e,action,payload) => {
@@ -877,10 +877,10 @@ function registerIpc() {
     }
     const firstLaunch = !state.didBootstrap;
     if (state.engineReady) state.didBootstrap = true;
-    if (state.engineReady && !state.fallbackShown) globalThis.pboxUpdates?.commit();
+    if (firstLaunch && state.engineReady && !state.fallbackShown) globalThis.pboxUpdates?.finish();
     const restoredPrefs = state.restoredPrefs;
     if (state.engineReady) state.restoredPrefs = undefined;
-    return { ...buildBootstrapInfo(), restoredPrefs, firstLaunch: firstLaunch && !restoredPrefs };
+    return { ...buildBootstrapInfo(), restoredPrefs, firstLaunch: firstLaunch && !restoredPrefs && !state.resumed };
   });
 
   handle('pbox:diagnostics', async () => buildDiagnostics());
@@ -989,9 +989,11 @@ async function onReady() {
       if (globalThis.pboxUpdates?.trials.includes('core') && state.engine._enabledNodes().length) {
         await state.engine._writeRuntimeConfig(true,true);
       }
+      state.resumed = await globalThis.pboxUpdates?.restore();
       if (restore) { await restore.commit(); state.restoredPrefs = restore.ui; }
     } catch (error) {
       if (globalThis.pboxUpdates?.trials.length) { app.relaunch(); app.quit(); return; }
+      if (process.argv.some(arg=>arg.startsWith('--pb-resume=')) && globalThis.pboxUpdates?.pendingFull?.()) { app.quit(); return; }
       if (restore) {
         await state.engine.shutdown().catch(()=>{});
         await restore.rollback();
@@ -1016,6 +1018,16 @@ async function onReady() {
   }
 }
 
+if (globalThis.pboxUpdates) {
+  globalThis.pboxUpdates = require('./update-service.cjs').service({app,state,dialog,previous:globalThis.pboxUpdates})
+  if(globalThis.pboxUpdates.trials.length){
+    const timeout=setTimeout(()=>{
+      if(!state.isQuitting && globalThis.pboxUpdates.trials.length){ app.relaunch(); app.quit() }
+    },60000)
+    timeout.unref()
+    app.once('before-quit',()=>clearTimeout(timeout))
+  }
+}
 const gotSingleInstanceLock = !!globalThis.pboxUpdates || app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
@@ -1035,6 +1047,7 @@ if (!gotSingleInstanceLock) {
   });
   app.on('before-quit', (event) => {
     state.isQuitting = true;
+    globalThis.pboxUpdates?.dispose();
     if (shutdownDone || shutdownStarted) return;
     event.preventDefault();
     shutdownStarted = true;

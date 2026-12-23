@@ -3,7 +3,7 @@ const fs=process.versions.electron?require('original-fs'):require('node:fs')
 const crypto=require('node:crypto')
 const path=require('node:path')
 const {execFileSync}=require('node:child_process')
-const { tr } = require('./native-i18n.cjs')
+
 const target=process.platform+'-'+process.arch
 const channels={
  app:{repo:'Nobody2088/p-box-desktop',file:'app.asar',prefix:'P-BOX-',key:"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAyGSUhqM0hh9bb2X1p+Yby33SmWcPJX+P1u8L8URBc5M=\n-----END PUBLIC KEY-----\n",domain:'P-BOX-desktop-update-v1'},
@@ -91,7 +91,7 @@ function readLimited(file,max){
 function create(root,base){
  const updateDir=path.join(root,'updates-v1')
  const current={...base}, paths={}, trials=[], notices=[]
- let busy=false
+
  function dir(kind){must(kind==='app'||kind==='core');return path.join(updateDir,kind)}
  function state(kind){
   const file=path.join(dir(kind),'index.json')
@@ -103,9 +103,10 @@ function create(root,base){
   const f=path.join(dir(kind),'index.json'),tmp=f+'.'+crypto.randomUUID()
   fs.writeFileSync(tmp,JSON.stringify(s),{flag:'wx',mode:0o600});fs.renameSync(tmp,f)
  }
- function load(kind,v){
+ function load(kind,v,repair){
   must(tagValid(v))
-  const folder=path.join(dir(kind),v)
+  must(!repair||kind==='core'&&/^[a-f0-9-]{36}$/.test(repair))
+  const folder=path.join(dir(kind),repair?'repair-'+repair:v)
   const envelope=JSON.parse(readLimited(path.join(folder,'manifest.json'),8192))
   const m=verify(kind,envelope)
   must(id(m)===v)
@@ -115,7 +116,7 @@ function create(root,base){
   return file
  }
  function fail(kind,s){
-  write(kind,{active:s.previous||base[kind],previous:null})
+  write(kind,{active:s.previous||base[kind],previous:null,repair:s.previousRepair})
   notices.push(kind==='core'?'核心已回滚':'应用已回滚')
  }
  function boot(kind){
@@ -123,11 +124,11 @@ function create(root,base){
    let s=state(kind)
    if(s.attempted){fail(kind,s);s=state(kind)}
    if(!s.active||!newer(s.active,base[kind])){
-    if(s.trial)write(kind,{active:base[kind],previous:null})
+    if(s.trial&&!s.repair)write(kind,{active:base[kind],previous:null})
     return
    }
    try{
-    const file=load(kind,s.active)
+    const file=load(kind,s.active,s.repair)
     if(s.trial){write(kind,{...s,attempted:true});trials.push(kind)}
     current[kind]=s.active;paths[kind]=file
    }catch{
@@ -137,15 +138,16 @@ function create(root,base){
   }catch{notices.push('无法验证本地更新，使用内置版本')}
  }
  function commit(){
-  for(const kind of trials.splice(0)){const s=state(kind);write(kind,{active:s.active,previous:s.previous})}
+  for(const kind of trials.splice(0)){const s=state(kind);write(kind,{active:s.active,previous:s.previous,repair:s.repair,previousRepair:s.previousRepair})}
  }
- async function install(kind,envelope,zip){
+ async function install(kind,envelope,zip,repair=false){
   const m=verify(kind,envelope),v=id(m)
-  must(newer(v,current[kind]),'不能重复安装或降级')
+  must(repair?kind==='core'&&v===current.core:newer(v,current[kind]),'不能重复安装或降级')
   const raw=unpack(kind,m,zip)
   const root=dir(kind)
   fs.mkdirSync(root,{recursive:true,mode:0o700})
-  const tmp=fs.mkdtempSync(path.join(root,'staging-')),dest=path.join(root,v)
+  const slot=repair?crypto.randomUUID():undefined
+  const tmp=fs.mkdtempSync(path.join(root,'staging-')),dest=path.join(root,slot?"repair-"+slot:v)
   try{
    const file=path.join(tmp,channels[kind].file)
    fs.writeFileSync(path.join(tmp,'manifest.json'),JSON.stringify(envelope),{flag:'wx',mode:0o600})
@@ -161,47 +163,34 @@ function create(root,base){
     const meta=JSON.parse(disk.readFileSync(path.join(file,'package.json'),'utf8'))
     must(meta.name==='pbox-desktop'&&meta.version===v)
    }
-   if(fs.existsSync(dest))fs.renameSync(dest,path.join(root,'inactive-'+crypto.randomUUID()))
-   fs.renameSync(tmp,dest)
-   write(kind,{active:v,previous:current[kind],trial:true})
+   const saved=path.join(root,'inactive-'+crypto.randomUUID())
+   if(fs.existsSync(dest))fs.renameSync(dest,saved)
+   try{fs.renameSync(tmp,dest)}catch(err){if(fs.existsSync(saved))fs.renameSync(saved,dest);throw err}
+   write(kind,{active:v,previous:current[kind],trial:true,repair:slot,previousRepair:state(kind).repair})
   }finally{fs.rmSync(tmp,{recursive:true,force:true})}
  }
  function rollback(kind){
   const s=state(kind)
-  must(tagValid(s.previous)&&s.active===current[kind]&&!s.trial&&s.previous!==s.active,'暂无可回滚版本')
+  must(tagValid(s.previous)&&s.active===current[kind]&&!s.trial&&(s.previous!==s.active||s.previousRepair!==s.repair),'暂无可回滚版本')
   must(!newer(base[kind],s.previous),'无法回滚到安装包之前的版本')
-  if(newer(s.previous,base[kind]))load(kind,s.previous)
-  write(kind,{active:s.previous,previous:s.active,trial:true})
+  if(s.previousRepair||newer(s.previous,base[kind]))load(kind,s.previous,s.previousRepair)
+  write(kind,{active:s.previous,previous:s.active,trial:true,repair:s.previousRepair,previousRepair:s.repair})
  }
- async function ipc(kind,action,{state:appState,dialog,app}){
-  const L=(key,vars)=>tr(appState.language,key,vars)
-  must(kind==='app'||kind==='core')
-  const version=current[kind]
-  if(action==='status')return {version:display(version),message:notices.join('，')}
-  must(!busy,'正在更新，请稍后重试')
-  busy=true
-  try{
-   const available=()=>{const e=appState.engine;must(e&&appState.engineReady&&!e.running&&!e._starting&&!e.child&&!e.state.systemProxy.enabled&&!e._speedTesting,'请先断开代理并停止测速')}
-   let item,zip
-   if(action==='check'||action==='download'){
-    item=await check(kind,version)
-    if(action==='check'||!item.m||!newer(id(item.m),version))return {version:display(version),message:item.message,latest:item.m&&newer(id(item.m),version)?display(id(item.m)):undefined}
-   }else if(action==='local'){
-    const pick=await dialog.showOpenDialog(appState.mainWindow,{properties:['openFile'],filters:[{name:L('manifestFilter'),extensions:['json']}]})
-    if(pick.canceled)return {version:display(version),message:'已取消'}
-    const manifest=pick.filePaths[0],envelope=JSON.parse(readLimited(manifest,8192)),m=verify(kind,envelope)
-    must(newer(id(m),version),'不能重复安装或降级')
-    item={m,envelope,local:path.join(path.dirname(manifest),m.file)}
-   }else must(action==='rollback','未知操作')
-   available()
-   const answer=await dialog.showMessageBox(appState.mainWindow,{type:'question',buttons:[L('cancel'),L('continueRestart')],cancelId:0,defaultId:0,message:L(kind==='core'?'coreLayer':'appLayer')+' · '+(action==='rollback'?L('rollbackTitle'):L('upgradeTitle',{version:display(id(item.m))})),detail:L('updateDetail')})
-   if(answer.response!==1)return {version:display(version),message:'已取消'}
-   if(item)zip=item.local?readLimited(item.local,item.m.size):await download(item.link,item.m.size)
-   await appState.engine._exclusive(async()=>{available();if(item)await install(kind,item.envelope,zip);else rollback(kind)})
-   app.relaunch();app.quit()
-   return {version:display(version),message:'重启后生效'}
-  }finally{busy=false}
+ function selectCore(){
+  const s=state('core')
+  const active=s.active||base.core
+  const file=newer(active,base.core)||s.repair?load('core',active,s.repair):null
+  current.core=active
+  paths.core=file
  }
- return {boot,commit,current,paths,install,rollback,ipc,trials,notices}
+ function adopt(previous){
+  Object.assign(current,previous.current)
+  Object.assign(paths,previous.paths)
+  notices.push(...previous.notices)
+  trials.push(...previous.trials)
+  // A legacy launcher ignores same-version slots. Verify again before opting in.
+  try{const s=state('core');if(s.repair&&s.active===current.core)selectCore()}catch{notices.push('核心修复文件无效')}
+ }
+ return {boot,commit,current,paths,install,rollback,trials,notices,state,write,selectCore,adopt,base}
 }
-module.exports={create,verify,unpack,newer,allowed,check,download}
+module.exports={create,verify,unpack,newer,allowed,check,download,id,display,readLimited}

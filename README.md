@@ -26,7 +26,12 @@ In Settings, the maintenance section includes optional subscription refresh, fai
 
 Backups include node and subscription credentials. Use a unique password and store the encrypted file securely. Restore only files from a trusted source. Caches, binaries, operating-system proxy leases and machine-specific permissions are excluded. A restore disables automatic connection and active integrations.
 
-Desktop and core updates are checked on request against separate GitHub releases and pinned Ed25519 keys. The application update changes the Electron application archive, not the Electron runtime or launcher. Core updates use the upstream baseline version and an independent numeric revision. Installation requires disconnection and a restart. Interrupted trial starts revert to the prior version. Use the rollback control in Settings for a previously installed update. Replacement of the installed launcher or keys requires a new installer.
+In Settings → Independent Updates you can separately turn on startup checks, periodic checks, background downloads and unattended installation. All are off by default. Checks contact the two public GitHub repositories. Automatic installation waits for a disconnected, hidden window without detected active editing or speed tests. Save work first. A confirmed manual update can interrupt connections. The app attempts to restore its previous connection, preserving external changes to system proxy settings. Application updates restart P-BOX. Core updates restart only a previously running core. Different Ed25519 keys authenticate the app and core releases. Use rollback to recover a previous version, or repair the current core revision from the matching latest release.
+
+The standard macOS installation in /Applications and the per-user Windows installation under %LOCALAPPDATA%/Programs/P-BOX also support a signed full-package replacement. Use the normal installer for custom or managed locations. Full replacements stage a sibling directory, keep the old installation and watch for a successful startup. A legacy release predating 0.0.3 cannot consume a connection restore ticket on rollback. Windows uses the current user's WinINet settings, where permitted. TUN requires existing privileges and a working driver. The app has no automatic elevation service.
+
+Install Go 1.26 or newer before building. The renderer build also cross-compiles the unprivileged native helpers from the native directory. Run that step even when preparing a Windows build on macOS.
+
 
 ## Build from source
 
@@ -48,7 +53,7 @@ Do not commit real subscriptions, profiles, cache files, private keys, or compil
 
 # P-BOX desktop release tools
 
-The manifest verifier is provided under MIT. Releases contain application updates only, without the separate core or user profiles.
+The manifest verifier is provided under MIT. Application-layer archives omit the core. Complete installation archives include the packaged core and public resource files. Neither contains user data.
 
 ## Verify a release
 
@@ -72,3 +77,7 @@ node manifest.cjs verify "$ZIP" "manifest-$TARGET.json"
 Attach the ZIP and matching `manifest-TARGET.json` to the same GitHub release. Omit unsupported targets. No release means no update. A manifest signs the exact bytes of its Base64-decoded payload prefixed with the ASCII string `P-BOX-desktop-update-v1` followed by one zero byte. The client pins the public key independently and must reject mismatched platforms and downgrades.
 
 Never upload private keys, account credentials, node lists, backups, machine settings or unapproved dependencies.
+
+### Full package manifest
+
+After independently validating both platform packages and their bundled ASAR files, run `node scripts/full-manifest.cjs release /path/to/offline-key /path/to/output` on the signing machine. Publish both full ZIP files and their corresponding full-TARGET.json manifests alongside the application-layer update assets. The Ed25519 signature covers the domain P-BOX-full-v1, a zero byte and the exact manifest payload. Keep signing keys offline.
