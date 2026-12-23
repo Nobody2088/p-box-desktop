@@ -31,7 +31,7 @@ type Command struct {
 	Expected, Value *Settings
 }
 
-var internet = syscall.NewLazyDLL("wininet.dll")
+var internet = syscall.NewLazyDLL(os.Getenv("SystemRoot") + `\System32\wininet.dll`)
 var query = internet.NewProc("InternetQueryOptionW")
 var set = internet.NewProc("InternetSetOptionW")
 var free = syscall.NewLazyDLL("kernel32.dll").NewProc("GlobalFree")
