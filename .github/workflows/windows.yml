@@ -13,10 +13,10 @@ jobs:
         with:
           persist-credentials: false
       - run: npm ci --no-audit --no-fund
-      - run: node scripts/build-native.cjs
       - run: npm run build
       - run: go test native/replace/main.go native/replace/main_test.go
-      - run: node --test electron/system-proxy.test.cjs
+      - run: node --test electron/system-proxy.test.cjs electron/update-service.test.cjs
       - run: node native/win-boot.cjs
+        if: always()
       - run: node native/win-test.cjs
         if: always()
