@@ -1,0 +1,22 @@
+name: Windows native isolation
+on:
+  push:
+    branches: [verify/windows-003]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm ci --no-audit --no-fund --fetch-retries=2 --fetch-timeout=30000
+      - run: npm run build
+      - run: go test native/replace/main.go native/replace/main_test.go
+      - run: node --test electron/system-proxy.test.cjs electron/update-service.test.cjs
+      - run: go test -v native/replace/main.go native/replace/windows_test.go
+        if: always()
+      - run: node native/win-test.cjs
+        if: always()
