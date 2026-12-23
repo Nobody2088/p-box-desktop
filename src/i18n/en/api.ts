@@ -7,6 +7,16 @@
  * Populated by the i18n backend-dict agent (electron source literals audit).
  */
 const dict: Record<string, string> = {
+  "当前环境无临时 TUN 权限，请使用普通用户启动完整客户端。": "TUN authorization is unavailable. Run the full app as a standard user.",
+  "请先更新到支持临时 TUN 授权的核心（r2 或更高）": "First install a core with temporary TUN authorization (r2 or later).",
+  "已取消 TUN 管理员授权": "TUN authorization was cancelled.",
+  "TUN 虚拟网卡连接已关闭": "The TUN interface was closed.",
+  "TUN 授权或启动超时": "TUN startup or authorization timed out.",
+  "TUN 网络助手启动失败或已退出": "The TUN helper failed to start or exited.",
+  "无法启动可信的 TUN 网络助手": "Unable to start the trusted TUN helper.",
+  "未能确认 TUN 网络助手已关闭": "The TUN helper has not confirmed shutdown.",
+  "TUN 网络助手完整性校验失败": "TUN helper integrity check failed.",
+  "缺少可信的 TUN 网络助手，请重新安装客户端": "The trusted TUN helper is missing. Reinstall the full app.",
   "备份格式或版本不支持": "Unsupported backup format or version",
   "仅支持不超过 64 MB 的普通文件": "Only regular files up to 64 MB are supported",
   "密码长度应为 10 至 256 位": "Password must be 10–256 characters long",

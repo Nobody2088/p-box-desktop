@@ -1,3 +1,8 @@
+// Keep the requested action visible while the engine changes its running flag.
+export function isDisconnectAction(running: boolean | undefined, transition: import('./types').ProxyStatus['transition']) {
+  return transition ? transition === 'disconnecting' : !!running
+}
+
 export function formatDuration(totalSeconds: number): string {
   const t = Math.max(0, Math.floor(Number.isFinite(totalSeconds) ? totalSeconds : 0))
   const h = Math.floor(t / 3600)

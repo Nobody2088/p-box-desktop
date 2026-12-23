@@ -5,7 +5,7 @@ import {RegionFlag} from './RegionFlag'
 import {LanguageToggle} from './LanguageToggle'
 import {useI18n} from '../i18n'
 import {buildNodeLabels, labelForProxyName} from '../lib/regions'
-import {formatCompactSpeed,formatDuration,formatBytes} from '../lib/format'
+import {formatCompactSpeed,formatDuration,formatBytes,isDisconnectAction} from '../lib/format'
 import type {NodeItem} from '../lib/types'
 import type {PanelNode,PanelState} from '../lib/quick'
 import '../styles/quick.css'
@@ -100,7 +100,7 @@ export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
    <i/>{data?(progress||(on?t('已连接'):t('未连接'))):timeout?t('暂时无法同步'):t('正在同步')}{on&&!progress&&<time>{formatDuration(data.uptime)}</time>}</small></div>
    <LanguageToggle variant="quick" />
    {button(t('打开主窗口'),'external-link',()=>action('open'))}
-   {button(progress||(on?t('断开连接'):nodes.length?t('连接代理'):t('添加节点')),'power',power,on?'running':'',busy||!data)}
+   {button(progress||(on?t('断开连接'):nodes.length?t('连接代理'):t('添加节点')),progress?'refresh-cw':'power',power,'qp-power'+(isDisconnectAction(on,data?.transition)?' is-disconnect':'')+(progress?' is-working':''),busy||!data)}
   </header>
   {!data?<div className="qp-empty">{timeout?t('请打开主窗口检查启动状态'):t('正在读取本机代理状态…')}<button onClick={()=>action('open')}>{t('打开主窗口')}</button></div>:<>
    <div className="qp-tabs" style={{'--pos':tab} as React.CSSProperties}>

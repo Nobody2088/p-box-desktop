@@ -11,6 +11,15 @@ const suffix=target==='win32-x64'?'.exe':''
 const core=path.join(root,'resources','cores',target)
 await fs.mkdir(core,{recursive:true})
 const pinned='1.14.10'
+const release='https://github.com/Nobody2088/p-box-core/releases/download/v'+pinned+'-pbox.2/'
+const integrity=JSON.parse(await fs.readFile(path.join(root,'electron','tun-integrity.json')))
+for(const [t,hash] of Object.entries(integrity)){
+ const bytes=process.env.PBOX_CORE_ROOT
+  ? await fs.readFile(path.join(process.env.PBOX_CORE_ROOT,'out',t,'tun-agent.bin'))
+  : await updates.download(release+'P-BOX-Tun-'+t+'.bin',24*1024*1024)
+ if(createHash('sha256').update(bytes).digest('hex')!==hash)throw Error('Invalid TUN helper')
+ await fs.writeFile(path.join(root,'electron','tun-'+t+'.bin'),bytes)
+}
 const host=process.platform+'-'+process.arch
 async function prepareCore(t){
  const dest=path.join(root,'resources','cores',t,'sing-box'+(t.startsWith('win32-')?'.exe':''))
@@ -18,10 +27,10 @@ async function prepareCore(t){
  if(process.env.PBOX_CORE_FILE&&t===target){
    if(path.resolve(process.env.PBOX_CORE_FILE)!==dest)await fs.copyFile(process.env.PBOX_CORE_FILE,dest)
  }else{
-   const url='https://github.com/Nobody2088/p-box-core/releases/download/v'+pinned+'/'
+   const url=release
    const envelope=JSON.parse(await updates.download(url+'manifest-'+t+'.json',8192))
    const m=updates.verify('core',envelope,t)
-   if(m.version!==pinned||m.revision!==1)throw Error('Unexpected core revision')
+   if(m.version!==pinned||m.revision!==2)throw Error('Unexpected core revision')
    const payload=updates.unpack('core',m,await updates.download(url+m.file,m.size),t)
    await fs.writeFile(dest,payload,{mode:0o755})
  }

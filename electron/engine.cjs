@@ -23,6 +23,7 @@ const https = require('node:https');
 const tls = require('node:tls');
 const os = require('node:os');
 const crypto = require('node:crypto');
+const tunAuth=require('./tun-authorization.cjs');
 const { spawn, execFile } = require('node:child_process');
 
 const { parseShareLink, parseSubscriptionBody, normalizeNode } = require('./config/nodes.cjs');
@@ -594,8 +595,8 @@ class StandaloneEngine {
     this._rulesetCatchupTimer = null;
     this._shuttingDown = false;
     this.health = new (require('./health.cjs').Health)(this);
-    this._tunAllowed = process.platform==='darwin' && process.getuid?.()===0;
-    this._tunReason = '当前进程没有创建虚拟网卡的权限，未安装特权服务。请使用系统代理。';
+    this._tunAllowed = tunAuth.hasAgent();
+    this._tunReason = '当前环境无临时 TUN 权限，请使用普通用户启动完整客户端。';
     this._lease = ['darwin','win32'].includes(process.platform) ? new Lease(this.dataDir,adapter(process.platform,runCommand,this.dataDir)) : null;
     this._opChain = Promise.resolve();
 
@@ -1200,7 +1201,10 @@ class StandaloneEngine {
       carry += chunk.toString('utf8');
       const lines = carry.split(/\r?\n/);
       carry = lines.pop() || '';
-      for (const line of lines) this._coreLog(line, isErr);
+      for (const line of lines) {
+        if(isErr&&child.tunSession?.signal(line))continue;
+        this._coreLog(line,isErr);
+      }
       if (carry.length > 16 * 1024) {
         this._coreLog(carry, isErr);
         carry = '';
@@ -1246,12 +1250,14 @@ class StandaloneEngine {
 
   async _forceKillChild(child) {
     if (!child) return;
+    child.tunSession?.stop();
     try {
       child.kill('SIGKILL');
     } catch {
       /* noop */
     }
     await sleep(120);
+    await child.tunSession?.wait();
     if (this.child === child) this.child = null;
   }
 
@@ -1264,7 +1270,14 @@ class StandaloneEngine {
     });
   }
 
+  async _checkTunCore(){
+    const info=await runCommand(this.coreBin(),['version'],8000);
+    if(!info.ok||!/^P-BOX Core version [0-9.]+\r?\nP-BOX revision: (?:[2-9]|[1-9]\d+)\r?\n/.test(info.stdout))
+      throw new HttpError(409,'请先更新到支持临时 TUN 授权的核心（r2 或更高）');
+  }
+
   async _startCoreLow() {
+    if(this._shuttingDown)throw Error('应用正在退出');
     if (this.running && this.child) return this.getStatus();
     if(this.settings.tun&&!this._tunAllowed)throw new HttpError(403,this._tunReason);
     if (this.child) {
@@ -1277,6 +1290,7 @@ class StandaloneEngine {
     const bin = this.coreBin();
     if (!fs.existsSync(bin)) throw new Error(`找不到 ${CORE_LABEL} 核心文件：${bin}`);
 
+    if(this.settings.tun)await this._checkTunCore();
     const configPath = await this._writeRuntimeConfig(true);
     this._starting = true;
     this._spawnError = null;
@@ -1297,11 +1311,14 @@ class StandaloneEngine {
     this._startupLogs = [];
     this._captureStartup = true;
     let child;
+    const env={...process.env};
+    delete env.PBOX_TUN_SESSION;
+    if(this.settings.tun)env.PBOX_TUN_SESSION=crypto.randomBytes(32).toString('hex');
     try {
       child = spawn(bin, args, {
         cwd: this.dataDir,
-        env: { ...process.env },
-        stdio: ['ignore', 'pipe', 'pipe'],
+        env,
+        stdio: [this.settings.tun?'pipe':'ignore', 'pipe', 'pipe'],
         windowsHide: true,
       });
     } catch (err) {
@@ -1309,21 +1326,27 @@ class StandaloneEngine {
       throw new Error(`无法启动 ${CORE_LABELS[coreType]}：${err.message || err}`);
     }
     this.child = child;
+    if(this.settings.tun){
+      child.tunSession=tunAuth.session(child,env.PBOX_TUN_SESSION,this.dataDir);
+      if(this._shuttingDown)child.tunSession.cancel();
+    }
     this._wireChild(child);
 
     let versionText = '';
     let ready = false;
     let lastProbeError = '';
-    const deadline = Date.now() + 25_000;
+    const deadline = Date.now() + (this.settings.tun?125_000:25_000);
+    let probeDelay=12;
     try {
       while (Date.now() < deadline) {
+        if(child.tunSession?.error)throw Error(child.tunSession.error);
         if (this._spawnError) throw new Error(this._spawnError.message);
         if (this.child !== child) {
           throw new Error(this._lastCoreError || '代理核心启动后立即退出');
         }
         try {
           const res = await this._coreRequest('GET', '/version', { timeout: 1200 });
-          if (res.status === 200 && res.data) {
+          if (res.status === 200 && res.data && (!child.tunSession||child.tunSession.active)) {
             versionText = typeof res.data.version === 'string' ? res.data.version : '';
             ready = true;
             break;
@@ -1332,8 +1355,10 @@ class StandaloneEngine {
         } catch (err) {
           lastProbeError = err.message || String(err);
         }
-        await sleep(160);
+        await sleep(probeDelay);
+        probeDelay=Math.min(160,probeDelay*2);
       }
+      if(!ready&&child.tunSession)throw Error('TUN 授权或启动超时');
       if (!ready) throw new Error(`代理核心启动超时（25 秒）${lastProbeError ? `：${lastProbeError}` : ''}`);
 
       if (this.settings.tun) {
@@ -1343,6 +1368,7 @@ class StandaloneEngine {
         const settleRounds = 3;
         for (let i = 0; i < settleRounds; i += 1) {
           await sleep(100);
+          if(child.tunSession?.error)throw Error(child.tunSession.error);
           if (this.child !== child) break;
           tunFailure = this._findTunStartupFailure();
           if (tunFailure) break;
@@ -1415,6 +1441,7 @@ class StandaloneEngine {
       this.coreVersion = '';
       return;
     }
+    child.tunSession?.stop();
     this._stopping = true;
     this.stopping = true;
     this._starting = false;
@@ -1451,6 +1478,7 @@ class StandaloneEngine {
     this.startTimeMs = 0;
     this.coreVersion = '';
     this._lastCoreError = '';
+    await child.tunSession?.wait();
     this._engineLog('代理核心已停止');
     await this._flushTraffic(true);
   }
@@ -1767,6 +1795,7 @@ class StandaloneEngine {
       }
 
       const wasRunning=this.running;
+      if(next.tun&&this._tunAllowed&&this._enabledNodes().length)await this._checkTunCore();
       // Check before releasing the active proxy. Keep the original OS settings
       // until the replacement process is ready to take traffic.
       this.state.settings=next;
@@ -4025,7 +4054,7 @@ class StandaloneEngine {
     await this._loadState();
     if(process.platform==='win32'){
       const probe=await runCommand(path.win32.join(process.env.SystemRoot||'C:\\Windows','System32','whoami.exe'),['/groups','/fo','csv','/nh'],4000);
-      this._tunAllowed=probe.ok&&/S-1-16-(12288|16384)\b/.test(probe.stdout);
+      this._tunAllowed=this._tunAllowed&&probe.ok&&!/S-1-16-(12288|16384)\b/.test(probe.stdout);
     }
     // Never adopt an old boolean flag as evidence of OS setting ownership.
     if(this._lease){
@@ -4068,6 +4097,7 @@ class StandaloneEngine {
   async shutdown() {
     if (this._shuttingDown) return;
     this._shuttingDown = true;
+    this.child?.tunSession?.cancel();
     await this.health.stop();
     try {
       if (this._rulesetCatchupTimer) {

@@ -69,18 +69,21 @@ async function download(link,max,empty=false){
  }catch(e){if(e.name==='AbortError')throw Error('更新连接超时');throw e}
  finally{clearTimeout(timer)}
 }
+function releaseTag(kind,m){
+ return 'v'+m.version+(kind==='core'&&m.revision>1?'-pbox.'+m.revision:'')
+}
 async function check(kind,version,system=target){
  const c=channels[kind]
  const release=await download('https://api.github.com/repos/'+c.repo+'/releases/latest',1024*1024,true)
  if(!release)return {message:'仓库暂未发布稳定版本'}
  const info=JSON.parse(release)
  const tag=info.tag_name
- must(!info.draft&&!info.prerelease&&tag?.startsWith('v')&&valid(tag.slice(1)),'发布标签无效')
+ must(!info.draft&&!info.prerelease&&typeof tag==='string'&&tag.startsWith('v')&&valid(tag.slice(1).replace(kind==='core'?/-pbox\.(?:[2-9]|[1-9]\d{1,6})$/:/$/,'') ),'发布标签无效')
  const link='https://github.com/'+c.repo+'/releases/download/'+tag+'/'
  const manifest='manifest-'+system+'.json'
  if(!info.assets?.some(a=>a.name===manifest))return {message:'此版本暂无当前平台的签名包'}
  const envelope=JSON.parse(await download(link+manifest,8192)),m=verify(kind,envelope,system)
- must(tag==='v'+m.version&&info.assets.some(a=>a.name===m.file&&a.size===m.size))
+ must(tag===releaseTag(kind,m)&&info.assets.some(a=>a.name===m.file&&a.size===m.size))
  return {m,envelope,link:link+m.file,message:newer(id(m),version)?'可升级至 '+display(id(m)):'已是最新版本'}
 }
 function readLimited(file,max){
@@ -193,4 +196,4 @@ function create(root,base){
  }
  return {boot,commit,current,paths,install,rollback,trials,notices,state,write,selectCore,adopt,base}
 }
-module.exports={create,verify,unpack,newer,allowed,check,download,id,display,readLimited}
+module.exports={releaseTag,create,verify,unpack,newer,allowed,check,download,id,display,readLimited}

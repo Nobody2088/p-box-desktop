@@ -37,8 +37,11 @@ html[data-panel-material="solid"] .quick-body{--glass:#101421}
 .qp-brand time{display:flex;align-items:center;gap:7px;color:#bfcae1}
 .qp-brand time:before{content:"";width:2px;height:2px;border-radius:50%;background:#718097}
 .qp .qp-icon{height:32px;width:32px;border-radius:10px;color:#aeb8d3;flex:none}
-.qp .qp-icon.running{color:#70dbbc;background:#5dd8b010}
-.qp .qp-icon:not(:disabled):hover{background:#adbdfa1a;color:white}
+.qp .qp-icon.qp-power{color:#adccff;background:#6e93ff28}
+.qp .qp-icon.qp-power.is-disconnect{color:#ff9d99;background:#fa50692b}
+.qp .qp-icon.qp-power.is-working{opacity:1}
+.qp .qp-icon.qp-power:enabled:hover{filter:brightness(1.15)}
+.qp .qp-icon:not(.qp-power):not(:disabled):hover{background:#adbdfa1a;color:white}
 .qp .qp-icon.fav svg{fill:#f1c37a;color:#f1c37a}
 .qp .qp-icon.plain{width:28px}
 .qp-tabs{

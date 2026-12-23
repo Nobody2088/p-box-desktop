@@ -4,6 +4,7 @@
  * Keys are the Chinese source strings used in the components.
  */
 const dict: Record<string, string> = {
+  "当前环境无临时 TUN 权限，请使用普通用户启动完整客户端。": "TUN authorization is unavailable. Run the full app as a standard user.",
   // ── navigation / chrome ────────────────────────────────────────────────
   '概览': 'Overview',
   '节点': 'Nodes',
@@ -291,7 +292,7 @@ const dict: Record<string, string> = {
   '当前平台不支持 TUN 模式': 'TUN mode is not supported on this platform',
   '已选择 TUN 模式': 'TUN mode selected',
   '已切换为系统代理模式': 'Switched to system proxy mode',
-  '下次连接时使用 TUN 接管流量': 'TUN will take over traffic on the next connection',
+  '连接时需要系统管理员授权': 'Connecting requires system administrator approval',
   '下次连接时使用系统代理': 'System proxy will be used on the next connection',
   '设置代理模式失败': 'Failed to set the proxy mode',
   'TUN 模式已开启': 'TUN mode enabled',

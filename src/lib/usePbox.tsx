@@ -509,8 +509,14 @@ export function PboxProvider({ children }: { children: ReactNode }) {
       if (!connect) {
         const result = await api.proxyStop()
         if (result?.status) setStatus(result.status)
-        await waitForStatus((s) => !s.running && !s.stopping && !s.starting && !s.transition, 35_000)
-        await refreshSystemProxy()
+        const stopped = (s: ProxyStatus) => !s.running && !s.stopping && !s.starting && !s.transition
+        // A legacy asynchronous stop may restore the OS proxy after responding.
+        if (result?.status && stopped(result.status)) {
+          await Promise.all([waitForStatus(stopped, 35_000), refreshSystemProxy()])
+        } else {
+          await waitForStatus(stopped, 35_000)
+          await refreshSystemProxy()
+        }
         notifySource('success', { title: '已断开连接', message: '本机代理端口已关闭' })
         return
       }
@@ -520,10 +526,13 @@ export function PboxProvider({ children }: { children: ReactNode }) {
           ? translate('shell', current.tunUnavailableReason)
           : translate('shell', '当前平台不支持 TUN 模式'))
       }
-      await api.setTransparentMode(wantTun ? 'tun' : 'off')
-      const result = await api.proxyStart()
-      if (result?.status) setStatus(result.status)
-      const started = await waitForStatus((s) => s.running && !s.stopping && !s.starting && !s.transition, 30_000)
+      const mode = wantTun ? 'tun' : 'off'
+      if (current.transparentMode !== mode) await api.setTransparentMode(mode)
+      const initial = (await api.proxyStart())?.status
+      if (initial) setStatus(initial)
+      // The desktop engine returns its settled state. Older engines may require polling.
+      const ready = (s: ProxyStatus) => s.running && !s.stopping && !s.starting && !s.transition
+      const started = initial && ready(initial) ? initial : await waitForStatus(ready, 30_000)
       let detail = wantTun ? 'TUN 模式已启用' : '仅启动本机代理端口'
       let failed = false
       if (!wantTun && applySystem) {
@@ -535,10 +544,9 @@ export function PboxProvider({ children }: { children: ReactNode }) {
           detail = errText(err)
         }
       }
-      await refreshSystemProxy()
-      const confirmed = await api.proxyStatus()
+      const [confirmed] = await Promise.all([api.proxyStatus(), refreshSystemProxy()])
       setStatus(confirmed)
-      if (!confirmed.running || confirmed.stopping || confirmed.transition) throw new Error(translate('shell', '核心未保持运行，请查看连接日志'))
+      if (!ready(confirmed)) throw new Error(translate('shell', '核心未保持运行，请查看连接日志'))
       notifySource(failed ? 'error' : 'success', {
         title: failed ? '本机端口已启动，系统代理设置失败' : '已连接到 P-BOX',
         message: detail,
@@ -749,7 +757,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         await waitForStatus((s) => !s.stopping && s.transparentMode === (wantOn ? 'tun' : 'off'), 8_000)
         notifySource('info', {
           title: wantOn ? '已选择 TUN 模式' : '已切换为系统代理模式',
-          message: wantOn ? '下次连接时使用 TUN 接管流量' : '下次连接时使用系统代理',
+          message: wantOn ? '连接时需要系统管理员授权' : '下次连接时使用系统代理',
         })
       } catch (err) {
         notifySource('error', { title: '设置代理模式失败', message: errText(err) })

@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto')
 // Materialize only bytes from our packaged ASAR. Never run a previously cached helper.
 function helper(dir,name){
- if(!['wininet','replace-win32-x64','replace-darwin-arm64'].includes(name))throw Error('Unknown helper')
+ if(!['proxy-read','tun-launcher','wininet','replace-win32-x64','replace-darwin-arm64'].includes(name))throw Error('Unknown helper')
  const bytes=fs.readFileSync(path.join(__dirname,name+'.bin'))
  const home=path.join(dir,'native-v1')
  fs.mkdirSync(home,{recursive:true,mode:0o700})

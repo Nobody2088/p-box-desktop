@@ -1,5 +1,5 @@
 import { Icon } from '../art'
-import { cn } from '../lib/format'
+import { cn, isDisconnectAction } from '../lib/format'
 import { usePbox } from '../lib/usePbox'
 
 interface PowerButtonProps {
@@ -16,15 +16,15 @@ export function PowerButton({ iconSize = 31, showLabel, className }: PowerButton
   return (
     <button
       type="button"
-      className={cn('power', 'no-drag', working && 'is-working', className)}
+      className={cn('power', 'no-drag', working && 'is-working', isDisconnectAction(status?.running, transition) && 'is-disconnect', className)}
       onClick={() => void togglePower()}
       disabled={!status || !!busy || working || testingAll}
       aria-label={label}
       aria-busy={working}
       title={label}
     >
-      <Icon name="power" size={iconSize} />
-      <span className={showLabel ? undefined : "sr-only"}>{label}</span>
+      <Icon name={working ? 'refresh-cw' : 'power'} size={iconSize} />
+      {showLabel && <span>{label}</span>}
     </button>
   )
 }

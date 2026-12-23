@@ -347,7 +347,7 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
     notify,
     refresh,
     toggleSystemProxy,
-    toggleTun,
+    toggleTun, togglePower,
     restartEngine,
     setMode,
   } = usePbox()
@@ -521,10 +521,10 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
     : tunOn
       ? isConnected
         ? t('当前由 TUN 接管流量。关闭后会切回系统代理模式，切换会短暂重启核心。')
-        : t('已选择 TUN 模式；下次连接时尝试用 TUN 接管全部流量，可能需要管理员 / root 权限。')
+        : t('已选择 TUN 模式，连接时需要系统管理员授权。')
       : isConnected
-        ? t('在线时切换会重启核心并尝试创建虚拟网卡；可能需要管理员 / root 权限，失败时请检查当前连接状态。')
-        : t('下次连接时尝试用 TUN 接管全部流量；可能需要管理员 / root 权限，日常使用建议系统代理。')
+        ? t('切换会短暂重启核心并请求系统管理员授权。取消时恢复原设置。')
+        : t('开启后，连接时需要系统管理员授权才能创建虚拟网卡。')
 
   const busyText =
     busy === 'mode'
@@ -1014,6 +1014,7 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
                 {!tunSupported && <Badge tone="warn">{t('权限不可用')}</Badge>}
               </strong>
               <small>{tunHint}</small>
+              {tunSupported&&tunOn&&!isConnected&&<button type="button" className="pb-btn" disabled={engineLocked} onClick={()=>void togglePower(true)}>{t('授权并连接')}</button>}
             </div>
             <SwitchControl
               checked={tunOn}
@@ -1027,7 +1028,7 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
           <div className="pb-setting-note">
             <Icon name="shield" size={14} />
             <span>
-              {t('本版本未安装特权服务，无法代为提权。没有创建虚拟网卡的权限时阻止开启 TUN，保留现有代理。请勿以 root 身份启动应用。')}
+              {t('仅在连接期间使用临时网络助手，授权由系统处理。P-BOX 不接收或保存管理员密码。')}
             </span>
           </div>
         </Section>

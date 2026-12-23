@@ -3,6 +3,12 @@
  * Keys are normalised Chinese source strings; `{name}` placeholders are interpolated.
  */
 const dict: Record<string, string> = {
+  "仅在连接期间使用临时网络助手，授权由系统处理。P-BOX 不接收或保存管理员密码。": "A temporary adapter helper runs only for the session. The system handles authorization. P-BOX never receives or stores your password.",
+  "已选择 TUN 模式，连接时需要系统管理员授权。": "TUN selected. Connecting requires administrator approval.",
+  "切换会短暂重启核心并请求系统管理员授权。取消时恢复原设置。": "Switching briefly restarts the core and requests administrator approval. Cancelling restores your previous settings.",
+  "开启后，连接时需要系统管理员授权才能创建虚拟网卡。": "When enabled, connecting requires administrator approval to create a virtual adapter.",
+  "授权并连接": "Authorize & connect",
+  "当前环境无临时 TUN 权限，请使用普通用户启动完整客户端。": "TUN authorization is unavailable. Run the full app as a standard user.",
   // ── page header ────────────────────────────────────────────────────────
   '设置': 'Settings',
   '调整界面、本机代理和数据目录。更改仅影响这台设备。':

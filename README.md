@@ -6,7 +6,7 @@ A local Electron desktop client for macOS arm64 and Windows x64. MIT licensed ap
 
 Open [Releases](https://github.com/Nobody2088/p-box-desktop/releases/latest) and select the **mac-arm64.dmg** (Apple silicon) or **win-x64-setup.exe** (64-bit Windows). The application-layer ZIP files are for the built-in updater, not first installs. Existing local prototype builds labelled 1.0.0 require a one-time manual replacement. The public release series starts at **0.0.1**. macOS builds use ad hoc signing only. Windows installers have no Authenticode signature. Verify published file hashes before opening installers.
 
-Installers contain an empty profile and a verified copy of [P-BOX Core v1.14.10 revision 1, including corresponding GPL source](https://github.com/Nobody2088/p-box-core/tree/v1.14.10). No privileged helper is installed. TUN cannot be enabled without existing platform privileges. Do not run Electron as root.
+Installers contain an empty profile and a verified copy of [P-BOX Core v1.14.10 revision 2, including corresponding GPL source](https://github.com/Nobody2088/p-box-core/tree/v1.14.10-pbox.2). TUN uses a temporary network helper. Run the application as a normal user. Approve the system prompt on macOS or Windows when connecting. The app never requests your password directly and installs no permanent privileged service. Cancelling restores the previous mode. An enabled TUN may request approval again when the core restarts. Before upgrading a previous desktop installation, update the app to 0.0.4 first, then update the core to revision 2. The standard system proxy remains usable without temporary TUN access.
 
 ### Desktop preview
 
@@ -45,7 +45,7 @@ npm start
 npm run pack:mac -- --skip-resources
 ```
 
-For Windows x64 cross-packaging on macOS replace `darwin-arm64` with `win32-x64` and run `npm run pack:win -- --skip-resources` instead of starting the Windows build locally. The resource step downloads the separately signed core. To build the core from [matching source](https://github.com/Nobody2088/p-box-core/tree/v1.14.10), follow that repository's instructions and supply a trusted local executable via `PBOX_CORE_FILE`. Cross builds also use a host core for rule compilation, configurable via `PBOX_RULE_COMPILER`.
+For Windows x64 cross-packaging on macOS replace `darwin-arm64` with `win32-x64` and run `npm run pack:win -- --skip-resources` instead of starting the Windows build locally. The resource step downloads the separately signed core. To build the core from [matching source](https://github.com/Nobody2088/p-box-core/tree/v1.14.10-pbox.2), follow that repository's instructions and supply a trusted local executable via `PBOX_CORE_FILE`. Cross builds also use a host core for rule compilation, configurable via `PBOX_RULE_COMPILER`.
 
 The resource script generates an empty profile. Rule assets come from pinned [sing-geoip](https://github.com/SagerNet/sing-geoip/tree/c948ee42f8a031c96bda72b172dc97a9906083d5) and [sing-geosite](https://github.com/SagerNet/sing-geosite/tree/e544a9dda8539174c1d2682c331bdea1352d5ad3) rule-set snapshots, plus two local example rules compiled from JSON under scripts. Their upstream [GeoIP](https://github.com/SagerNet/sing-geoip/blob/main/LICENSE) and [geosite](https://github.com/SagerNet/sing-geosite/blob/main/LICENSE) notices apply. Build-time hashes are in `scripts/rule-lock.json`. For offline builds set `PBOX_RULESET_DIR` to a local directory with the files listed in `scripts/rule-names.json`.
 
@@ -81,3 +81,5 @@ Never upload private keys, account credentials, node lists, backups, machine set
 ### Full package manifest
 
 After independently validating both platform packages and their bundled ASAR files, run `node scripts/full-manifest.cjs release /path/to/offline-key /path/to/output` on the signing machine. Publish both full ZIP files and their corresponding full-TARGET.json manifests alongside the application-layer update assets. The Ed25519 signature covers the domain P-BOX-full-v1, a zero byte and the exact manifest payload. Keep signing keys offline.
+
+The resource step obtains the two one-session network helpers from the same core release and checks SHA-256 pins. Alternatively set `PBOX_CORE_ROOT` to a checkout built with Go 1.26.5 for both desktop targets. On macOS the build compiles an unprivileged SystemConfiguration reader. OS proxy writes stay serialized.

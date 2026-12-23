@@ -269,14 +269,14 @@ export const api = {
 
   // ── proxy lifecycle ───────────────────────────────────────────────────────
   proxyStatus: () => get<ProxyStatus>('/api/proxy/status'),
-  proxyStart: () => post<{ message?: string; status?: ProxyStatus }>('/api/proxy/start', undefined, { timeoutMs: 90_000 }),
+  proxyStart: () => post<{ message?: string; status?: ProxyStatus }>('/api/proxy/start', undefined, { timeoutMs: 180_000 }),
   proxyStop: () => post<{ message?: string; status?: ProxyStatus }>('/api/proxy/stop', undefined, { timeoutMs: 70_000 }),
-  proxyRestart: () => post<{ message?: string }>('/api/proxy/restart', undefined, { timeoutMs: 100_000 }),
+  proxyRestart: () => post<{ message?: string }>('/api/proxy/restart', undefined, { timeoutMs: 180_000 }),
   proxyLogs: (limit = 200) => get<string[]>(`/api/proxy/logs?limit=${limit}`),
   routeStats: () => get<import('./types').RouteStats>('/api/proxy/route-stats'),
-  setMode: (mode: string) => put<unknown>('/api/proxy/mode', { mode },{timeoutMs:90000}),
+  setMode: (mode: string) => put<unknown>('/api/proxy/mode', { mode },{timeoutMs:300_000}),
   setTransparentMode: (mode: string,restoreProxy=false) =>
-    put<{ mode?: string; settings?: ProxySettings }>('/api/proxy/transparent', { mode,restoreProxy }, { timeoutMs: 70_000 }),
+    put<{ mode?: string; settings?: ProxySettings }>('/api/proxy/transparent', { mode,restoreProxy }, { timeoutMs: 220_000 }),
   proxyConfig: () => get<import('./types').ProxyConfig>('/api/proxy/config'),
   proxySettings: () => get<ProxySettings>('/api/proxy/settings'),
   userPreferences: () => get<Record<string, unknown>>('/api/proxy/user-preferences'),
@@ -286,7 +286,7 @@ export const api = {
   // ── nodes & proxy groups ──────────────────────────────────────────────────
   nodes: () => get<NodeItem[]>('/api/nodes'),
   egress: () => get<import('./types').EgressPolicy>('/api/desktop/egress'),
-  saveEgress: (v: import('./types').EgressPolicy) => put<import('./types').EgressPolicy>('/api/desktop/egress',v,{timeoutMs:100000}),
+  saveEgress: (v: import('./types').EgressPolicy) => put<import('./types').EgressPolicy>('/api/desktop/egress',v,{timeoutMs:300_000}),
   followEgress: () => post<{selectedNode:string}>('/api/desktop/egress/follow',{}),
   selectNode: (name: string) => put<{ selectedNode: string }>('/api/desktop/select-node', { name }),
   proxies: () => get<{ proxies: Record<string, ProxyEntry> }>('/api/proxy/proxies'),

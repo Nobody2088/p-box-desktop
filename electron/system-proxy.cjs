@@ -22,14 +22,35 @@ function adapter(platform,run,dir){
  }
  if(platform==='darwin'){
   const command=args=>exec('/usr/sbin/networksetup',args)
+  const snapshot=require('./proxy-reader.cjs').reader(dir)
   return {
+   // Snapshot queries are independent. Keep writes serialized: networksetup
+   // commits shared SystemConfiguration dictionaries.
+   async snapshot(keys){
+    if(snapshot)try{
+     const values=await snapshot(keys)
+     // Confirm configured proxy endpoints via networksetup, which also
+     // checks whether System Keychain authentication is required.
+     const existing=keys.map((k,i)=>i).filter(i=>values[i].host||values[i].on)
+     for(let i=0;i<existing.length;i+=4)
+      await Promise.all(existing.slice(i,i+4).map(async j=>{values[j]=await this.read(keys[j],true)}))
+     return values
+    }catch{/* CLI fallback retains original credential and format checks. */}
+    const values=[]
+    for(let i=0;i<keys.length;i+=4)
+     values.push(...await Promise.all(keys.slice(i,i+4).map(key=>this.read(key))))
+    return values
+   },
    async entries(){
     const services=(await command(['-listallnetworkservices'])).split(/\r?\n/).slice(1).map(x=>x.trim()).filter(x=>x&&!x.startsWith('*'))
     checked(services.length,'没有可用的网络服务')
     return services.flatMap(service=>kinds.map(kind=>({service,kind})))
    },
-   async read({service,kind}){
+   async read({service,kind},cli=false){
     checked(kinds.includes(kind)&&typeof service==='string','代理快照无效')
+    if(snapshot&&!cli){
+     try{return (await snapshot([{service,kind}]))[0]}catch{/* use networksetup */}
+    }
     const out=await command(['-get'+kind,service])
     if(kind===kinds[2])return !out||/^There (aren.t|are no) any bypass domains|^There are no bypass domains/i.test(out)?[]:out.split(/\r?\n/).sort()
     const enabled=out.match(/^Enabled:\s*(Yes|No)/im)?.[1]
@@ -130,9 +151,10 @@ class Lease {
  async enable(port){
   const initial=await this.load(),rows=[]
   const keys=await this.os.entries()
-  for(const key of keys){
+  const values=await this.os.snapshot?.(keys)
+  for(const [index,key] of keys.entries()){
    const old=initial.find(x=>equal(x.key,key))
-   const value=await this.os.read(key)
+   const value=values?values[index]:await this.os.read(key)
    checked(!old||equal(value,old.applied),'系统代理已由外部修改，未覆盖，请先关闭再重试')
    const applied=this.os.desired(key,value,port)
    rows.push({key,before:old?old.before:value,previous:value,applied})
