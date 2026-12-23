@@ -12,7 +12,7 @@ fs.cpSync(path.dirname(require('electron')),d,{recursive:true})
 fs.rmSync(path.join(d,'resources','default_app.asar'),{force:true})
 fs.mkdirSync(app,{recursive:true})
 for(const file of ['package.json','dist','electron'])fs.cpSync(file,path.join(app,file),{recursive:true})
-fs.renameSync(path.join(d,'electron.exe'),exe)
+fs.copyFileSync(require('electron'),exe)
 if(op==='prepare'){
  fs.cpSync(d,second,{recursive:true})
  fs.writeFileSync(path.join(d,'old'),'1')
