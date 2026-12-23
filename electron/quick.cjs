@@ -146,6 +146,6 @@ function createQuick({state,showMainWindow,baseWebPreferences,logWarn}){
  })
  const reposition=()=>{if(wanted)place()}
  screen.on('display-metrics-changed',reposition);screen.on('display-removed',reposition)
- return {toggle,hide,setLanguage,destroy(){finish(false);if(win&&!win.isDestroyed())win.destroy()}}
+ return {toggle,hide,setLanguage,isVisible:()=>!!wanted||!!request,destroy(){finish(false);if(win&&!win.isDestroyed())win.destroy()}}
 }
 module.exports={createQuick,applyMaterial,valid,placement,proxyText}

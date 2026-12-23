@@ -596,7 +596,7 @@ class StandaloneEngine {
     this.health = new (require('./health.cjs').Health)(this);
     this._tunAllowed = process.platform==='darwin' && process.getuid?.()===0;
     this._tunReason = '当前进程没有创建虚拟网卡的权限，未安装特权服务。请使用系统代理。';
-    this._lease = ['darwin','win32'].includes(process.platform) ? new Lease(this.dataDir,adapter(process.platform,runCommand)) : null;
+    this._lease = ['darwin','win32'].includes(process.platform) ? new Lease(this.dataDir,adapter(process.platform,runCommand,this.dataDir)) : null;
     this._opChain = Promise.resolve();
 
     this._routes = [];

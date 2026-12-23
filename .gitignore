@@ -28,3 +28,6 @@
 *.key
 !docs/
 !docs/*.png
+!native/
+!native/**
+electron/*.bin

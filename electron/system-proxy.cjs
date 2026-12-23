@@ -10,7 +10,11 @@ const winKeys=['ProxyServer','ProxyOverride','ProxyEnable']
 const kinds=['webproxy','securewebproxy','proxybypassdomains']
 const checked=(ok,msg)=>{if(!ok)throw new Error(msg)}
 
-function adapter(platform,run){
+function adapter(platform,run,dir){
+ if(platform==='win32'&&dir){
+  const {nativeAdapter,client}=require('./wininet.cjs')
+  return nativeAdapter(client(dir),adapter(platform,run))
+ }
  const exec=async(bin,args)=>{
   const r=await run(bin,args,4000)
   checked(r.ok,'系统代理读写失败，请确认网络服务与权限')
@@ -113,7 +117,7 @@ class Lease {
     const now=await this.os.read(r.key)
     if(equal(now,r.before))continue
     if(!equal(now,r.applied)&&!(r.previous!==undefined&&equal(now,r.previous))){conflicts++;continue}
-    await this.os.write(r.key,r.before)
+    await this.os.write(r.key,r.before,now)
     const current=await this.os.read(r.key)
     checked(this.os.restored?this.os.restored(current,r.before):equal(current,r.before),'恢复校验失败')
    }catch{pending.unshift(r)}
@@ -139,7 +143,7 @@ class Lease {
    for(const r of rows){
     if(equal(r.previous,r.applied))continue
     checked(equal(await this.os.read(r.key),r.previous),'系统代理被其他应用修改')
-    await this.os.write(r.key,r.applied)
+    await this.os.write(r.key,r.applied,r.previous)
     checked(equal(await this.os.read(r.key),r.applied),'系统代理设置未生效')
    }
    await this.os.notify?.()
