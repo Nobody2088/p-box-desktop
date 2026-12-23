@@ -12,11 +12,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund --fetch-retries=2 --fetch-timeout=30000
       - run: npm run build
       - run: go test native/replace/main.go native/replace/main_test.go
       - run: node --test electron/system-proxy.test.cjs electron/update-service.test.cjs
-      - run: node native/win-boot.cjs
+      - run: go test -v native/replace/main.go native/replace/windows_test.go
         if: always()
       - run: node native/win-test.cjs
         if: always()
