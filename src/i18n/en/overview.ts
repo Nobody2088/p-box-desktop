@@ -3,6 +3,7 @@
  * egress policy panel, tray quick panel, region labels and shared speed helpers.
  */
 const dict: Record<string, string> = {
+  '停止测速': 'Stop test',
   // Core / overview chrome
   'P-BOX 实时状态': 'P-BOX live status',
   '代理核心': 'Proxy core',

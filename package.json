@@ -1,7 +1,7 @@
 {
   "name": "pbox-desktop",
   "productName": "P-BOX",
-  "version": "0.0.1",
+  "version": "0.0.7",
   "private": true,
   "description": "P-BOX desktop for macOS and Windows",
   "main": "electron/entry.cjs",
@@ -21,7 +21,7 @@
     "dist:win": "electron-builder --win --x64 --config electron-builder.config.cjs",
     "test:config": "node --test electron/config/__tests__",
     "test:smoke": "npm run typecheck && npm run test:routing",
-    "test:nodes": "node --test electron/node-probe.test.cjs electron/node-country.test.cjs",
+    "test:nodes": "node --test electron/node-probe.test.cjs electron/node-country.test.cjs electron/node-editor.test.cjs electron/node-queue.test.cjs electron/subscription-input.test.cjs",
     "test:origin": "node --test electron/origin.test.cjs",
     "test": "npm run typecheck && npm run test:config && npm run test:nodes && npm run test:origin && npm run test:tools && npm run test:sites && npm run test:speedtest && npm run test:rulesets && npm run test:routing",
     "test:tools": "node --test electron/network-tools.test.cjs",
@@ -44,8 +44,10 @@
     "electron-builder": "^26.18.0",
     "esbuild": "0.28.2",
     "flag-icons": "7.9.0",
+    "js-yaml": "4.3.3",
     "playwright-core": "^1.66.1",
     "socks-proxy-agent": "8.0.5",
+    "tough-cookie": "6.0.0",
     "typescript": "~5.9.3",
     "vite": "^7.3.8"
   }

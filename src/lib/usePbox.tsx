@@ -17,6 +17,7 @@ import {
   restartDesktopEngine,
   setRuntime,
 } from './api'
+import { createNodeTest, runDelayPages, type NodeTest } from './nodeTests'
 import { sleep } from './format'
 import { getPrefs, setPrefs, toggleFavorite as toggleFavoritePref, usePrefs } from './prefs'
 import { buildNodeLabels, labelForProxyName, nodeDestination, type NodeLabel } from './regions'
@@ -88,6 +89,11 @@ interface PboxContextValue {
   delays: Record<string, number>
   testing: Set<string>
   testingAll: boolean
+  testKind: NodeTest['kind'] | null
+  stoppingTests: boolean
+  beginTests: (kind: NodeTest['kind']) => NodeTest | null
+  cancelTests: () => void
+  finishTests: (test: NodeTest) => void
   busy: BusyKind
   toast: ToastMessage | null
   prefs: ReturnType<typeof usePrefs>
@@ -115,7 +121,7 @@ interface PboxContextValue {
   setMode: (mode: string) => Promise<void>
   followEgress: () => Promise<void>
   selectNode: (name: string, confirmed?:boolean) => Promise<void>
-  testNode: (name: string) => Promise<number>
+  testNode: (name: string, onFailure?: (reason?: NodeItem['delayFailure']) => void) => Promise<number | null>
   testAll: () => Promise<void>
   toggleSystemProxy: () => Promise<void>
   toggleTun: () => Promise<void>
@@ -140,7 +146,6 @@ export function PboxProvider({ children }: { children: ReactNode }) {
   const { t } = useI18n('shell')
   const prefsRef = useRef(prefs)
   prefsRef.current = prefs
-  const labelByNameRef = useRef<Record<string, NodeLabel>>({})
   const currentNameRef = useRef('')
   const runPowerRef = useRef<(connect: boolean) => Promise<void>>(async () => {})
 
@@ -628,7 +633,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         await api.selectNode(name)
         await Promise.all([refreshRuntimeData(),syncStatus()])
         setPrefs({ lastNode: name })
-        const label = labelByNameRef.current[name]?.label || labelForProxyName(name).label
+        const label = nodes.find(node => node.name === name)?.displayName ?? name
         addActivity('node', `已切换到 ${label}`)
         notifySource('success', { title: '已选择 {label}', titleVars: { label } })
       } catch (err) {
@@ -638,35 +643,91 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [addActivity, errText, notifySource, status, refreshRuntimeData, pending, syncStatus],
+    [addActivity, errText, notifySource, status, refreshRuntimeData, pending, syncStatus, nodes],
   )
 
-  const probeRows = useCallback(async (rows: NodeItem[]) => {
-    const result = await api.testNodeDelays(rows.map(n => n.id), prefsRef.current.delayTestUrl)
+  const refreshNodes = useCallback(async () => {
+    const token = generation.current
+    const [n, p, c] = await Promise.allSettled([api.nodes(), api.proxies(), api.coreStatus()])
+    if (token !== generation.current) return
+    const nv = valueOf(n)
+    if (Array.isArray(nv)) setNodes(nv)
+    const pv = valueOf(p)
+    if (pv?.proxies) setProxies(pv.proxies)
+    const cv = valueOf(c)
+    if (cv) applyCoreState(cv)
+  }, [])
+
+  // The main window and tray share a single run, including all pages and workers.
+  const activeTest = useRef<NodeTest | null>(null)
+  const [testKind, setTestKind] = useState<NodeTest['kind'] | null>(null)
+  const [stoppingTests, setStoppingTests] = useState(false)
+  const beginTests = useCallback((kind: NodeTest['kind']) => {
+    if (activeTest.current || busyRef.current) return null
+    const test = createNodeTest(kind)
+    activeTest.current = test
+    setTestKind(kind)
+    return test
+  }, [])
+  const finishTests = useCallback((test: NodeTest) => {
+    if (activeTest.current !== test) return
+    activeTest.current = null
+    setTestKind(null)
+    setStoppingTests(false)
+  }, [])
+  const cancelTests = useCallback(() => {
+    const test = activeTest.current
+    if (!test || test.controller.signal.aborted) return
+    test.controller.abort()
+    setStoppingTests(true)
+    void api.cancelNodeTests(test.batchId).catch(error => {
+      if (activeTest.current === test) notifySource('error', { title: '停止测速失败', message: errText(error) })
+    })
+  }, [errText, notifySource])
+  useEffect(() => {
+    if (!testKind) return
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') cancelTests()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [cancelTests, testKind])
+
+  const probeRows = useCallback(async (rows: NodeItem[], test: NodeTest, url: string) => {
+    const result = await api.testNodeDelays(rows.map(n => n.id), url, test.batchId)
+    if (test.controller.signal.aborted) return []
     const measured = new Map(result.map(r => [r.id, r]))
     setNodes(prev => prev.map(n => {
       const row = measured.get(n.id)
-      return row ? { ...n, delay: row.delay, lastTest: row.lastTest } : n
+      return row ? { ...n, delay: row.delay, lastTest: row.lastTest, delayFailure: row.delayFailure } : n
     }))
     return result
   }, [])
 
-  const testNode = useCallback(async (name: string): Promise<number> => {
-    const node = nodes.find(n => n.name === name)
-    if (!node || testingAll || testing.size) return 0
+  const testNode = useCallback(async (name: string, onFailure?: (reason?: NodeItem['delayFailure']) => void) => {
+    const node = nodes.find(n => n.name === name && n.enabled !== false)
+    if (!node) return null
+    const test = beginTests('delay')
+    if (!test) return null
     setTesting(new Set([name]))
     try {
-      const [row] = await probeRows([node])
-      return row?.delay ?? 0
+      const [row] = await probeRows([node], test, prefsRef.current.delayTestUrl)
+      if (!row?.delay && !test.controller.signal.aborted) onFailure?.(row?.delayFailure)
+      return test.controller.signal.aborted ? null : row?.delay ?? 0
     } catch {
-      return 0
+      return test.controller.signal.aborted ? null : 0
     } finally {
+      if (test.controller.signal.aborted) await refreshNodes().catch(() => undefined)
       setTesting(new Set())
+      finishTests(test)
     }
-  }, [nodes, probeRows, testing, testingAll])
+  }, [nodes, probeRows, beginTests, finishTests, refreshNodes])
 
   const testAll = useCallback(async () => {
-    if (testingAll || testing.size || busyRef.current) return
+    const test = beginTests('delay')
+    if (!test) return
+    const { signal } = test.controller
+    const url = prefsRef.current.delayTestUrl
     setTestingAll(true)
     try {
       const targets = nodes.filter(n => n.enabled !== false)
@@ -674,21 +735,26 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         notifySource('info', { title: '还没有可测速的节点', message: '先在「节点」中添加分享链接或订阅，并启用至少一个节点' })
         return
       }
-      for (let i = 0; i < targets.length; i += 1000) {
-        if (i) await new Promise(resolve => setTimeout(resolve, 1000))
-        const page = targets.slice(i, i + 1000)
+      let success = 0
+      await runDelayPages(targets, signal, async page => {
         setTesting(new Set(page.map(n => n.name)))
-        await probeRows(page)
-      }
+        const results = await probeRows(page, test, url)
+        success += results.filter(r => r.delay > 0).length
+        setTesting(new Set())
+      })
+      if (signal.aborted) return
+      const failed = targets.length - success
       addActivity('info', `已完成 ${targets.length} 个节点的延迟测速`)
-      notifySource('success', { title: '测速完成', message: '已更新 {n} 个节点的延迟', messageVars: { n: targets.length } })
+      notifySource(failed ? 'info' : 'success', { title: '测速完成', message: '延迟测速成功 {success}，失败 {failed}', messageVars: { success, failed } })
     } catch (error) {
-      notifySource('error', { title: '测速失败', message: errText(error) })
+      if (!signal.aborted) notifySource('error', { title: '测速失败', message: errText(error) })
     } finally {
+      if (signal.aborted) await refreshNodes().catch(() => undefined)
       setTesting(new Set())
       setTestingAll(false)
+      finishTests(test)
     }
-  }, [addActivity, nodes, notifySource, probeRows, testing, testingAll])
+  }, [addActivity, nodes, notifySource, probeRows, beginTests, finishTests, refreshNodes, errText])
 
   const toggleSystemProxy = useCallback(async () => {
     if (busyRef.current || pending) return
@@ -833,18 +899,6 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const refreshNodes = useCallback(async () => {
-    const token = generation.current
-    const [n, p, c] = await Promise.allSettled([api.nodes(), api.proxies(), api.coreStatus()])
-    if (token !== generation.current) return
-    const nv = valueOf(n)
-    if (Array.isArray(nv)) setNodes(nv)
-    const pv = valueOf(p)
-    if (pv?.proxies) setProxies(pv.proxies)
-    const cv = valueOf(c)
-    if (cv) applyCoreState(cv)
-  }, [])
-
   const resolveNodeCountry = useCallback(async (id: string) => {
     try {
       const { server, countryCode } = await api.nodeCountry(id)
@@ -856,16 +910,6 @@ export function PboxProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const nodeLabels = useMemo(() => buildNodeLabels(nodes, prefs.language), [nodes, prefs.language])
-  const labelById = nodeLabels
-  const labelByName = useMemo(() => {
-    const map: Record<string, NodeLabel> = {}
-    for (const node of nodes) {
-      if (labelById[node.id]) map[node.name] = labelById[node.id]
-    }
-    return map
-  }, [nodes, labelById, prefs.language])
-  labelByNameRef.current = labelByName
-
   const currentGroup = useMemo(() => {
     if (status?.mode === 'global' && proxies.GLOBAL) return 'GLOBAL'
     if (proxies.proxy) return 'proxy'
@@ -964,6 +1008,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     delays,
     testing,
     testingAll,
+    testKind, stoppingTests, beginTests, cancelTests, finishTests,
     busy,
     toast,
     prefs,

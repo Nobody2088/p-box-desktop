@@ -1561,3 +1561,26 @@ test('public/site-logos：24 个内置站点均有 128×128 PNG 官方 logo、RE
     .filter((name) => !BUILTIN_SITES.some((site) => `${site.id}.png` === name))
   assert.deepEqual(extraPngs, [], '不应存在多余/错配的 logo 文件')
 })
+
+test('renderer uses bundled official files for all built-ins and retains custom logo choices', () => {
+  const { transformSync } = require('esbuild')
+  const source = fs.readFileSync(path.join(ROOT, 'src/components/networktools/siteLogos.ts'), 'utf8')
+  const { code } = transformSync(source, { loader: 'ts', format: 'cjs' })
+  const mod = { exports: {} }
+  require('node:vm').runInNewContext(code, { module: mod, require: () => ({}) })
+  const { BUILTIN_LOGOS, resolveSiteLogo } = mod.exports
+  assert.deepEqual(Array.from(BUILTIN_LOGOS, item => item.key), BUILTIN_SITES.map(site => site.id))
+  for (const site of BUILTIN_SITES) {
+    const expected = './site-logos/' + site.id + '.png'
+    for (const entry of [site, { id: site.id }, { id: site.id, logo: '' }]) {
+      assert.equal(resolveSiteLogo(entry), expected)
+      assert.equal(new URL(resolveSiteLogo(entry), 'file:///P-BOX/resources/app.asar/dist/index.html').pathname,
+        '/P-BOX/resources/app.asar/dist/site-logos/' + site.id + '.png')
+    }
+  }
+  const custom = { id: 'custom-1', custom: true }
+  assert.equal(resolveSiteLogo({ ...custom, logo: TINY_PNG_DATA_URL }), TINY_PNG_DATA_URL)
+  assert.equal(resolveSiteLogo({ ...custom, logo: 'builtin:claude' }), './site-logos/claude.png')
+  assert.equal(resolveSiteLogo({ ...custom, logo: '' }), null)
+  assert.equal(resolveSiteLogo({ ...custom, logo: 'https://example.invalid/logo' }), null)
+})

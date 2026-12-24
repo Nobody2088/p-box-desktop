@@ -3,7 +3,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { Icon } from '../art'
 import { cn } from '../lib/format'
 import { useI18n } from '../i18n'
-import { latencyText, resolveLatency } from '../lib/nodeUtils'
+import { latencyText, protocolSearch, resolveLatency } from '../lib/nodeUtils'
 import { usePbox } from '../lib/usePbox'
 import { Modal } from './Modal'
 import { RegionFlag } from './RegionFlag'
@@ -47,14 +47,14 @@ export function NodePickerModal({ onClose, onManage }: NodePickerModalProps) {
     const q = query.trim().toLowerCase()
     return [...enabledNodes]
       .filter((node) => {
-        const label = nodeLabels[node.id]?.label || node.name
-        const hay = `${label} ${node.name} ${node.type} ${node.server}`.toLowerCase()
+        const label = nodeLabels[node.id]?.detail || ''
+        const hay = `${label} ${node.displayName ?? node.name} ${protocolSearch(node)} ${node.server}`.toLowerCase()
         return (!q || hay.includes(q)) && (!onlyFav || prefs.favorites.includes(node.name))
       })
       .sort((a, b) => {
         if (a.name === currentNodeName) return -1
         if (b.name === currentNodeName) return 1
-        return (nodeLabels[a.id]?.label || a.name).localeCompare(nodeLabels[b.id]?.label || b.name, lang === 'en' ? 'en' : 'zh-CN')
+        return (a.displayName ?? a.name).localeCompare(b.displayName ?? b.name, lang === 'en' ? 'en' : 'zh-CN')
       })
   }, [currentNodeName, enabledNodes, lang, nodeLabels, onlyFav, prefs.favorites, query])
 
@@ -136,8 +136,8 @@ export function NodePickerModal({ onClose, onManage }: NodePickerModalProps) {
               >
                 <RegionFlag code={label?.code || 'UNKNOWN'} />
                 <span className="picker-text">
-                  <strong>{label?.label || node.name}</strong>
-                  <small>{node.name}</small>
+                  <strong title={node.displayName ?? node.name}>{node.displayName ?? node.name}</strong>
+                  {label && <small title={label.detail}>{label.conflict && '⚠ '}{label.detail}</small>}
                 </span>
                 {active && <Icon name="check" size={16} />}
                 <small
@@ -149,7 +149,7 @@ export function NodePickerModal({ onClose, onManage }: NodePickerModalProps) {
                     !testingNode && value !== null && value > 110 && 'amber',
                   )}
                 >
-                  {latencyText(value, { testing: testingNode, placeholder: t('未测速') })}
+                  {latencyText(value, { testing: testingNode, failure: node.delayFailure, placeholder: t('未测速') })}
                 </small>
               </button>
               <button

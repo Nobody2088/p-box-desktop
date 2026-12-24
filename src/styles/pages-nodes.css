@@ -333,9 +333,10 @@ body.b .pb-nodes-groupby select option { background: #1b2440; color: #e9edff; }
   font: 500 10px/1.4 var(--digits);
 }
 
+.pb-node-proto-small { display: none; }
 .pb-page-nodes .pb-node-proto { min-width: 0; display: flex; align-items: center; }
 .pb-page-nodes .pb-node-proto .pb-badge {
-  padding: 2px 7px;
+  padding: 2px 3px;
   background: var(--track);
   border: 1px solid var(--line);
   color: var(--muted);
@@ -540,6 +541,8 @@ body.b .pb-nodes-groupby select option { background: #1b2440; color: #e9edff; }
   font-size: 11.5px;
   line-height: 1.6;
 }
+.pb-import-report { margin-bottom: 10px; }
+.pb-import-report > span { display: grid; gap: 2px; }
 .pb-nodes-banner > .icon { color: var(--bad); flex: 0 0 auto; margin-top: 2px; }
 .pb-nodes-banner > span { flex: 1; min-width: 0; word-break: break-word; }
 .pb-page-nodes .pb-nodes-banner-btn { height: 26px; padding: 0 8px; font-size: 10.5px; border-radius: 7px; flex: 0 0 auto; }
@@ -601,6 +604,20 @@ body.b .pb-nodes-groupby select option { background: #1b2440; color: #e9edff; }
 .pb-sub-meta { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .pb-sub-meta > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .pb-sub-meta .icon { opacity: .8; }
+.pb-sub-schedule-btn {
+  display: inline-flex; gap: 5px; align-items: center; min-height: 26px;
+  padding: 3px 8px; border: 1px solid color-mix(in srgb, var(--main) 20%, var(--line));
+  border-radius: 8px; background: color-mix(in srgb, var(--main) 8%, transparent);
+  font: 600 11px var(--title); color: var(--main); cursor: pointer;
+}
+.pb-sub-schedule-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--main) 15%, transparent); }
+.pb-sub-schedule-btn:disabled { opacity: .55; cursor: not-allowed; }
+.pb-sub-schedule-fields { display: flex; gap: 8px; flex-wrap: wrap; }
+.pb-sub-schedule-fields > select { flex: 1 1 150px; min-width: 0; }
+.pb-sub-interval { flex: 1 1 180px; display: flex; gap: 6px; min-width: 0; }
+.pb-sub-interval input { min-width: 0; flex: 1; }
+.pb-nodes-field .pb-sub-schedule-fields select { appearance: auto; padding-right: 6px; }
+.pb-sub-interval select { flex: 0 0 90px; }
 .pb-sub-error {
   display: flex;
   align-items: flex-start;
@@ -1039,6 +1056,15 @@ body.b .pb-nodes-field select option { background: #1b2440; color: #e9edff; }
   .pb-page-nodes .pb-node-row {
     grid-template-columns: 24px 26px minmax(0, 1.5fr) minmax(80px, .9fr) 94px 110px 44px 102px;
   }
+  .pb-node-proto-small {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--muted);
+    font-size: 10px;
+    white-space: nowrap;
+  }
   .pb-page-nodes .pb-node-proto,
   .pb-page-nodes .pb-nodes-head > :nth-child(4) { display: none; }
   .pb-page-nodes .pb-nodes-groupby-label { display: none; }
@@ -1149,4 +1175,29 @@ body.b .pb-nodes-field select option { background: #1b2440; color: #e9edff; }
   .pb-page-nodes .pb-node-download .pb-download-btn { width: 20px; height: 24px; }
   .pb-page-nodes .pb-node-action .pb-nodes-icon-btn { width: 20px; }
   .pb-page-nodes .pb-node-group-label { font-size: 11px; }
+}
+
+.pb-page-nodes .pb-node-open {
+  display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: transparent; padding: 0; border: 0; color: inherit; font: inherit; text-align: left;
+}
+.pb-page-nodes .pb-node-open:hover { color: var(--main); text-decoration: underline; }
+.pb-page-nodes .pb-node-row .pb-node-action {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 26px)); gap: 1px;
+}
+.pb-page-nodes .pb-node-row .pb-node-action .pb-btn { grid-column: 1 / -1; height: 23px; min-width: 0; padding: 0 2px; }
+.pb-page-nodes .pb-node-row .pb-node-action .pb-nodes-icon-btn { width: 100%; height: 22px; }
+.pb-page-nodes .pb-node-row .pb-node-action .pb-node-manage:hover { color: var(--main); background: var(--hover); }
+.pb-page-nodes .pb-node-open:focus-visible,
+.pb-page-nodes .pb-node-action button:focus-visible { outline: 2px solid var(--main); outline-offset: -2px; }
+.pb-node-editor-options { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
+.pb-node-editor-options label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+
+.pb-page-nodes .pb-node-delay .pb-latency.is-bad {
+  min-width: 0;
+  max-width: calc(100% - 29px);
+  white-space: normal;
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+  font-size: 10.5px;
 }

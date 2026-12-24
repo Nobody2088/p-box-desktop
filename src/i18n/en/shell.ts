@@ -4,6 +4,8 @@
  * Keys are the Chinese source strings used in the components.
  */
 const dict: Record<string, string> = {
+  '延迟测速成功 {success}，失败 {failed}': 'Latency tests: {success} succeeded, {failed} failed',
+  '停止测速失败': 'Could not stop the test',
   "当前环境无临时 TUN 权限，请使用普通用户启动完整客户端。": "TUN authorization is unavailable. Run the full app as a standard user.",
   // ── navigation / chrome ────────────────────────────────────────────────
   '概览': 'Overview',

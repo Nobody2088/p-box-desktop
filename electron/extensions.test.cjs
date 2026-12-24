@@ -145,6 +145,8 @@ test('refresh retains identity across reordered links and refuses recycled rule 
 test('unsupported imports are isolated and never reveal URLs or replace working data',async t=>{
  const {e}=fixture(t)
  e._mutateState=async fn=>fn()
+ e.resourcesDir=path.resolve(__dirname,'../resources')
+ e.coresDir=path.join(e.resourcesDir,'cores',process.platform+'-'+process.arch)
  const bad='trojan://private-credential@example.org?pcs=private-pin'
  const good='trojan://sample@example.org:443?sni=example.org'
  const mixed=await e.importNodeLinks([bad,good].join('\n'))

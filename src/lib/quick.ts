@@ -4,13 +4,13 @@ import {usePbox} from './usePbox'
 import type {RegionCode} from './regions'
 import type {RouteId} from './types'
 
-export type PanelNode={id:string;name:string;label:string;code:RegionCode;pending:boolean;favorite:boolean;delay?:number}
+export type PanelNode={id:string;name:string;displayName?:string;detail?:string;code:RegionCode;pending:boolean;favorite:boolean;delay?:number}
 type Sample={up:number;down:number}
 export interface Snapshot {
   transition?:import('./types').ProxyStatus['transition']
   egress?:import('./types').EgressSummary
   running:boolean;mode:string;uptime:number;system:boolean;tun:boolean;supported:boolean
-  busy:boolean;testing:boolean;selected:string;live:boolean;still:boolean
+  busy:boolean;testing:boolean;stoppingTests:boolean;selected:string;live:boolean;still:boolean
   samples:Sample[];nodes:PanelNode[];toast?:{id:number;title:string;kind:string}
 }
 export type PanelState=Snapshot & {windows:boolean;port:number;totals:Sample|null}
@@ -34,7 +34,7 @@ export interface QuickBridge {
 }
 export function useQuickBridge(go:(route:RouteId)=>void){
  const box=usePbox()
- const blocked=!!box.busy || box.testingAll || !box.status
+ const blocked=!!box.busy || !!box.testKind || !box.status
  useEffect(()=>{
   window.pbox?.quick?.phase?.(box.transition,blocked)
  },[box.transition,box.isConnected,blocked])
@@ -48,9 +48,10 @@ export function useQuickBridge(go:(route:RouteId)=>void){
    if(action==='language'&&(value==='en'||value==='zh')){setLanguage(value);return}
    if(action==='route'){go(value as RouteId);return}
    const b=current.current
+   if(action==='cancelTests'){b.cancelTests();return}
    let ok=false
    try{
-    if(b.busy||b.transition||!b.status||b.testingAll)return
+    if(b.busy||b.transition||!b.status||b.testKind)return
     const node=b.nodes.find(n=>n.id===value&&n.enabled!==false)
     switch(action){
      case 'power':
@@ -81,12 +82,12 @@ export function useQuickBridge(go:(route:RouteId)=>void){
   const favorites=new Set(b.prefs.favorites)
   window.pbox?.quick?.update({
    transition:b.transition,egress:b.status?.egress,running:b.isConnected,mode:b.status?.mode||'',uptime:b.uptime,system:b.systemProxyOn,tun:b.tunOn,
-   supported:b.tunSupported,busy:!!b.busy||!!b.transition||!b.status,testing:b.testingAll,
+   supported:b.tunSupported,busy:!!b.busy||!!b.transition||!b.status,testing:!!b.testKind,stoppingTests:b.stoppingTests,
    selected:b.currentNodeName,live:b.isConnected&&b.traffic.connected,still:b.prefs.reduceMotion,
    samples:b.traffic.samples.slice(-24),
    toast:b.toast?{id:b.toast.id,title:b.toast.title,kind:b.toast.kind}:undefined,
    nodes:b.nodes.filter(n=>n.enabled!==false).map(n=>({
-    id:n.id,name:n.name,label:b.nodeLabels[n.id]?.label||n.name,code:b.nodeLabels[n.id]?.code||'UNKNOWN',
+    id:n.id,name:n.name,displayName:n.displayName,detail:b.nodeLabels[n.id]?.detail,code:b.nodeLabels[n.id]?.code||'UNKNOWN',
     favorite:favorites.has(n.name),pending:b.testing.has(n.name),delay:b.delays[n.name]??(n.delay>0?n.delay:undefined)
    }))
   })

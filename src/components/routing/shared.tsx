@@ -195,7 +195,7 @@ export function isHttpUrl(value: string): boolean {
 export function targetLabel(
   target: string,
   groups: Pick<RouteGroupView, 'name' | 'tag' | 'id'>[],
-  nodes: Pick<NodeItem, 'id' | 'name'>[],
+  nodes: Pick<NodeItem, 'id' | 'name' | 'displayName'>[],
   withKind = false,
 ): string {
   if (target === 'proxy') return tr('主代理')
@@ -206,9 +206,9 @@ export function targetLabel(
   const byId = groups.find((g) => g.id === target)
   if (byId) return withKind ? tr('{name} · 分组', { name: tr(byId.name) }) : tr(byId.name)
   const nodeById = nodes.find((n) => n.id === target)
-  if (nodeById) return withKind ? tr('{name} · 节点', { name: tr(nodeById.name) }) : tr(nodeById.name)
+  if (nodeById) return withKind ? tr('{name} · 节点', { name: (nodeById.displayName ?? nodeById.name) }) : (nodeById.displayName ?? nodeById.name)
   const nodeByName = nodes.find((n) => n.name === target)
-  if (nodeByName) return withKind ? tr('{name} · 节点', { name: tr(nodeByName.name) }) : tr(nodeByName.name)
+  if (nodeByName) return withKind ? tr('{name} · 节点', { name: (nodeByName.displayName ?? nodeByName.name) }) : (nodeByName.displayName ?? nodeByName.name)
   return target
 }
 

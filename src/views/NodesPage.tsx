@@ -1,8 +1,10 @@
 import { VisibleRows } from '../components/VisibleRows'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { isSingBoxSubscription, needsSubscriptionConfirmation, PRESET_HOURS, scheduleDraft, scheduleHours, subscriptionHost, hideSubscriptionUrls } from '../lib/subscriptionSchedule'
+import { runDownloads } from '../lib/nodeTests'
 import { api } from '../lib/api'
 import { cn } from '../lib/format'
-import { latencyText, protocolLabel, resolveLatency } from '../lib/nodeUtils'
+import { delayFailureText, importIssues, latencyText, protocolLabel, protocolSearch, resolveLatency } from '../lib/nodeUtils'
 import {
   buildDownloadSpeedTitle,
   formatDownloadBroadband,
@@ -14,6 +16,7 @@ import { localizeBackendText, translate, useI18n, useT } from '../i18n'
 import type {
   NodeDeleteBatchResponse,
   NodeDownloadSpeedResult,
+  NodeSpeedProgress,
   NodeItem,
   NodeMutationResponse,
   SubscriptionView,
@@ -21,6 +24,7 @@ import type {
 import { Icon } from '../art'
 import { ActionButton, Badge, EmptyBlock, MiniStat, PageHeader, Section } from '../components/Page'
 import { EgressPanel } from '../components/EgressPanel'
+import { NodeEditor } from '../components/NodeEditor'
 import { Modal } from '../components/Modal'
 import { RegionFlag } from '../components/RegionFlag'
 import { SwitchControl } from '../components/controls'
@@ -59,7 +63,8 @@ interface NodeSourceGroup {
 
 type ModalState =
   | { type: 'add-node' }
-  | { type: 'add-subscription' }
+  | { type: 'edit-node'; node: NodeItem }
+  | { type: 'add-subscription'; subscription?: SubscriptionView; initialUrl?: string }
   | { type: 'add-manual-node' }
   | { type: 'delete-node'; node: NodeItem; subscriptionName?: string }
   | { type: 'delete-subscription'; subscription: SubscriptionView }
@@ -67,7 +72,11 @@ type ModalState =
   | { type: 'delete-group'; group: NodeSourceGroup }
   | null
 
-const IMPORT_PROTOCOLS = ['VLESS', 'VMess', 'Trojan', 'Shadowsocks', 'Hysteria2', 'TUIC'] as const
+const IMPORT_PROTOCOLS = [
+  'VLESS', 'VMess', 'Trojan', 'Shadowsocks', 'ShadowsocksR (SSR)', 'Hysteria 1', 'Hysteria2',
+  'TUIC', 'AnyTLS', 'SOCKS5', 'HTTP(S) / HTTP2', 'SSH', 'ShadowTLS', 'Juicity', 'Mieru',
+  'QuantumVeil (qv)', 'StarPass', 'Snell v4/v6 (JSON / Clash)',
+] as const
 
 const NODE_FILTERS: { value: NodeFilter; label: string }[] = [
   { value: 'all', label: '全部' },
@@ -202,10 +211,9 @@ function FormError({ message, details }: { message?: string | null; details?: st
         {message && (list.length > 0 ? <strong>{t(message)}</strong> : <span>{t(message)}</span>)}
         {list.length > 0 && (
           <ul>
-            {list.slice(0, 6).map((item, index) => (
+            {list.map((item, index) => (
               <li key={`${index}-${item}`}>{t(item)}</li>
             ))}
-            {list.length > 6 && <li>{t('另有 {n} 条错误未显示', { n: list.length - 6 })}</li>}
           </ul>
         )}
       </div>
@@ -257,11 +265,13 @@ function NodeSelectionCheckbox({
 /* ───────────────────────────── add node modal ───────────────────────────── */
 
 function AddNodeModal({
+  onSubscription,
   onClose,
   onSynced,
 }: {
   onClose: () => void
   onSynced: (res: NodeMutationResponse) => Promise<void>
+  onSubscription: (url: string) => void
 }) {
   const { nodes, notify } = usePbox()
   const { t } = useI18n('nodes')
@@ -291,6 +301,7 @@ function AddNodeModal({
       return
     }
 
+    if (needsSubscriptionConfirmation(value)) return onSubscription(value)
     const beforeIds = new Set(nodes.map((node) => node.id))
     pendingRef.current = true
     setPending(true)
@@ -298,9 +309,7 @@ function AddNodeModal({
     setDetails([])
     try {
       const res = await api.importNodeLinks(value)
-      const failures = Array.isArray(res.errors)
-        ? res.errors.map((item) => String(item || '').trim()).filter(Boolean)
-        : []
+      const failures = importIssues(res.errors).map(issue => localizeBackendText(issue))
       const returned = Array.isArray(res.nodes) ? res.nodes : []
       const added = typeof res.added === 'number' ? res.added : returned.filter((node) => !beforeIds.has(node.id)).length
       const skipped = typeof res.skipped === 'number' ? res.skipped : 0
@@ -312,7 +321,7 @@ function AddNodeModal({
             : t('没有导入任何节点，请检查以下链接：'),
         )
         setDetails(failures)
-        notify('error', t('导入失败'), localizeBackendText(failures[0]))
+        notify('error', t('导入失败'), failures[0])
         return
       }
       if (added <= 0) {
@@ -328,18 +337,17 @@ function AddNodeModal({
       await onSynced(res)
       const parts: string[] = []
       if (skipped > 0) parts.push(t('跳过 {n} 条', { n: skipped }))
-      if (failures.length > 0) {
-        parts.push(t('{n} 条失败：{message}', { n: failures.length, message: clipText(localizeBackendText(failures[0]), 64) }))
-      }
+      if (failures.length) parts.push(clipText(failures[0], 100))
       notify(
-        'success',
+        skipped || failures.length ? 'info' : 'success',
         t('已导入 {n} 个节点', { n: added }),
         parts.length > 0 ? parts.join(' · ') : t('节点已保存到本机，可直接测速与切换'),
       )
     } catch (err) {
-      const message = errorMessage(err)
-      setError(message)
-      setDetails([])
+      const issues = importIssues(errorMessage(err).split('；')).map(issue => localizeBackendText(issue))
+      const message = issues[0] || t('导入失败')
+      setError(issues.length > 1 ? t('导入节点失败') : message)
+      setDetails(issues.length > 1 ? issues : [])
       notify('error', t('导入节点失败'), message)
     } finally {
       pendingRef.current = false
@@ -350,7 +358,7 @@ function AddNodeModal({
   return (
     <Modal
       title={t('添加节点')}
-      subtitle={t('协议链接导入：粘贴一条或多条协议分享链接，由本机引擎解析并保存到本地节点列表。')}
+      subtitle={t('粘贴分享链接、sing-box JSON 或 Clash 配置。单个订阅地址会先请你确认。')}
       onClose={handleClose}
       size="md"
       className="pb-nodes-modal"
@@ -382,19 +390,26 @@ function AddNodeModal({
       >
         <div className="pb-nodes-field">
           <label className="pb-nodes-field-label" htmlFor="pb-import-links">
-            <span>{t('分享链接')}</span>
-            <em>{t('每行一条 · 可一次粘贴多条')}</em>
+            <span>{t('分享链接或配置')}</span>
+            <em>{t('链接每行一条')}</em>
           </label>
           <textarea
             ref={textareaRef}
             id="pb-import-links"
+            onPaste={event => {
+              const value = event.clipboardData.getData('text').trim()
+              if (needsSubscriptionConfirmation(value) && (!text || event.currentTarget.selectionEnd - event.currentTarget.selectionStart === text.length)) {
+                event.preventDefault()
+                onSubscription(value)
+              }
+            }}
             value={text}
             rows={7}
             spellCheck={false}
             disabled={pending}
             aria-invalid={Boolean(error) && !text.trim() ? true : undefined}
             aria-describedby="pb-import-hint"
-            placeholder={'vless://…\nvmess://…\ntrojan://…\nss://…\nhysteria2://…\ntuic://…\nanytls://…\nsocks://…\nhttp-proxy://…\nhttps-proxy://…'}
+            placeholder={'vless://…\nss://…\nssr://…\nhysteria2://…\nanytls://…\nhttp-proxy://…'}
             onChange={(event) => {
               setText(event.target.value)
               if (error) setError(null)
@@ -424,6 +439,14 @@ function AddNodeModal({
           </div>
         </div>
 
+        <div className="pb-nodes-hint">
+          <Icon name="info" size={13} />
+          <span>{t('SSH 需要 host_key。无认证的 HTTP(S) 代理请用 http-proxy:// 或 https-proxy://。')}</span>
+        </div>
+        <div className="pb-nodes-hint">
+          <Icon name="circle-alert" size={13} />
+          <span>{t('当前版本缺少 Naive 所需的 Cronet。WireGuard 需要独立端点，不能作为普通节点导入。不支持加密的 QuantumVeil 链接。')}</span>
+        </div>
         <FormError message={error} details={details} />
       </form>
     </Modal>
@@ -432,16 +455,24 @@ function AddNodeModal({
 
 /* ───────────────────────── add subscription modal ───────────────────────── */
 
-function AddSubscriptionModal({
+function SubscriptionModal({
+  initialUrl,
+  subscription,
+  onUpdated,
   onClose,
   onSynced,
 }: {
+  subscription?: SubscriptionView
+  initialUrl?: string
+  onUpdated: (next: SubscriptionView[]) => void
   onClose: () => void
   onSynced: (res: NodeMutationResponse) => Promise<void>
 }) {
   const { notify } = usePbox()
   const { t } = useI18n('nodes')
-  const [url, setUrl] = useState('')
+  const [schedule, setSchedule] = useState(() => scheduleDraft(subscription?.autoUpdateHours))
+  const autoUpdateHours = scheduleHours(schedule)
+  const [url, setUrl] = useState(initialUrl ?? '')
   const [name, setName] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -459,7 +490,24 @@ function AddSubscriptionModal({
   }, [])
 
   const submit = async () => {
-    if (pendingRef.current) return
+    if (pendingRef.current || autoUpdateHours === null) return
+    if (subscription) {
+      pendingRef.current = true
+      setPending(true)
+      setError(null)
+      try {
+        const res = await api.updateSubscription(subscription.id, { autoUpdateHours })
+        onUpdated(res.subscriptions)
+        notify('success', t('订阅更新计划已保存'))
+        onClose()
+      } catch (err) {
+        setError(hideSubscriptionUrls(errorMessage(err)))
+      } finally {
+        pendingRef.current = false
+        setPending(false)
+      }
+      return
+    }
     const candidate = url.trim()
     const invalid = validateSubscriptionUrl(candidate)
     if (invalid) {
@@ -475,28 +523,27 @@ function AddSubscriptionModal({
     setError(null)
     setUrlInvalid(false)
     try {
-      const res = await api.addSubscription({ url: candidate, name: cleanName || undefined })
+      const res = await api.addSubscription({ url: candidate, name: cleanName || undefined, autoUpdateHours })
       const created =
         res.subscription ??
         (Array.isArray(res.subscriptions) ? res.subscriptions.find((item) => item.url === candidate) : undefined)
       const failure = created?.lastError ? String(created.lastError) : ''
-      const count =
-        typeof created?.nodeCount === 'number' ? created.nodeCount : Array.isArray(res.nodes) ? res.nodes.length : 0
-      const label = created?.name || cleanName || t('新订阅')
+      const count = created?.nodeCount ?? res.added ?? 0
+      const label = hideSubscriptionUrls(created?.name || cleanName || t('新订阅'))
       await onSynced(res)
       if (failure) {
-        notify('error', t('订阅已保存，但拉取失败'), clipText(localizeBackendText(failure), 120))
+        notify('error', t('订阅已保存，但拉取失败'), clipText(hideSubscriptionUrls(localizeBackendText(failure)), 120))
         return
       }
       notify(
-        'success',
+        res.errors?.length || res.skipped || !count ? 'info' : 'success',
         t('订阅已添加'),
-        res.errors?.length ? clipText(localizeBackendText(res.errors[0]), 140) : count > 0
+        count > 0
           ? t('{name} · 获取到 {n} 个节点', { name: label, n: count })
           : t('{name} · 订阅已保存，暂未发现可用节点', { name: label }),
       )
     } catch (err) {
-      const message = errorMessage(err)
+      const message = hideSubscriptionUrls(errorMessage(err))
       setError(message)
       setUrlInvalid(false)
       notify('error', t('添加订阅失败'), message)
@@ -508,8 +555,12 @@ function AddSubscriptionModal({
 
   return (
     <Modal
-      title={t('添加订阅')}
-      subtitle={t('订阅地址导入：由本机直接拉取订阅地址并解析节点，保存到本地节点列表。')}
+      title={subscription ? t('设置自动更新') : t('添加订阅')}
+      subtitle={subscription ? hideSubscriptionUrls(subscription.name) : initialUrl
+        ? isSingBoxSubscription(initialUrl)
+          ? t('已识别来自 {host} 的 sing-box 订阅，点击「拉取并添加」后才会联网。', {host: subscriptionHost(initialUrl)})
+          : t('将来自 {host} 的地址作为订阅？点击「拉取并添加」后才会联网。', {host: subscriptionHost(initialUrl)})
+        : t('订阅地址导入：由本机直接拉取订阅地址并解析节点，保存到本地节点列表。')}
       onClose={handleClose}
       size="md"
       className="pb-nodes-modal"
@@ -522,11 +573,11 @@ function AddSubscriptionModal({
             type="submit"
             form="pb-add-sub-form"
             className="btn primary pb-nodes-submit"
-            disabled={pending}
+            disabled={pending || autoUpdateHours === null}
             aria-busy={pending || undefined}
           >
-            {pending ? <span className="pb-nodes-spinner" aria-hidden="true" /> : <Icon name="download" size={15} />}
-            <span>{pending ? t('正在拉取…') : t('拉取并添加')}</span>
+            {pending ? <span className="pb-nodes-spinner" aria-hidden="true" /> : <Icon name={subscription ? 'check' : 'download'} size={15} />}
+            <span>{subscription ? (pending ? t('保存中…') : t('保存')) : (pending ? t('正在拉取…') : t('拉取并添加'))}</span>
           </button>
         </div>
       }
@@ -539,55 +590,93 @@ function AddSubscriptionModal({
           void submit()
         }}
       >
+        {!subscription && (
+          <>
+            <div className="pb-nodes-field">
+              <label className="pb-nodes-field-label" htmlFor="pb-sub-url">
+                <span>{t('订阅地址')}</span>
+                <em>{t('必填')}</em>
+              </label>
+              <input
+                ref={urlRef}
+                id="pb-sub-url"
+                type="password"
+                inputMode="url"
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                value={url}
+                disabled={pending}
+                placeholder="https://example.com/subscription"
+                aria-invalid={urlInvalid || undefined}
+                aria-describedby="pb-sub-url-hint"
+                onChange={(event) => {
+                  setUrl(event.target.value)
+                  if (error) setError(null)
+                  if (urlInvalid) setUrlInvalid(false)
+                }}
+              />
+              <div className="pb-nodes-hint" id="pb-sub-url-hint">
+                <Icon name="info" size={13} />
+                <span>{t('支持 http(s) 订阅地址，本机会直接拉取并解析其中的节点，可能需要几秒钟。')}</span>
+              </div>
+            </div>
+
+            <div className="pb-nodes-field">
+              <label className="pb-nodes-field-label" htmlFor="pb-sub-name">
+                <span>{t('名称')}</span>
+                <em>{t('可选')}</em>
+              </label>
+              <input
+                id="pb-sub-name"
+                className="pb-nodes-text-input"
+                type="text"
+                autoComplete="off"
+                maxLength={60}
+                value={name}
+                disabled={pending}
+                placeholder={t('给订阅起个名字，便于识别')}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </div>
+          </>
+        )}
         <div className="pb-nodes-field">
-          <label className="pb-nodes-field-label" htmlFor="pb-sub-url">
-            <span>{t('订阅地址')}</span>
-            <em>{t('必填')}</em>
-          </label>
-          <input
-            ref={urlRef}
-            id="pb-sub-url"
-            type="text"
-            inputMode="url"
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            value={url}
-            disabled={pending}
-            placeholder="https://example.com/subscription"
-            aria-invalid={urlInvalid || undefined}
-            aria-describedby="pb-sub-url-hint"
-            onChange={(event) => {
-              setUrl(event.target.value)
-              if (error) setError(null)
-              if (urlInvalid) setUrlInvalid(false)
-            }}
-          />
-          <div className="pb-nodes-hint" id="pb-sub-url-hint">
-            <Icon name="info" size={13} />
-            <span>{t('支持 http(s) 订阅地址，本机会直接拉取并解析其中的节点，可能需要几秒钟。')}</span>
+          <label className="pb-nodes-field-label" htmlFor="pb-sub-schedule">{t('自动更新')}</label>
+          <div className="pb-sub-schedule-fields">
+            <select
+              id="pb-sub-schedule"
+              value={schedule.mode}
+              disabled={pending}
+              onChange={event => setSchedule({ ...schedule, mode: event.target.value })}
+            >
+              {PRESET_HOURS.map(n => <option key={n} value={n}>{t('每 {n} 小时', { n })}</option>)}
+              <option value="custom">{t('自定义间隔')}</option>
+              <option value="0">{t('关闭自动更新')}</option>
+            </select>
+            {schedule.mode === 'custom' && (
+              <div className="pb-sub-interval">
+                <input
+                  id="pb-sub-amount" type="text" inputMode="numeric" autoComplete="off"
+                  aria-label={t('更新间隔')} aria-invalid={autoUpdateHours === null}
+                  value={schedule.amount} disabled={pending}
+                  onChange={event => setSchedule({ ...schedule, amount: event.target.value })}
+                />
+                <select
+                  id="pb-sub-unit" value={schedule.unit} aria-label={t('时间单位')} disabled={pending}
+                  onChange={event => setSchedule({ ...schedule, unit: event.target.value === 'days' ? 'days' : 'hours' })}
+                >
+                  <option value="hours">{t('小时')}</option>
+                  <option value="days">{t('天')}</option>
+                </select>
+              </div>
+            )}
+          </div>
+          <div className="pb-nodes-hint">
+            {autoUpdateHours === 0 ? t('关闭后仍可手动刷新。') : t('应用运行时按此间隔自动拉取订阅，也可随时手动刷新。')}
           </div>
         </div>
-
-        <div className="pb-nodes-field">
-          <label className="pb-nodes-field-label" htmlFor="pb-sub-name">
-            <span>{t('名称')}</span>
-            <em>{t('可选')}</em>
-          </label>
-          <input
-            id="pb-sub-name"
-            className="pb-nodes-text-input"
-            type="text"
-            autoComplete="off"
-            maxLength={60}
-            value={name}
-            disabled={pending}
-            placeholder={t('给订阅起个名字，便于识别')}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </div>
-
-        <FormError message={error} />
+        <FormError message={autoUpdateHours === null ? t('请输入 1 至 87600 的整数小时数或 1 至 3650 的整数天数。') : error} />
       </form>
     </Modal>
   )
@@ -1061,11 +1150,11 @@ function ManualAddNodeModal({
         config,
       })
       const created = res?.node
-      const label = created?.name || name || `${server}:${serverPort}`
+      const label = created?.displayName || created?.name || name || `${server}:${serverPort}`
       notify(
         'success',
         t('已添加节点'),
-        t('{name} 已保存到本机，可直接测速与切换', { name: clipText(label, 40) }),
+        t('{name} 已保存到本机，可直接测速与切换', { name: label }),
       )
       await onSynced(res)
     } catch (err) {
@@ -1893,10 +1982,7 @@ function DeleteNodeModal({
           <RegionFlag code={code} />
           <span>
             <strong>{label}</strong>
-            <small title={node.name}>
-              {node.name}
-              {node.server ? ` · ${node.server}:${node.serverPort}` : ''}
-            </small>
+            {node.server && <small>{node.server}:{node.serverPort}</small>}
           </span>
         </div>
         <div className="pb-nodes-confirm-note">
@@ -1932,7 +2018,7 @@ function DeleteSubscriptionModal({
   const [error, setError] = useState<string | null>(null)
   const pendingRef = useRef(false)
 
-  const label = subscription.name || t('未命名订阅')
+  const label = hideSubscriptionUrls(subscription.name) || t('未命名订阅')
   const count = Number.isFinite(subscription.nodeCount) ? Math.max(0, subscription.nodeCount) : 0
   const handleClose = useCallback(() => {
     if (!pendingRef.current) onClose()
@@ -1954,7 +2040,7 @@ function DeleteSubscriptionModal({
           : t('{name} 已从本机移除', { name: label }),
       )
     } catch (err) {
-      const message = errorMessage(err)
+      const message = hideSubscriptionUrls(errorMessage(err))
       setError(message)
       notify('error', t('删除订阅失败'), message)
     } finally {
@@ -2005,7 +2091,7 @@ function DeleteSubscriptionModal({
           </span>
           <span>
             <strong>{label}</strong>
-            <small title={subscription.url}>{subscription.url}</small>
+            <small>{subscriptionHost(subscription.url)}</small>
           </span>
         </div>
         <div className="pb-nodes-confirm-note pb-nodes-confirm-note-danger">
@@ -2116,9 +2202,8 @@ function DeleteBatchNodesModal({
           {preview.map((node) => {
             const label = nodeLabels[node.id]?.label || node.name
             return (
-              <li key={node.id} title={node.name}>
+              <li key={node.id} title={label}>
                 <span>{clipText(label, 32)}</span>
-                {label !== node.name && <small>{clipText(node.name, 32)}</small>}
               </li>
             )
           })}
@@ -2269,9 +2354,9 @@ function DeleteNodeGroupModal({
           </span>
           <span>
             <strong>{group.label}</strong>
-            <small title={subscription?.url || group.unknownSubscriptionId}>
+            <small title={subscription ? subscriptionHost(subscription.url) : group.unknownSubscriptionId}>
               {subscription
-                ? subscription.url
+                ? subscriptionHost(subscription.url)
                 : group.isManual
                   ? t('手动添加 · {n} 个节点', { n: count })
                   : `${t('已移除订阅')}${group.unknownSubscriptionId ? ` · ${group.unknownSubscriptionId}` : ''}`}
@@ -2322,6 +2407,7 @@ export function NodesPage() {
     delays,
     testing,
     testingAll,
+    testKind, stoppingTests, beginTests, cancelTests, finishTests,
     busy,
     isConnected,
     prefs,
@@ -2339,6 +2425,12 @@ export function NodesPage() {
   const [tab, setTab] = useState<NodesTab>('nodes')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<NodeFilter>('all')
+  const protocols = useMemo(() => [...new Set(nodes.map(protocolLabel))].sort(), [nodes])
+  const [protocol, setProtocol] = useState('')
+  useEffect(() => {
+    if (protocol && !protocols.includes(protocol)) setProtocol('')
+  }, [protocol, protocols])
+  const [importReport, setImportReport] = useState<{ added: number; skipped: number; issues: string[] } | null>(null)
   const [subscriptions, setSubscriptions] = useState<SubscriptionView[]>([])
   const [subsLoading, setSubsLoading] = useState(true)
   const [subsError, setSubsError] = useState<string | null>(null)
@@ -2349,29 +2441,31 @@ export function NodesPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [speedResults, setSpeedResults] = useState<Record<string, NodeDownloadSpeedResult>>({})
   const [speedErrors, setSpeedErrors] = useState<Record<string, string>>({})
-  const [speedBusyId, setSpeedBusyId] = useState<string | null>(null)
-  const [liveSpeed, setLiveSpeed] = useState<number | null>(null)
+  const [speedBusyIds, setSpeedBusyIds] = useState<Set<string>>(new Set())
+  const [liveSpeeds, setLiveSpeeds] = useState<Record<string, NodeSpeedProgress>>({})
+  const speedRunning = testKind === 'download'
   useEffect(() => {
-    setLiveSpeed(null)
-    if (!speedBusyId) return
+    if (!speedRunning) return
     let stopped = false
+    let polling = false
     const timer = window.setInterval(async () => {
+      if (polling) return
+      polling = true
       const progress = await api.nodeSpeedProgress().catch(() => null)
-      if (!stopped && progress?.id === speedBusyId && typeof progress.mbps === 'number')
-        setLiveSpeed(progress.mbps)
+      polling = false
+      if (stopped || !progress) return
+      const items = progress.items ?? (progress.id ? [{ ...progress, id: progress.id }] : [])
+      setLiveSpeeds(Object.fromEntries(items.map(item => [item.id, item])))
     }, 1000)
     return () => { stopped = true; window.clearInterval(timer) }
-  }, [speedBusyId])
+  }, [speedRunning])
   const [speedBatch, setSpeedBatch] = useState<{ total: number; done: number } | null>(null)
 
   const subsReqRef = useRef(0)
   const pendingRef = useRef<PendingAction | null>(null)
   pendingRef.current = pending
   const mountedRef = useRef(true)
-  const speedLockRef = useRef(false)
-  const speedBatchRef = useRef(false)
-  const stopQueued = useRef(false)
-  const [stoppingBatch, setStoppingBatch] = useState(false)
+  const ownDownload = useRef(false)
 
   const loadSubscriptions = useCallback(async (opts: { silent?: boolean } = {}): Promise<void> => {
     const requestId = ++subsReqRef.current
@@ -2383,7 +2477,7 @@ export function NodesPage() {
       setSubsError(null)
     } catch (err) {
       if (requestId !== subsReqRef.current) return
-      setSubsError(errorMessage(err))
+      setSubsError(hideSubscriptionUrls(errorMessage(err)))
       throw err
     } finally {
       if (requestId === subsReqRef.current) setSubsLoading(false)
@@ -2409,8 +2503,9 @@ export function NodesPage() {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      if (ownDownload.current) cancelTests()
     }
-  }, [])
+  }, [cancelTests])
 
   // Selection and temporary speed-test state must never outlive the nodes they refer to.
   useEffect(() => {
@@ -2422,6 +2517,11 @@ export function NodesPage() {
 
   const syncAfterMutation = useCallback(
     async (res?: NodeMutationResponse | NodeDeleteBatchResponse) => {
+      if (res && ('added' in res || 'skipped' in res || 'errors' in res)) {
+        const issues = importIssues(res.errors)
+        const skipped = res.skipped ?? 0
+        setImportReport(skipped || issues.length ? { added: res.added ?? res.subscription?.nodeCount ?? 0, skipped, issues } : null)
+      }
       const provided = res && Array.isArray(res.subscriptions) ? res.subscriptions : null
       if (provided) applySubscriptions(provided)
       await refreshNodes()
@@ -2466,10 +2566,39 @@ export function NodesPage() {
   )
 
   const locked = !!pending || !!busy
-  const speedRunning = speedBusyId !== null || speedBatch !== null
-  const anyLatencyTesting = testingAll || testing.size > 0
+  const anyLatencyTesting = testKind === 'delay'
   const rowLocked = locked || anyLatencyTesting || refreshing || speedRunning
   const headerLocked = locked || anyLatencyTesting || speedRunning
+
+  useEffect(() => {
+    // Never start a network subscription fetch here. Only read the engine's local snapshot.
+    if (subsLoading || rowLocked || modal || !subscriptions.length) return
+    let stopped = false
+    let polling = false
+    const check = async () => {
+      if (stopped || polling || document.hidden) return
+      polling = true
+      const requestId = subsReqRef.current
+      try {
+        const { subscriptions: next } = await api.subscriptions()
+        if (stopped || requestId !== subsReqRef.current || !Array.isArray(next)) return
+        if (JSON.stringify(next) === JSON.stringify(subscriptions)) return
+        applySubscriptions(next)
+        await refreshNodes()
+      } catch {
+        // Keep the last valid snapshot through brief engine restarts.
+      } finally {
+        polling = false
+      }
+    }
+    const timer = window.setInterval(check, 15_000)
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [applySubscriptions, modal, refreshNodes, rowLocked, subscriptions, subsLoading])
 
   const enabledCount = useMemo(() => nodes.filter((node) => node.enabled).length, [nodes])
   const favCount = useMemo(() => nodes.filter((node) => prefs.favorites.includes(node.name)).length, [nodes, prefs.favorites])
@@ -2490,20 +2619,20 @@ export function NodesPage() {
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase()
-    const labelFor = (node: NodeItem) => nodeLabels[node.id]?.label || node.name
     return [...nodes]
       .sort(
         (a, b) =>
-          labelFor(a).localeCompare(labelFor(b), lang === 'en' ? 'en' : 'zh-CN') || a.name.localeCompare(b.name),
+          (a.displayName ?? a.name).localeCompare(b.displayName ?? b.name, lang === 'en' ? 'en' : 'zh-CN'),
       )
       .filter((node) => {
+        if (protocol && protocolLabel(node) !== protocol) return false
         if (filter === 'favorite' && !prefs.favorites.includes(node.name)) return false
         if (filter === 'enabled' && !node.enabled) return false
         if (!q) return true
-        const hay = `${labelFor(node)} ${node.name} ${node.type} ${protocolLabel(node)} ${node.server} ${node.serverPort} ${nodeSource(node)} ${t(nodeSource(node))}`
+        const hay = `${nodeLabels[node.id]?.detail || ''} ${node.displayName ?? node.name} ${protocolSearch(node)} ${node.server} ${node.serverPort} ${nodeSource(node)} ${t(nodeSource(node))}`
         return hay.toLowerCase().includes(q)
       })
-  }, [filter, lang, nodeLabels, nodes, prefs.favorites, query, t])
+  }, [filter, lang, nodeLabels, nodes, prefs.favorites, protocol, query, t])
 
   const selectedCount = useMemo(() => {
     let count = 0
@@ -2534,7 +2663,7 @@ export function NodesPage() {
           const subscription = subById.get(sid)
           group = {
             id: groupId,
-            label: subscription ? subscription.name || t('未命名订阅') : t('已移除订阅'),
+            label: subscription ? hideSubscriptionUrls(subscription.name) || t('未命名订阅') : t('已移除订阅'),
             nodes: [],
             isManual: false,
             subscription,
@@ -2591,7 +2720,7 @@ export function NodesPage() {
       await loadSubscriptions({ silent: true })
       notify('success', t('已刷新'), t('节点与订阅列表已同步'))
     } catch (err) {
-      notify('error', t('刷新失败'), t('订阅列表读取失败：{message}', { message: errorMessage(err) }))
+      notify('error', t('刷新失败'), t('订阅列表读取失败：{message}', { message: hideSubscriptionUrls(errorMessage(err)) }))
     } finally {
       setRefreshing(false)
     }
@@ -2602,7 +2731,7 @@ export function NodesPage() {
     try {
       await loadSubscriptions()
     } catch (err) {
-      notify('error', t('读取订阅失败'), errorMessage(err))
+      notify('error', t('读取订阅失败'), hideSubscriptionUrls(errorMessage(err)))
     }
   }
 
@@ -2618,9 +2747,11 @@ export function NodesPage() {
   const testOne = async (node: NodeItem) => {
     if (rowLocked || pendingRef.current || testing.has(node.name) || !node.enabled) return
     const label = nodeLabels[node.id]?.label || node.name
-    const delay = await testNode(node.name)
+    let reason: NodeItem['delayFailure']
+    const delay = await testNode(node.name, failure => { reason = failure })
+    if (delay === null) return
     if (delay > 0) notify('success', t('测速完成'), `${label} · ${delay} ms`)
-    else notify('error', t('测速失败'), t('{name} 没有响应或超时', { name: label }))
+    else notify('error', t('测速失败'), label + ' · ' + delayFailureText(reason))
   }
 
   const useNode = async (node: NodeItem) => {
@@ -2668,20 +2799,20 @@ export function NodesPage() {
       const latest =
         res.subscription ?? (Array.isArray(res.subscriptions) ? res.subscriptions.find((item) => item.id === sub.id) : undefined)
       if (latest?.lastError) {
-        notify('error', t('订阅刷新失败'), clipText(localizeBackendText(String(latest.lastError)), 140))
+        notify('error', t('订阅刷新失败'), clipText(hideSubscriptionUrls(localizeBackendText(String(latest.lastError))), 140))
       } else {
         const count = latest?.nodeCount
-        const subscriptionName = latest?.name || sub.name
+        const subscriptionName = hideSubscriptionUrls(latest?.name || sub.name)
         notify(
-          'success',
+          res.errors?.length || res.skipped || !count ? 'info' : 'success',
           t('订阅已刷新'),
-          res.errors?.length ? clipText(localizeBackendText(res.errors[0]),140) : typeof count === 'number'
+          typeof count === 'number'
             ? t('{name} · {n} 个节点', { name: subscriptionName, n: count })
             : subscriptionName,
         )
       }
     } catch (err) {
-      notify('error', t('刷新订阅失败'), errorMessage(err))
+      notify('error', t('刷新订阅失败'), hideSubscriptionUrls(errorMessage(err)))
       // Engine records lastError on the subscription before failing the request.
       try {
         await loadSubscriptions({ silent: true })
@@ -2704,6 +2835,21 @@ export function NodesPage() {
     setModal({ type: 'add-subscription' })
   }
 
+  async function copyUrl(node: NodeItem) {
+    try {
+      const { link } = await api.shareNode(node.id)
+      try {
+        await navigator.clipboard.writeText(link)
+      } catch {
+        notify('error', isEn ? 'Copy failed' : '复制失败', isEn ? 'Check clipboard permissions.' : '无法写入剪贴板，请检查权限')
+        return
+      }
+      notify('success', isEn ? 'Node URL copied' : '已复制节点 URL', isEn ? 'This URL contains credentials. Keep it private.' : '链接包含凭据，请妥善保管')
+    } catch (err) {
+      notify('error', isEn ? 'Cannot export node URL' : '无法导出节点 URL', errorMessage(err))
+    }
+  }
+
   const openAddManualNode = () => {
     if (headerLocked) return
     setModal({ type: 'add-manual-node' })
@@ -2714,7 +2860,7 @@ export function NodesPage() {
     const subscriptionName = node.subscriptionId
       ? subscriptions.find((sub) => sub.id === node.subscriptionId)?.name
       : undefined
-    setModal({ type: 'delete-node', node, subscriptionName })
+    setModal({ type: 'delete-node', node, subscriptionName: subscriptionName && hideSubscriptionUrls(subscriptionName) })
   }
 
   const openDeleteSubscription = (sub: SubscriptionView) => {
@@ -2773,135 +2919,82 @@ export function NodesPage() {
     })
   }
 
-  /* ── download speed test (single, one at a time) ─────────────────────── */
-
-  const runDownloadSpeedTest = async (node: NodeItem) => {
-    if (!mountedRef.current) return
-    if (
-      rowLocked ||
-      anyLatencyTesting ||
-      speedLockRef.current ||
-      speedBatchRef.current ||
-      pendingRef.current ||
-      !node.enabled
-    ) {
-      return
-    }
-    speedLockRef.current = true
-    setSpeedBusyId(node.id)
-    setSpeedErrors((prev) => withoutId(prev, node.id))
-    const label = nodeLabels[node.id]?.label || node.name
-    try {
-      const result = await api.testNodeDownloadSpeed(node.id)
-      if (!mountedRef.current) return
-      setSpeedResults((prev) => ({ ...prev, [node.id]: result }))
-      setSpeedErrors((prev) => withoutId(prev, node.id))
-      const speedText = formatDownloadSpeed(result.downloadMbps) ?? '—'
-      const broadband = formatDownloadBroadband(result.downloadMbps)
-      notify('success', t('下载测速完成'), `${label} · ${speedText}${broadband ? ` · ${broadband}` : ''}`)
-    } catch (err) {
-      if (!mountedRef.current) return
-      const message = errorMessage(err)
-      setSpeedResults((prev) => withoutId(prev, node.id))
-      setSpeedErrors((prev) => ({ ...prev, [node.id]: message }))
-      notify('error', t('下载测速失败'), `${label} · ${message}`)
-    } finally {
-      if (mountedRef.current) {
-        // Mirror the engine's cleared/saved value; local session state stays authoritative.
-        try {
-          await refreshNodes()
-        } catch {
-          // Keep the local result even if this follow-up sync fails.
-        }
-      }
-      speedLockRef.current = false
-      if (mountedRef.current) setSpeedBusyId(null)
-    }
-  }
-
-  /* ── download speed test for every enabled node in the current list ───── */
-
-  const runDownloadSpeedTestAll = async () => {
-    if (!mountedRef.current) return
-    if (
-      rowLocked ||
-      anyLatencyTesting ||
-      speedLockRef.current ||
-      speedBatchRef.current ||
-      pendingRef.current
-    ) {
-      return
-    }
-    const targets = list.filter((node) => node.enabled)
-    if (targets.length === 0) {
+  const runDownloadSpeedTest = async (single?: NodeItem, mixed = false) => {
+    if (!mountedRef.current || rowLocked || pendingRef.current) return
+    const targets = (single ? [single] : list).filter(node => node.enabled)
+    if (!targets.length) {
       notify('info', t('没有可测速的节点'), t('当前列表没有已启用的节点'))
       return
     }
-    speedLockRef.current = true
-    speedBatchRef.current = true
-    stopQueued.current = false
-    setStoppingBatch(false)
-    notify('info', t('依次测速中'), t('点击停止或离开节点页会取消排队任务，当前节点将测完。'))
-    setSpeedBatch({ total: targets.length, done: 0 })
+    const test = beginTests('download')
+    if (!test) return
+    const { signal } = test.controller
+    const options = { batchId: test.batchId, pingUrl: prefs.delayTestUrl, ...(mixed ? { mixed: true } : {}) }
+    ownDownload.current = true
+    setLiveSpeeds({})
+    setSpeedResults({})
+    if (!single) setSpeedBatch({ total: targets.length, done: 0 })
     let success = 0
     let failed = 0
-    let completed = 0
     const failures: string[] = []
     try {
-      for (const target of targets) {
-        if (!mountedRef.current || stopQueued.current) break
-        setSpeedBusyId(target.id)
-        setSpeedErrors((prev) => withoutId(prev, target.id))
+      await runDownloads(targets, mixed, signal, async target => {
+        const id = target.id
+        const label = nodeLabels[id]?.label || target.displayName || target.name
+        setSpeedBusyIds(prev => new Set(prev).add(id))
+        setSpeedErrors(prev => withoutId(prev, id))
+        setSpeedResults(prev => withoutId(prev, id))
         try {
-          // Engine rejects concurrent speed tests (409); the loop is strictly sequential.
-          const result = await api.testNodeDownloadSpeed(target.id)
-          if (!mountedRef.current) break
+          const result = await api.testNodeDownloadSpeed(id, options)
+          if (!mountedRef.current || signal.aborted) return
           success += 1
-          setSpeedResults((prev) => ({ ...prev, [target.id]: result }))
-          setSpeedErrors((prev) => withoutId(prev, target.id))
+          setSpeedResults(prev => ({ ...prev, [id]: result }))
+          if (single) {
+            const speedText = formatDownloadSpeed(result.downloadMbps) ?? '—'
+            const broadband = formatDownloadBroadband(result.downloadMbps)
+            notify('success', t('下载测速完成'), `${label} · ${speedText}${broadband ? ` · ${broadband}` : ''}`)
+          }
         } catch (err) {
-          if (!mountedRef.current) break
+          if (!mountedRef.current || signal.aborted) return
           failed += 1
           const message = errorMessage(err)
-          failures.push(t('{name}：{message}', { name: nodeLabels[target.id]?.label || target.name, message }))
-          setSpeedResults((prev) => withoutId(prev, target.id))
-          setSpeedErrors((prev) => ({ ...prev, [target.id]: message }))
+          if (failures.length < 2) failures.push(t('{name}：{message}', { name: label, message }))
+          setSpeedErrors(prev => ({ ...prev, [id]: message }))
+          if (single) notify('error', t('下载测速失败'), `${label} · ${message}`)
         } finally {
-          completed += 1
           if (mountedRef.current) {
-            setSpeedBatch({ total: targets.length, done: Math.min(completed, targets.length) })
-            setSpeedBusyId(null)
+            if (!single) setSpeedBatch({ total: targets.length, done: success + failed })
+            setSpeedBusyIds(prev => {
+              const next = new Set(prev)
+              next.delete(id)
+              return next
+            })
           }
         }
-      }
-      if (mountedRef.current) {
-        try {
-          await refreshNodes()
-        } catch {
-          // Local session results remain visible even if the refresh fails.
-        }
-        if (mountedRef.current) {
-          notify(
-            failed > 0 || completed < targets.length ? 'info' : 'success',
-            completed < targets.length
-              ? t('下载测速已停止：成功 {success}，失败 {failed}', { success, failed })
-              : t('下载测速完成：成功 {success}，失败 {failed}', { success, failed }),
-            failed > 0
-              ? clipText(failures.slice(0, 2).join(isEn ? '; ' : '；'), 160) || t('部分节点下载测速失败')
-              : t('已更新 {n} 个节点的下载速度', { n: success }),
-          )
-        }
-      }
+      })
     } finally {
-      speedBatchRef.current = false
-      speedLockRef.current = false
+      await refreshNodes().catch(() => undefined)
+      ownDownload.current = false
+      finishTests(test)
       if (mountedRef.current) {
         setSpeedBatch(null)
-        setSpeedBusyId(null)
+        setLiveSpeeds({})
       }
+    }
+    if (!single && mountedRef.current) {
+      notify(
+        failed || signal.aborted ? 'info' : 'success',
+        signal.aborted
+          ? t('下载测速已停止：成功 {success}，失败 {failed}', { success, failed })
+          : t('下载测速完成：成功 {success}，失败 {failed}', { success, failed }),
+        failed
+          ? clipText(failures.join(isEn ? '; ' : '；'), 160) || t('部分节点下载测速失败')
+          : t('已更新 {n} 个节点的下载速度', { n: success }),
+      )
     }
   }
 
+  const showStopInHeader = anyLatencyTesting || (speedRunning && tab !== 'nodes')
   const testAllTitle =
     enabledCount === 0
       ? t('启用至少一个节点后可测速')
@@ -2911,24 +3004,24 @@ export function NodesPage() {
           ? t('下载测速进行中，请稍候')
           : t('测试全部已启用节点的延迟')
 
-  const downloadAllTitle = speedBatch
-    ? stoppingBatch
-      ? t('当前节点测完后停止')
-      : t('停止后续测速，当前节点将测完')
+  const downloadAllTitle = speedRunning
+    ? t('停止测速') + ' (Esc)'
     : enabledListCount === 0
       ? t('当前列表没有已启用的节点')
       : anyLatencyTesting
         ? t('其他测速进行中，请稍候')
         : rowLocked
           ? t('当前操作进行中，请稍候')
-          : t('依次测试当前列表中的 {n} 个已启用节点；离开节点页将停止后续测速', { n: enabledListCount })
+          : t('依次测试当前列表中的 {n} 个已启用节点，离开节点页将停止测速', { n: enabledListCount })
 
   const renderNodeRow = (node: NodeItem) => {
     const label = nodeLabels[node.id]
+    const displayName = node.displayName ?? node.name
     const active = node.name === currentNodeName
     const source = nodeSource(node)
     const fav = prefs.favorites.includes(node.name)
-    const delay = resolveLatency({ node, name: node.name, proxies, nodes, delays })
+    const live = speedBusyIds.has(node.id) ? liveSpeeds[node.id] : undefined
+    const delay = live?.delay ?? (speedRunning ? speedResults[node.id]?.delay : undefined) ?? resolveLatency({ node, name: node.name, proxies, nodes, delays })
     const isTesting = testing.has(node.name)
     const pendingToggle = pending?.scope === 'node' && pending.id === node.id
     const selected = selectedIds.has(node.id)
@@ -2967,7 +3060,7 @@ export function NodesPage() {
     // stale engine value.
     const speedLocal = speedResults[node.id]
     const speedError = speedErrors[node.id]
-    const isSpeedTesting = speedBusyId === node.id
+    const isSpeedTesting = speedBusyIds.has(node.id)
     let speedState: 'idle' | 'testing' | 'success' | 'error' = 'idle'
     let speedMbps: number | null = null
     let speedTip = ''
@@ -3038,11 +3131,11 @@ export function NodesPage() {
       >
         <div className="pb-node-select">
           <NodeSelectionCheckbox
-            label={t('选择节点 {name}', { name: node.name })}
+            label={t('选择节点 {name}', { name: displayName })}
             checked={selected}
             disabled={rowLocked}
             onChange={(checked) => setNodesSelected([node.id], checked)}
-            title={selected ? t('取消选择 {name}', { name: node.name }) : t('选择 {name}', { name: node.name })}
+            title={selected ? t('取消选择 {name}', { name: displayName }) : t('选择 {name}', { name: displayName })}
           />
         </div>
 
@@ -3053,8 +3146,8 @@ export function NodesPage() {
             onClick={() => toggleFavorite(node.name)}
             aria-label={
               fav
-                ? t('取消收藏 {name}', { name: node.name })
-                : t('收藏节点 {name}', { name: node.name })
+                ? t('取消收藏 {name}', { name: displayName })
+                : t('收藏节点 {name}', { name: displayName })
             }
             aria-pressed={fav}
             title={fav ? t('取消收藏') : t('收藏节点')}
@@ -3067,22 +3160,27 @@ export function NodesPage() {
           <NodeFlag node={node} />
           <div className="pb-nodes-id">
             <div className="pb-nodes-title">
-              <strong title={node.name}>{label?.label || node.name}</strong>
+              <strong title={displayName}>
+                <button type="button" className="pb-node-open" onClick={() => setModal({ type: 'edit-node', node })}
+                  aria-label={(isEn ? 'View node ' : '查看节点 ') + displayName}>{displayName}</button>
+              </strong>
               {active && <Badge tone="accent">{t('当前')}</Badge>}
               {!node.enabled && <Badge tone="warn">{t('已停用')}</Badge>}
             </div>
             <div className="pb-nodes-meta">
+              <span className="pb-node-proto-small" title={protocolLabel(node)}>{protocolLabel(node)}</span>
               <span className={cn('pb-nodes-source', source === '订阅' && 'is-sub')}>{t(source)}</span>
-              {label && label.label !== node.name && (
-                <span className="pb-nodes-raw" title={node.name}>
-                  {node.name}
+              {node.localOverride && <span className="pb-nodes-source">{isEn ? 'Edited' : '本地编辑'}</span>}
+              {label && (
+                <span className="pb-nodes-raw" title={label.detail} data-country-source={label.source}>
+                  {label.conflict && '⚠ '}{label.detail}
                 </span>
               )}
             </div>
           </div>
         </div>
 
-        <div className="pb-node-proto">
+        <div className="pb-node-proto" title={protocolLabel(node)}>
           <Badge tone="neutral">{protocolLabel(node)}</Badge>
         </div>
 
@@ -3092,8 +3190,8 @@ export function NodesPage() {
         </div>
 
         <div className="pb-node-delay">
-          <span className={cn('pb-latency', latencyClass)}>
-            {latencyText(delay, { testing: isTesting, placeholder: t('未测速') })}
+          <span className={cn('pb-latency', latencyClass)} title={delay === 0 ? delayFailureText(node.delayFailure) : undefined}>
+            {latencyText(delay, { testing: isTesting, failure: node.delayFailure, placeholder: t('未测速') })}
           </span>
           <button
             type="button"
@@ -3101,7 +3199,7 @@ export function NodesPage() {
             onClick={() => void testOne(node)}
             disabled={testDisabled}
             title={testTitle}
-            aria-label={t('测试 {name} 延迟', { name: node.name })}
+            aria-label={t('测试 {name} 延迟', { name: displayName })}
           >
             {isTesting ? (
               <span className="pb-nodes-spinner" aria-hidden="true" />
@@ -3121,7 +3219,7 @@ export function NodesPage() {
             {speedState === 'testing' ? (
               <span className="pb-download-main is-testing">
                 <span className="pb-nodes-spinner" aria-hidden="true" />
-                <span>{formatDownloadSpeed(liveSpeed) ?? t('测速中…')}</span>
+                <span>{formatDownloadSpeed(live?.mbps) ?? t('测速中…')}</span>
               </span>
             ) : speedState === 'error' ? (
               <span className="pb-download-main is-error">{isEn ? t('Test failed') : t('测速失败')}</span>
@@ -3139,7 +3237,7 @@ export function NodesPage() {
             className="pb-nodes-icon-btn pb-download-btn"
             onClick={() => void runDownloadSpeedTest(node)}
             disabled={downloadDisabled}
-            aria-label={t('下载测速 {name}', { name: node.name })}
+            aria-label={t('下载测速 {name}', { name: displayName })}
             title={downloadTitle}
           >
             {isSpeedTesting ? (
@@ -3157,7 +3255,7 @@ export function NodesPage() {
             <SwitchControl
               checked={node.enabled}
               onChange={() => void toggleNodeEnabled(node)}
-              label={t('启用节点 {name}', { name: node.name })}
+              label={t('启用节点 {name}', { name: displayName })}
               disabled={rowLocked || isTesting}
               title={
                 isTesting
@@ -3180,12 +3278,23 @@ export function NodesPage() {
           >
             {active ? t('使用中') : t('使用')}
           </ActionButton>
+          <button type="button" className="pb-nodes-icon-btn pb-node-manage"
+            onClick={() => setModal({ type: 'edit-node', node })}
+            aria-label={(isEn ? 'Edit node ' : '编辑节点 ') + displayName}
+            title={isEn ? 'View and edit node' : '查看和编辑节点'}>
+            <Icon name="edit-3" size={14} />
+          </button>
+          <button type="button" className="pb-nodes-icon-btn pb-node-manage"
+            onClick={() => void copyUrl(node)} aria-label={(isEn ? 'Copy node URL ' : '复制节点 URL ') + displayName}
+            title={isEn ? 'Copy node URL (includes credentials)' : '复制节点 URL（含凭据）'}>
+            <Icon name="copy" size={14} />
+          </button>
           <button
             type="button"
             className="pb-nodes-icon-btn"
             onClick={() => openDeleteNode(node)}
             disabled={rowLocked || isTesting}
-            aria-label={t('删除节点 {name}', { name: node.name })}
+            aria-label={t('删除节点 {name}', { name: displayName })}
             title={t('删除节点')}
           >
             <Icon name="trash-2" size={15} />
@@ -3209,16 +3318,16 @@ export function NodesPage() {
             <button
               type="button"
               className="pb-btn pb-btn-ghost no-drag"
-              onClick={() => void runTestAll()}
-              disabled={rowLocked || enabledCount === 0}
-              title={testAllTitle}
+              onClick={() => showStopInHeader ? cancelTests() : void runTestAll()}
+              disabled={showStopInHeader ? stoppingTests : rowLocked || enabledCount === 0}
+              title={showStopInHeader ? t('停止测速') + ' (Esc)' : testAllTitle}
             >
-              {testingAll ? (
+              {showStopInHeader ? (
                 <span className="pb-nodes-spinner" aria-hidden="true" />
               ) : (
                 <Icon name="gauge" size={15} />
               )}
-              {testingAll ? t('测速中…') : t('全部测速')}
+              {showStopInHeader ? (stoppingTests ? t('正在停止') : t('停止测速')) : t('全部延迟')}
             </button>
             <ActionButton
               icon="link-2"
@@ -3358,6 +3467,18 @@ export function NodesPage() {
           </div>
         }
       >
+        {importReport && (
+          <div className="pb-nodes-banner pb-import-report" role="status" id="pb-import-report">
+            <Icon name="circle-alert" size={15} />
+            <span>
+              <strong>{t('本次导入 {added} 个节点，跳过 {skipped} 条', { added: importReport.added, skipped: importReport.skipped })}</strong>
+              {importReport.issues.map(issue => <span key={issue}>{localizeBackendText(issue)}</span>)}
+            </span>
+            <button type="button" className="pb-btn pb-btn-ghost pb-nodes-banner-btn" onClick={() => setImportReport(null)}>
+              {t('关闭')}
+            </button>
+          </div>
+        )}
         <div
           id="pb-nodes-panel-nodes"
           role="tabpanel"
@@ -3395,6 +3516,18 @@ export function NodesPage() {
                 </button>
               ))}
             </div>
+            {protocols.length > 1 && (
+              <label className="pb-nodes-groupby" htmlFor="pb-nodes-protocol">
+                <span className="pb-nodes-groupby-control">
+                  <select id="pb-nodes-protocol" aria-label={t('按协议筛选')} value={protocol}
+                    disabled={rowLocked} onChange={event => setProtocol(event.target.value)}>
+                    <option value="">{t('全部协议')}</option>
+                    {protocols.map(name => <option key={name} value={name}>{name}</option>)}
+                  </select>
+                  <Icon name="chevron-down" size={13} className="pb-nodes-groupby-chevron" />
+                </span>
+              </label>
+            )}
             <label className="pb-nodes-groupby" htmlFor="pb-nodes-group" title={t('切换节点列表的分组方式')}>
               <Icon name="layers" size={14} />
               <span className="pb-nodes-groupby-label">{t('分组')}</span>
@@ -3421,27 +3554,33 @@ export function NodesPage() {
               type="button"
               id="pb-nodes-download-all"
               className="pb-btn pb-btn-ghost pb-nodes-download-all"
-              onClick={() => {
-                if (!speedBatch) { void runDownloadSpeedTestAll(); return }
-                stopQueued.current = true
-                setStoppingBatch(true)
-              }}
-              disabled={speedBatch ? stoppingBatch || speedBatch.done >= speedBatch.total : rowLocked || anyLatencyTesting || enabledListCount === 0}
-              aria-label={speedBatch ? t('停止后续下载测速') : t('全部下载测速')}
-              aria-busy={speedBatch ? true : undefined}
+              onClick={() => speedRunning ? cancelTests() : void runDownloadSpeedTest()}
+              disabled={speedRunning ? stoppingTests : rowLocked || enabledListCount === 0}
+              aria-busy={speedRunning || undefined}
               title={downloadAllTitle}
             >
-              {speedBatch ? (
+              {speedRunning ? (
                 <span className="pb-nodes-spinner" aria-hidden="true" />
               ) : (
                 <Icon name="download" size={15} />
               )}
               <span>
-                {speedBatch
-                  ? `${stoppingBatch ? t('正在停止') : t('停止测速')} (${speedBatch.done}/${speedBatch.total})`
-                  : t('全部下载测速')}
+                {speedRunning ? (stoppingTests ? t('正在停止') : t('停止测速')) : t('全部下载测速')}
+                {speedBatch && ` (${speedBatch.done}/${speedBatch.total})`}
               </span>
             </button>
+            {!speedRunning && (
+              <button
+                type="button"
+                id="pb-nodes-mixed"
+                className="pb-btn pb-btn-ghost pb-nodes-download-all"
+                onClick={() => void runDownloadSpeedTest(undefined, true)}
+                disabled={rowLocked || enabledListCount === 0}
+                title={t('同时测试最多 10 个节点的延迟和下载速度')}
+              >
+                {t('混合测速')} ×10
+              </button>
+            )}
           </div>
 
           {selectedCount > 0 && (
@@ -3527,6 +3666,7 @@ export function NodesPage() {
                   onClick={() => {
                     setQuery('')
                     setFilter('all')
+                    setProtocol('')
                   }}
                 >
                   {noFavorites || noEnabled ? t('查看全部节点') : t('清空筛选')}
@@ -3627,7 +3767,7 @@ export function NodesPage() {
                           role="list"
                           aria-label={t('{name} 节点列表', { name: group.label })}
                         >
-                          <VisibleRows items={group.nodes} height={54}>{renderNodeRow}</VisibleRows>
+                          <VisibleRows items={group.nodes} height={62}>{renderNodeRow}</VisibleRows>
                         </div>
                       </section>
                     )
@@ -3635,7 +3775,7 @@ export function NodesPage() {
                 </div>
               ) : (
                 <div className="pb-node-list pb-nodes-rows" role="list" aria-label={t('节点列表')}>
-                  <VisibleRows items={list} height={54}>{renderNodeRow}</VisibleRows>
+                  <VisibleRows items={list} height={62}>{renderNodeRow}</VisibleRows>
                 </div>
               )}
             </div>
@@ -3713,7 +3853,10 @@ export function NodesPage() {
               {subscriptions.map((sub) => {
                 const refreshingThis = pending?.scope === 'subscription' && pending.id === sub.id
                 const count = Number.isFinite(sub.nodeCount) ? Math.max(0, sub.nodeCount) : 0
-                const name = sub.name || t('未命名订阅')
+                const hours = sub.autoUpdateHours ?? 6
+                const interval = hours === 0 ? t('自动更新已关闭')
+                  : hours > 24 && hours % 24 === 0 ? t('每 {n} 天', { n: hours / 24 }) : t('每 {n} 小时', { n: hours })
+                const name = hideSubscriptionUrls(sub.name) || t('未命名订阅')
                 return (
                   <div
                     key={sub.id}
@@ -3732,25 +3875,35 @@ export function NodesPage() {
                           {sub.enabled === false ? t('已停用') : t('已启用')}
                         </Badge>
                       </div>
-                      <span className="pb-sub-url" title={sub.url}>
-                        {sub.url}
+                      <span className="pb-sub-url">
+                        {subscriptionHost(sub.url)}
                       </span>
                       <div className="pb-sub-meta">
+                        <button
+                          type="button" className="pb-sub-schedule-btn" disabled={rowLocked}
+                          onClick={() => setModal({ type: 'add-subscription', subscription: sub })}
+                          title={t('设置自动更新')} aria-label={t('设置 {name} 的自动更新', { name })}
+                        >
+                          <Icon name="refresh-cw" size={12} />
+                          {interval}
+                          <Icon name="edit-3" size={11} />
+                        </button>
                         <span>
                           <Icon name="clock" size={12} />
-                          {t('更新于 {time}', {
-                            time: formatSubscriptionTime(sub.updatedAt) ?? t('尚未同步'),
-                          })}
+                          {sub.updatedAt ? t('更新于 {time}', { time: formatSubscriptionTime(sub.updatedAt) || '—' }) : t('尚未同步')}
                         </span>
+                        {hours > 0 && sub.enabled !== false && sub.nextUpdateAt && (
+                          <span>{t('下次更新 {time}', { time: formatSubscriptionTime(sub.nextUpdateAt) || '—' })}</span>
+                        )}
                       </div>
                       {sub.lastError && (
                         <div
                           className="pb-sub-error"
                           role="alert"
-                          title={localizeBackendText(sub.lastError)}
+                          title={hideSubscriptionUrls(localizeBackendText(sub.lastError))}
                         >
                           <Icon name="circle-alert" size={13} />
-                          <span>{localizeBackendText(sub.lastError)}</span>
+                          <span>{hideSubscriptionUrls(localizeBackendText(sub.lastError))}</span>
                         </div>
                       )}
                     </div>
@@ -3789,8 +3942,9 @@ export function NodesPage() {
         </div>
       </Section>
 
-      {modal?.type === 'add-node' && <AddNodeModal onClose={closeModal} onSynced={handleSynced} />}
-      {modal?.type === 'add-subscription' && <AddSubscriptionModal onClose={closeModal} onSynced={handleSynced} />}
+      {modal?.type === 'edit-node' && <NodeEditor node={modal.node} locked={rowLocked} onClose={closeModal} onSynced={handleSynced} />}
+      {modal?.type === 'add-node' && <AddNodeModal onSubscription={initialUrl => setModal({type: 'add-subscription', initialUrl})} onClose={closeModal} onSynced={handleSynced} />}
+      {modal?.type === 'add-subscription' && <SubscriptionModal initialUrl={modal.initialUrl} subscription={modal.subscription} onUpdated={applySubscriptions} onClose={closeModal} onSynced={handleSynced} />}
       {modal?.type === 'add-manual-node' && <ManualAddNodeModal onClose={closeModal} onSynced={handleSynced} />}
       {modal?.type === 'delete-node' && (
         <DeleteNodeModal

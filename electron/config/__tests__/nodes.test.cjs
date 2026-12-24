@@ -353,12 +353,12 @@ test('parseSubscriptionBody: dedupe key is effective settings (case-insensitive 
   assert.match(key1, /^vless\|example\.com\|443\|[a-f0-9]{64}$/);
 });
 
-test('parseSubscriptionBody: Clash YAML returns a clear error instead of throwing', () => {
+test('parseSubscriptionBody: Clash YAML with missing credentials returns a clear error', () => {
   const yaml = ['proxies:', '  - name: a', '    type: vless', '    server: x', '    port: 443', 'proxy-groups:', '  - name: proxy'].join('\n');
   const res = parseSubscriptionBody(yaml);
   assert.equal(res.nodes.length, 0);
   assert.ok(res.skipped >= 1);
-  assert.ok(res.errors.some((e) => /Clash YAML subscriptions are not supported/.test(e)));
+  assert.ok(res.errors.some((e) => /Invalid Clash proxy/.test(e)));
 });
 
 test('parseSubscriptionBody: empty and unsupported bodies', () => {

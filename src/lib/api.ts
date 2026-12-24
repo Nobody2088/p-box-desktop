@@ -294,9 +294,11 @@ export const api = {
   proxies: () => get<{ proxies: Record<string, ProxyEntry> }>('/api/proxy/proxies'),
   selectProxy: (group: string, name: string) =>
     put<unknown>(`/api/proxy/proxies/${encodeURIComponent(group)}`, { name }),
-  testNodeDelays: (ids: string[], url: string) =>
-    post<Array<{ id: string; delay: number; lastTest: number }>>('/api/desktop/nodes/delays', { ids, url }, { timeoutMs: 180_000 }),
-  nodeSpeedProgress: () => get<{ id?: string; mbps?: number; delay?: number }>('/api/desktop/nodes/speed-progress'),
+  testNodeDelays: (ids: string[], url: string, batchId: string) =>
+    post<Array<{ id: string; delay: number; lastTest: number; delayFailure?: NodeItem['delayFailure'] }>>('/api/desktop/nodes/delays', { ids, url, batchId }, { timeoutMs: 180_000 }),
+  cancelNodeTests: (batchId: string) =>
+    post<{ cancelled: boolean }>('/api/desktop/nodes/cancel-tests', { batchId }),
+  nodeSpeedProgress: () => get<Partial<import('./types').NodeSpeedProgress> & { items?: import('./types').NodeSpeedProgress[] }>('/api/desktop/nodes/speed-progress'),
   probeDelay: (name: string, url: string, timeout = 5000) =>
     get<{ delay?: number }>(
       `/api/proxy/proxies/${encodeURIComponent(name)}/delay?url=${encodeURIComponent(url)}&timeout=${timeout}`,
@@ -334,13 +336,17 @@ export const api = {
     post<import('./types').NodeMutationResponse>('/api/desktop/nodes', input, { timeoutMs: 60_000 }),
   importNodeLinks: (text: string) =>
     post<import('./types').NodeMutationResponse>('/api/desktop/nodes/import', { text }, { timeoutMs: 60_000 }),
-  updateNode: (id: string, data: { enabled?: boolean; name?: string }) =>
+  nodeDetails: (id: string) =>
+    post<{ name: string; revision: string; config: Record<string, unknown> }>(`/api/desktop/nodes/${encodeURIComponent(id)}/details`),
+  shareNode: (id: string) =>
+    post<{ link: string }>(`/api/desktop/nodes/${encodeURIComponent(id)}/share`),
+  updateNode: (id: string, data: { enabled?: boolean; name?: string; config?: Record<string, unknown>; revision?: string }) =>
     patch<import('./types').NodeMutationResponse>(`/api/desktop/nodes/${encodeURIComponent(id)}`, data, { timeoutMs: 60_000 }),
   deleteNode: (id: string) =>
     del<import('./types').NodeMutationResponse>(`/api/desktop/nodes/${encodeURIComponent(id)}`, { timeoutMs: 60_000 }),
   deleteNodes: (input: import('./types').NodeDeleteBatchInput) =>
     post<import('./types').NodeDeleteBatchResponse>('/api/desktop/nodes/delete-batch', input, { timeoutMs: 60_000 }),
-  testNodeDownloadSpeed: (id: string, options?: { url?: string; timeoutMs?: number }) =>
+  testNodeDownloadSpeed: (id: string, options: { batchId: string; pingUrl: string; mixed?: boolean; url?: string; timeoutMs?: number }) =>
     post<import('./types').NodeDownloadSpeedResult>(
       `/api/desktop/nodes/${encodeURIComponent(id)}/speedtest`,
       options || {},
@@ -349,6 +355,10 @@ export const api = {
   subscriptions: () => get<{ subscriptions: import('./types').SubscriptionView[] }>('/api/desktop/subscriptions'),
   addSubscription: (input: import('./types').SubscriptionInput) =>
     post<import('./types').NodeMutationResponse>('/api/desktop/subscriptions', input, { timeoutMs: 45_000 }),
+  updateSubscription: (id: string, input: { autoUpdateHours: number }) =>
+    put<{ subscriptions: import('./types').SubscriptionView[]; subscription: import('./types').SubscriptionView }>(
+      `/api/desktop/subscriptions/${encodeURIComponent(id)}`, input,
+    ),
   refreshSubscription: (id: string) =>
     post<import('./types').NodeMutationResponse>(`/api/desktop/subscriptions/${encodeURIComponent(id)}/refresh`, undefined, { timeoutMs: 45_000 }),
   deleteSubscription: (id: string) =>
@@ -441,8 +451,8 @@ export const api = {
     get<import('./types').ToolsLocation>(`/api/desktop/tools/ip/myip?lang=${geoLang()}`, { timeoutMs: 30_000 }),
   toolsLookupIp: (ip: string) =>
     post<import('./types').ToolsLocation>('/api/desktop/tools/ip/lookup', { ip, lang: geoLang() }, { timeoutMs: 30_000 }),
-  toolsDnsLeak: () =>
-    get<import('./types').ToolsDnsLeakResult>(`/api/desktop/tools/dnsleak?lang=${geoLang()}`, { timeoutMs: 50_000 }),
+  toolsDnsLeak: (signal?: AbortSignal) =>
+    get<import('./types').ToolsDnsLeakResult>(`/api/desktop/tools/dnsleak?lang=${geoLang()}`, { timeoutMs: 50_000, signal }),
   toolsSpeedOptions: () =>
     get<import('./types').ToolsSpeedTestOptions>('/api/desktop/tools/speedtest/options', { timeoutMs: 15_000 }),
   toolsSpeedServers: (mode: import('./types').ToolsSpeedTestMode, force = false) =>

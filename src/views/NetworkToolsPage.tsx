@@ -15,6 +15,7 @@ import '../styles/pages-tools.css'
 import '../styles/tools-tech.css'
 import '../styles/tools-tech-guide.css'
 import '../styles/i18n-tools-guide.css'
+import '../styles/tools-business.css'
 
 type ToolsTabId =
   | 'guide'
@@ -174,7 +175,7 @@ function GuideTab({
               <Icon name="route" size={13} /> {t('经当前节点探测')}
             </span>
             <span>
-              <Icon name="shield-check" size={13} /> {t('数据只留在本机')}
+              <Icon name="shield-check" size={13} /> {t('加密工具本机处理')}
             </span>
           </div>
           <div className="pb-tools-guide-hero-actions pb-tools-stage-actions">
@@ -412,14 +413,14 @@ type MetaState = 'loading' | 'ready' | 'fallback'
 let toolsMeta: { value: ToolsMeta; until: number } | undefined
 export function NetworkToolsPage() {
   const { t } = useI18n('tools-guide')
-  const { isConnected, currentNodeName, status } = usePbox()
+  const { isConnected, currentNodeName, currentNode, status } = usePbox()
   const [tab, setTab] = useState<ToolsTabId>('guide')
   const [visited, setVisited] = useState(() => new Set<ToolsTabId>(['guide']))
   const [meta, setMeta] = useState<ToolsMeta>(FALLBACK_META)
   const [metaState, setMetaState] = useState<MetaState>('loading')
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
 
-  const nodeLabel = (currentNodeName || status?.selectedNode || '').trim()
+  const nodeLabel = currentNode?.displayName ?? (currentNodeName || status?.selectedNode || '')
 
   const loadMeta = useCallback(async () => {
     if (toolsMeta && performance.now() < toolsMeta.until) {
@@ -493,7 +494,7 @@ export function NetworkToolsPage() {
         icon="radar"
         title={t('网络工具')}
         description={t(
-          '本机网络诊断、IP 归属、Ping、端口扫描、站点连通、DNS 泄漏、网络测速、证书检测与加密工具。所有输入与结果只保存在这台电脑上。',
+          '网络诊断会访问目标地址或检测服务。加密工具仅在本机处理输入内容。',
         )}
         actions={
           <div
@@ -581,7 +582,13 @@ export function NetworkToolsPage() {
             {item.id === 'ping' && <PingTab meta={meta} />}
             {item.id === 'portscan' && <PortScanTab meta={meta} />}
             {item.id === 'sitecheck' && <SiteCheckTab meta={meta} metaLoading={metaLoading} />}
-            {item.id === 'dnsleak' && <DnsLeakTab connected={isConnected} />}
+            {item.id === 'dnsleak' && (
+              <DnsLeakTab
+                key={JSON.stringify([isConnected, status?.transition, status?.startTime, status?.mode, status?.mixedPort, currentNodeName, status?.egress])}
+                connected={isConnected && !status?.transition}
+                direct={status?.mode === 'direct'}
+              />
+            )}
             {item.id === 'speedtest' && <SpeedTestTab meta={meta} isConnected={isConnected} />}
             {item.id === 'crypto' && <CryptoTab />}
             {item.id === 'cert' && <CertTab />}

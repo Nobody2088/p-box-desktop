@@ -31,8 +31,8 @@ export default function HealthPanel(){
   finally{if(id===seq.current)busy(false)}
  }
  useEffect(()=>{void send();return ()=>{seq.current++}},[])
- const names=new Map(nodes.map(n=>[n.id,n.name]))
- const candidates=nodes.filter(n=>n.enabled!==false&&n.name.toLowerCase().includes(word.trim().toLowerCase()))
+ const names=new Map(nodes.map(n=>[n.id,n.displayName??n.name]))
+ const candidates=nodes.filter(n=>n.enabled!==false&&(n.displayName??n.name).toLowerCase().includes(word.trim().toLowerCase()))
  return <div style={{fontSize:13,lineHeight:1.75,paddingTop:12}}>
   <div className="pb-settings-actions"><strong style={{marginRight:'auto'}}>{t('本机记录')}</strong>
    <button className="pb-btn pb-btn-ghost" disabled={pending} onClick={()=>send()}>{t('刷新记录')}</button>
@@ -60,7 +60,7 @@ export default function HealthPanel(){
     <input type="search" className="pb-input" aria-label={t('搜索 Cloudflare 节点')} placeholder={t('按节点名筛选')} value={word} onChange={e=>search(e.target.value)}/>
     <div style={{maxHeight:170,overflow:'auto'}}>
      <VisibleRows items={candidates} height={34}>{n=><label style={{display:'block',paddingBlock:4}} key={n.id}>
-       <input type="checkbox" checked={draft.cfIds.includes(n.id)} disabled={pending} onChange={e=>set({...draft,cfIds:e.target.checked?[...draft.cfIds,n.id]:draft.cfIds.filter(id=>id!==n.id)})}/> {n.name}
+       <input type="checkbox" checked={draft.cfIds.includes(n.id)} disabled={pending} onChange={e=>set({...draft,cfIds:e.target.checked?[...draft.cfIds,n.id]:draft.cfIds.filter(id=>id!==n.id)})}/> {n.displayName??n.name}
      </label>}</VisibleRows>
     </div>
     <button className="pb-btn pb-btn-ghost" disabled={pending} onClick={()=>set({...draft,cfIds:[]})}>{t('清除已选 {n} 项',{n:draft.cfIds.length})}</button>

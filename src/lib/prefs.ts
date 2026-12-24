@@ -33,6 +33,7 @@ export function defaultPrefs(): PboxPreferences {
     tun: false,
     favorites: [],
     onboarded: false,
+    delayTestUrlVersion: 2,
     delayTestUrl: 'https://www.google.com/generate_204',
     lastNode: undefined,
   }
@@ -58,7 +59,9 @@ function sanitize(raw: unknown, base: PboxPreferences): PboxPreferences {
     tun: typeof r.tun === 'boolean' ? r.tun : base.tun,
     favorites: Array.isArray(r.favorites) ? r.favorites.filter((x): x is string => typeof x === 'string') : base.favorites,
     onboarded: typeof r.onboarded === 'boolean' ? r.onboarded : base.onboarded,
-    delayTestUrl: typeof r.delayTestUrl === 'string' && /^https?:\/\//i.test(r.delayTestUrl) ? r.delayTestUrl : base.delayTestUrl,
+    delayTestUrl: r.delayTestUrlVersion !== 2 && r.delayTestUrl === 'https://www.gstatic.com/generate_204'
+      ? base.delayTestUrl
+      : typeof r.delayTestUrl === 'string' && /^https?:\/\//i.test(r.delayTestUrl) ? r.delayTestUrl : base.delayTestUrl,
     lastNode: typeof r.lastNode === 'string' && r.lastNode ? r.lastNode : undefined,
   }
 }

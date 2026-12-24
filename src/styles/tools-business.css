@@ -1,0 +1,145 @@
+/* 商务白 · 网络工具。测速独立维护仪表，其余页签使用共享舞台。 */
+body.a .pb-tools-page :is(.pb-tools-stage, .pb-speed-hero) {
+  --stage-ink: var(--ink);
+  --stage-muted: #465f82;
+  --stage-faint: #536b8c;
+  --stage-line: #d5e3f6;
+  --stage-surface: #ffffffc9;
+  --stage-surface-2: #fff;
+  --stage-dl: var(--main);
+  --stage-dl-2: #287bcc;
+  --stage-ul: #644bc4;
+  --stage-ul-2: #8958c8;
+  --stage-green: #06775d;
+  --stage-green-2: #099783;
+  --stage-amber: #935509;
+  --stage-amber-2: #bf710b;
+  --stage-red: #b42c49;
+  --stage-red-2: #d34b4e;
+  --stage-glow-1: #a9ceff;
+  --stage-glow-2: #daebff;
+  --stage-bg: linear-gradient(115deg, #fff 5%, #f6faff 51%, #eaf3ff);
+  --stage-shadow: 0 8px 24px -12px #234f9c26, 0 2px 5px #17377405;
+  border-color: var(--stage-line);
+}
+body.a .pb-tools-page :is(.pb-tools-stage-glow, .pb-speed-hero-glow) { opacity: .24; }
+body.a .pb-tools-page :is(.pb-tools-stage-orbit, .pb-speed-hero-orbit) { border-color: #507bd018; }
+body.a .pb-tools-page :is(.pb-tools-stage-mark, .pb-speed-hero-mark) {
+  color: var(--main);
+  background: #e9f1ff;
+  border-color: #d4e4ff;
+  box-shadow: inset 0 1px #fff;
+}
+body.a .pb-tools-page :is(.pb-tools-guide-pills > span, .pb-tools-stage-tag, .pb-tools-stage-metric,
+  .pb-tools-stage-pill.is-quiet, .pb-speed-step:not(.is-active)) {
+  background: var(--stage-surface);
+  border-color: var(--stage-line);
+}
+body.a .pb-tools-page :is(.pb-tools-stage-bar, .pb-speed-step-bar, .pb-speed-overall-bar) { background: #dce7f6; }
+body.a .pb-tools-page .pb-tools-stage-readout > b {
+  background: none;
+  color: var(--stage-ink);
+  -webkit-text-fill-color: currentColor;
+}
+body.a .pb-tools-page :is(.pb-tools-stage .pb-btn-primary, .pb-speed-actions .pb-speed-start) {
+  background: linear-gradient(135deg, var(--main), #2256ce);
+  border-color: #245ada;
+  color: #fff;
+  box-shadow: 0 5px 12px -4px #215ad658;
+}
+body.a .pb-tools-page :is(.pb-tools-stage .pb-btn-primary, .pb-speed-actions .pb-speed-start):hover:not(:disabled) {
+  background: #1c4fc8;
+  box-shadow: 0 6px 14px -4px #215ad670;
+}
+body.a .pb-tools-page :is(.pb-tools-stage .pb-btn-ghost, .pb-speed-reset, .pb-speed-stop:disabled) {
+  color: var(--stage-ink);
+  background: var(--stage-surface);
+  border-color: #cddcf1;
+  box-shadow: 0 2px 4px #17377408;
+}
+body.a .pb-tools-page :is(.pb-tools-stage .pb-btn-ghost, .pb-speed-reset):hover:not(:disabled) {
+  background: var(--hover);
+  border-color: #abc8f5;
+}
+
+/* 雷达保留蓝色扫描线，绿与琥珀仅表达连接状态。 */
+body.a .pb-tools-page .pb-tools-guide-hero {
+  --tt-accent: var(--main);
+  --tt-accent-2: var(--stage-dl-2);
+}
+body.a .pb-tools-tab-guide .pb-tools-stage.is-display .pb-tools-stage-copy h2 em { text-shadow: none; }
+body.a .pb-tools-page .pb-tools-guide-conn.is-off {
+  border-color: #d1e1f6;
+  background: #edf5ff;
+}
+body.a .pb-tools-page .pb-tools-guide-conn.is-on .pb-tools-guide-conn-dot { --tt-accent: var(--stage-green); }
+body.a .pb-tools-page .pb-tools-guide-conn.is-off .pb-tools-guide-conn-dot { --tt-accent: var(--stage-amber); }
+body.a .pb-tools-page .pb-tools-guide-radar {
+  background: radial-gradient(ellipse at center, #dcecff, #f6fbff 79%);
+  border-color: #c9def9;
+  box-shadow: inset 0 1px #fff, 0 8px 24px -16px #2a62bf42;
+}
+body.a .pb-tools-page .pb-tools-guide-radar::after { background: none; }
+body.a .pb-tools-page .pb-tools-guide-radar-grid {
+  background-image: linear-gradient(to right, #346bd412 1px, transparent 1px),
+    linear-gradient(to bottom, #346bd412 1px, transparent 1px);
+}
+body.a .pb-tools-page .pb-tools-radar-core {
+  background: #fff;
+  border-color: #8eb7f5;
+  box-shadow: 0 0 0 8px #2864e610, 0 5px 18px #2459bc26;
+}
+body.a .pb-tools-page .pb-tools-radar-tag {
+  border-color: #c9dcf5;
+  background: #fffffff0;
+}
+body.a .pb-tools-tab-guide .pb-tools-guide-radar[data-on='false'] .pb-tools-radar-tag.is-proxy {
+  opacity: 1;
+  color: var(--stage-faint);
+  --tt-accent: #718aaf;
+}
+body.a .pb-tools-page .pb-tools-guide-hero-copy > p { color: var(--stage-muted); }
+body.a .pb-tools-page .pb-tools-guide-hero.is-online .pb-tools-guide-radar-state { --tt-accent: var(--stage-green); }
+
+/* 内嵌仪表、图例和刻度。 */
+body.a .pb-tools-page :is(.pb-ip-globe, .pb-ping-scope, .pb-port-radar, .pb-dns-instrument,
+  .pb-cert-instrument, .pb-crypto-instrument) {
+  background: linear-gradient(145deg, #ffffffed, #f4f9ffee);
+  border-color: #cddff6;
+  box-shadow: 0 6px 18px -10px #2157ab30, inset 0 1px #fff;
+}
+body.a .pb-tools-page :is(.pb-crypto-hex, .pb-sc-progress, .pb-cert-ring-shield, .pb-ip-globe-tag, .pb-sc-legend-item,
+  .pb-speed-metric:not(.is-active), .pb-speed-state-note:not(.is-cancelled)) {
+  border-color: var(--stage-line);
+  background: var(--stage-surface);
+  box-shadow: 0 2px 4px #2459bc08;
+}
+body.a .pb-tools-page .pb-crypto-hex-off { opacity: 1; }
+body.a .pb-tools-page :is(.pb-crypto-hex-byte.is-hot, .pb-tools-stage-readout > b) { text-shadow: none; }
+body.a .pb-tools-page :is(.pb-crypto-stage-pipe-link, .pb-dns-ghost-line) { background: #d7e4f8; }
+body.a .pb-tools-page :is(.pb-wave-grid, .pb-ip-orbit-ring, .pb-ip-fixed-ring, .pb-sc-orbit-ring, .pb-sc-orbit-frame,
+  .pb-speed-gauge-hub, .pb-speed-gauge-track, .pb-cert-ring-track, .pb-sc-orbit-rate-track) { stroke: #ccddf5; }
+body.a .pb-tools-page :is(.pb-ip-cross path, .pb-ip-gridline, .pb-speed-gauge-minor, .pb-cert-ring-ticks,
+  .pb-wave-grid.is-base, .pb-wave-baseline:not(.is-running), .pb-sc-orbit-ticks line) { stroke: #8babdc; }
+body.a .pb-tools-page .pb-port-radar-ring { border-color: #acc9ef; }
+body.a .pb-tools-page .pb-port-radar-axis { background: #b9d2f1; }
+body.a .pb-tools-page .pb-port-radar-scope::before { box-shadow: inset 0 0 16px #376aca18; }
+body.a .pb-tools-page .pb-speed-gauge-ticklabel { fill: var(--stage-muted); }
+body.a .pb-tools-page .pb-speed-gauge-aura { opacity: .35; }
+body.a .pb-tools-page .pb-sc-orbit-core {
+  color: #fff;
+  background: linear-gradient(135deg, var(--main), #1c4fc8);
+  box-shadow: 0 5px 18px #2359bf38, inset 0 1px #ffffff38;
+}
+body.a .pb-tools-page .pb-sc-orbit-core:focus-visible { outline-color: var(--main); }
+body.a .pb-tools-page .pb-sc-orbit-core .pb-tools-spinner { border-color: #ffffff59; border-top-color: #fff; }
+body.a .pb-tools-page .pb-speed-hero .pb-tools-alert {
+  color: var(--stage-red);
+  border-color: #f5c6d1;
+  background: #fff4f6;
+}
+body.a .pb-tools-page .pb-speed-hero :is(.pb-tools-alert-hint, .pb-tools-inline-btn) {
+  color: #93243c;
+  opacity: 1;
+}
+body.a .pb-tools-page .pb-speed-hero .pb-tools-inline-btn { border-color: #e5b5c0; background: #fff; }

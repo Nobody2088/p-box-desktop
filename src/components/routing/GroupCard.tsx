@@ -37,6 +37,7 @@ interface GroupCardProps {
 
 interface NodeChip {
   name: string
+  label: string
   missing: boolean
   disabled: boolean
 }
@@ -81,7 +82,7 @@ export function GroupCard({
     () =>
       names.map((name) => {
         const node = nodeMap.get(name)
-        return { name, missing: !node, disabled: !!node && node.enabled === false }
+        return { name, label: node?.displayName ?? name, missing: !node, disabled: !!node && node.enabled === false }
       }),
     [names, nodeMap],
   )
@@ -262,11 +263,11 @@ export function GroupCard({
                           ? t('节点不存在（可能已被删除）')
                           : c.disabled
                             ? t('节点已停用')
-                            : t(c.name)
+                            : c.label
                       }
                     >
                       <Icon name="server" size={12} />
-                      <span className="pb-rg-nodechip-name">{t(c.name)}</span>
+                      <span className="pb-rg-nodechip-name">{c.label}</span>
                       {c.missing && <em>{t('节点不存在')}</em>}
                       {c.disabled && <em>{t('已停用')}</em>}
                     </span>
@@ -288,17 +289,17 @@ export function GroupCard({
                           ? t('节点不存在（可能已被删除）')
                           : c.disabled
                             ? t('节点已停用')
-                            : t(c.name)
+                            : c.label
                       }
                     >
                       <Icon name="server" size={12} />
-                      <span className="pb-rg-nodechip-name">{t(c.name)}</span>
+                      <span className="pb-rg-nodechip-name">{c.label}</span>
                       {c.missing && <em>{t('节点不存在')}</em>}
                       {c.disabled && <em>{t('已停用')}</em>}
                     </span>
                   ))}
                   {chips.length > 3 && (
-                    <span className="pb-rg-nodechip pb-rg-nodechip-more" title={chips.slice(3).map((c) => c.name).join('、')}>
+                    <span className="pb-rg-nodechip pb-rg-nodechip-more" title={chips.slice(3).map((c) => c.label).join('、')}>
                       +{chips.length - 3}
                     </span>
                   )}

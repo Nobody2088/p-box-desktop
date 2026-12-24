@@ -61,6 +61,10 @@ function dnsList(list: string, tr: (value: string) => string): string {
 
 const RULES: Rule[] = [
   {
+    re: /^([A-Z0-9]+) 节点未通过核心校验$/,
+    en: m => `The core rejected the ${m[1]} configuration.`,
+  },
+  {
     re: /^Error invoking remote method ['"]pbox:[a-z-]+['"]: (?:Error: )?(.+)$/s,
     en: (m, tr) => tr(m[1]),
   },

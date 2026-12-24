@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '../../art'
 import { useI18n } from '../../i18n'
+import { protocolLabel } from '../../lib/nodeUtils'
 import { ApiError, api } from '../../lib/api'
 import type {
   NodeItem,
@@ -240,7 +241,7 @@ export function GroupEditor({
       .map((n, idx) => ({ n, idx }))
       .filter(({ n }) => {
         if (!q) return true
-        return `${n.name} ${n.type || ''} ${n.server || ''}`.toLowerCase().includes(q)
+        return `${n.displayName ?? n.name} ${n.type || ''} ${n.server || ''}`.toLowerCase().includes(q)
       })
       .sort((a, b) => {
         const sa = outbounds.includes(a.n.name) ? 0 : 1
@@ -691,6 +692,7 @@ export function GroupEditor({
                       )}
                       {outbounds.map((nodeName) => {
                         const node = nodeMap.get(nodeName)
+                        const displayName = node?.displayName ?? nodeName
                         const missing = !node
                         const disabled = !!node && node.enabled === false
                         return (
@@ -704,18 +706,18 @@ export function GroupEditor({
                                 ? t('节点不存在（可能已被删除）')
                                 : disabled
                                   ? t('节点已停用')
-                                  : t(nodeName)
+                                  : displayName
                             }
                           >
                             <Icon name="server" size={12} />
-                            <span className="pb-rg-selchip-name">{t(nodeName)}</span>
+                            <span className="pb-rg-selchip-name">{displayName}</span>
                             {missing && <em>{t('节点不存在')}</em>}
                             {disabled && <em>{t('已停用')}</em>}
                             <button
                               type="button"
                               className="pb-rg-selchip-x"
-                              aria-label={t('移除节点 {name}', { name: t(nodeName) })}
-                              title={t('移除节点 {name}', { name: t(nodeName) })}
+                              aria-label={t('移除节点 {name}', { name: displayName })}
+                              title={t('移除节点 {name}', { name: displayName })}
                               onClick={() => toggleNode(nodeName)}
                             >
                               <Icon name="x" size={11} />
@@ -793,8 +795,8 @@ export function GroupEditor({
                             aria-pressed={selected}
                             title={
                               selected
-                                ? t('取消选择 {name}', { name: t(node.name) })
-                                : t('选择 {name}', { name: t(node.name) })
+                                ? t('取消选择 {name}', { name: (node.displayName ?? node.name) })
+                                : t('选择 {name}', { name: (node.displayName ?? node.name) })
                             }
                             onClick={() => toggleNode(node.name)}
                           >
@@ -802,9 +804,9 @@ export function GroupEditor({
                               {selected && <Icon name="check" size={11} />}
                             </span>
                             <span className="pb-rg-nodeinfo">
-                              <span className="pb-rg-nodename">{t(node.name)}</span>
+                              <span className="pb-rg-nodename">{node.displayName ?? node.name}</span>
                               <span className="pb-rg-nodemeta">
-                                {(node.type || 'node').toUpperCase()}
+                                {protocolLabel(node)}
                                 {node.server ? ` · ${node.server}${node.serverPort ? `:${node.serverPort}` : ''}` : ''}
                               </span>
                             </span>

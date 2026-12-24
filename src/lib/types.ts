@@ -75,8 +75,9 @@ export interface NodeItem {
   enabled: boolean
   delay: number
   lastTest?: number
-  config?: string
-  shareUrl?: string
+  delayFailure?: 'reality' | 'tls' | 'timeout' | 'connection' | 'config' | 'core'
+  displayName?: string
+  localOverride?: boolean
   protocolNodeName?: string
   nodeGroup?: string
   /** Last measured download throughput in Mbps (temporary speed test). */
@@ -88,8 +89,15 @@ export interface NodeItem {
   urlDelay?: number
 }
 
+export interface NodeSpeedProgress {
+  id: string
+  mbps?: number
+  delay?: number
+}
+
 /** Result of POST /api/desktop/nodes/:id/speedtest (download throughput, Mbps). */
 export interface NodeDownloadSpeedResult {
+  delay: number
   nodeId: string
   nodeName: string
   downloadMbps: number
@@ -350,6 +358,7 @@ export interface PboxPreferences {
   onboarded: boolean
   /** Optional override for latency/health probe URL. */
   delayTestUrl: string
+  delayTestUrlVersion?: 2
   /** Last node chosen in the desktop skin, so it still shows while disconnected. */
   lastNode?: string
 }
@@ -538,6 +547,8 @@ export interface RulesetStatus {
 }
 
 export interface SubscriptionView {
+  autoUpdateHours?: number
+  nextUpdateAt?: string | null
   id: string
   name: string
   url: string
@@ -558,6 +569,7 @@ export interface NodeAddInput {
 }
 
 export interface SubscriptionInput {
+  autoUpdateHours?: number
   name?: string
   url: string
 }
@@ -850,7 +862,8 @@ export interface ToolsDnsLeakResult {
   test_id: string
   client_ip: string
   servers: ToolsDnsLeakServer[]
-  leaked: boolean
+  leaked: boolean | null
+  service_conclusion?: string
   conclusion: string
   details: string
   matched_rule?: string

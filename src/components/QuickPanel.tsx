@@ -1,12 +1,10 @@
 import {VisibleRows, moveOption} from './VisibleRows'
-import {useEffect,useMemo,useRef,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {Icon} from '../art'
 import {RegionFlag} from './RegionFlag'
 import {LanguageToggle} from './LanguageToggle'
 import {useI18n} from '../i18n'
-import {buildNodeLabels, labelForProxyName} from '../lib/regions'
 import {formatCompactSpeed,formatDuration,formatBytes,isDisconnectAction} from '../lib/format'
-import type {NodeItem} from '../lib/types'
 import type {PanelNode,PanelState} from '../lib/quick'
 import '../styles/quick.css'
 import '../styles/i18n-overview.css'
@@ -16,7 +14,6 @@ const links=[
  ['tools','radar','网络工具'],['traffic','activity','流量统计'],['logs','file-text','连接日志'],
  ['rules','route','分流规则'],['advanced','sliders','高级选项'],['settings','settings','偏好设置']
 ]
-const HAN=/[\u3400-\u9fff]/
 function Rate({data,k}:{data:PanelState;k:'up'|'down'}){
  const {t}=useI18n('overview')
  const values=data.live?data.samples.map(p=>p[k]):[]
@@ -59,9 +56,15 @@ export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
  }),[bridge])
  useEffect(()=>{if(!message)return;const timer=setTimeout(()=>notice(''),2400);return ()=>clearTimeout(timer)},[message])
  useEffect(()=>{if(!data){const timer=setTimeout(()=>offline(true),3000);return ()=>clearTimeout(timer)}},[!!data])
+ useEffect(()=>{
+  if(!data?.testing || data.stoppingTests)return
+  const escape=(event:KeyboardEvent)=>{if(event.key==='Escape')void bridge.action('cancelTests').catch(()=>undefined)}
+  window.addEventListener('keydown',escape)
+  return ()=>window.removeEventListener('keydown',escape)
+ },[bridge,data?.testing,data?.stoppingTests])
  const busy=!!(data?.busy||data?.testing||waiting)
  const action=async(name:string,value?:string)=>{
-  const operation=!['open','route','terminal','address'].includes(name)
+  const operation=!['cancelTests','open','route','terminal','address'].includes(name)
   if(operation&&(busy||lock.current))return
   if(operation){lock.current=true;wait(true)}
   try{
@@ -76,24 +79,12 @@ export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
  const progress=data?.transition==='connecting'?t('正在连接'):data?.transition==='disconnecting'?t('正在断开连接'):data?.transition==='restarting'?t('正在重载'):''
  const nodes=data?.nodes||[]
  const selected=nodes.find(n=>n.name===data?.selected)
- // Bridge labels come from the main window; derive labels locally so the
- // quick panel reacts to language switches immediately (and works standalone).
- const localLabels=useMemo(()=>{
-  const out:Record<string,string>={}
-  if(lang!=='en')return out
-  const nodesNow=data?.nodes||[]
-  const built=buildNodeLabels(nodesNow.map(n=>({id:n.id,name:n.name} as NodeItem)),'en')
-  for(const n of nodesNow){
-   out[n.id]=n.label&&!HAN.test(n.label)?n.label:built[n.id]?.label||labelForProxyName(n.name,'en').label
-  }
-  return out
- },[data?.nodes,lang])
- const labelOf=(n:PanelNode)=>localLabels[n.id]||n.label||n.name
- const selectedLabel=selected?labelOf(selected):''
- const rows=nodes.filter(n=>(!favorites||n.favorite)&&(labelOf(n)+' '+n.name).toLowerCase().includes(query.trim().toLowerCase()))
- const latency=(n:PanelNode)=><button data-delay={n.pending||n.delay==null?"none":n.delay<=0||n.delay>=250?"slow":n.delay>=120?"mid":"fast"} className="qp-delay" disabled={busy||n.pending} title={t('测试延迟')+' · '+n.name} onClick={()=>action('test',n.id)}>
+ const labelOf=(n:PanelNode)=>n.displayName??n.name
+ const displayTag=(tag:string)=>nodes.find(n=>n.name===tag)?.displayName??tag
+ const rows=nodes.filter(n=>(!favorites||n.favorite)&&(labelOf(n)+' '+n.code+' '+(n.detail||'')).toLowerCase().includes(query.trim().toLowerCase()))
+ const latency=(n:PanelNode)=><button data-delay={n.pending||n.delay==null?"none":n.delay<=0||n.delay>=250?"slow":n.delay>=120?"mid":"fast"} className="qp-delay" disabled={busy||n.pending} title={t('测试延迟')+' · '+labelOf(n)} onClick={()=>action('test',n.id)}>
    <Icon name="signal" size={14}/>{n.pending?t('测速中'):n.delay===undefined?t('测速'):n.delay<=0?t('超时'):n.delay+' ms'}</button>
- const info=(n:PanelNode)=><><RegionFlag code={n.code}/><span className="qp-text"><b title={labelOf(n)}>{labelOf(n)}</b><small title={n.name}>{n.name}</small></span></>
+ const info=(n:PanelNode)=><><RegionFlag code={n.code}/><span className="qp-text"><b title={labelOf(n)}>{labelOf(n)}</b>{n.detail&&<small title={n.detail}>{n.detail}</small>}</span></>
  const power=()=>!on&&!nodes.length?action('route','nodes'):action('power',on?'disconnect':'connect')
  return <div className={'qp'+(data?.still?' still':'')}>
   <header><img src="./logo.svg" alt=""/><div className="qp-brand"><strong>P-BOX</strong><small className={on?'running':''}>
@@ -109,7 +100,7 @@ export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
    {tab===0&&<div className="qp-page qp-overview">
     
     <div className="qp-box qp-node">
-      <button className="qp-lead" onClick={()=>setTab(1)} title={t('切换节点')}>{selected?info(selected):<><Icon name="globe"/>{data.egress?.follow?data.selected:nodes.length?t('选择代理节点'):t('还没有启用的节点')}</>}</button>
+      <button className="qp-lead" onClick={()=>setTab(1)} title={t('切换节点')}>{selected?info(selected):<><Icon name="globe"/>{data.egress?.follow?displayTag(data.selected):nodes.length?t('选择代理节点'):t('还没有启用的节点')}</>}</button>
       {selected&&latency(selected)}
       {button(t('切换节点'),'chevron-right',()=>setTab(1),'plain')}
     </div>
@@ -126,15 +117,15 @@ export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
     </div>
     <div className="qp-pair qp-bottom">
       <button className="qp-quiet" onClick={()=>action('route','tools')}><Icon name="radar" size={17}/>{t('网络诊断')}</button>
-      <button className="qp-cta" disabled={busy} onClick={()=>nodes.length?action('testAll'):action('route','nodes')}><Icon name={nodes.length?'gauge':'circle-plus'} size={17}/>{!nodes.length?t('添加节点'):data.testing?t('测速中…'):t('测试全部延迟')}</button>
+      <button className="qp-cta" disabled={data.testing?data.stoppingTests:busy} onClick={()=>data.testing?action('cancelTests'):nodes.length?action('testAll'):action('route','nodes')}><Icon name={nodes.length?'gauge':'circle-plus'} size={17}/>{data.testing?t('停止测速'):!nodes.length?t('添加节点'):t('测试全部延迟')}</button>
     </div>
    </div>}
    {tab===1&&<div className="qp-page">
      {data.egress&&<div className="qp-route">
-      {choice?<><span><span title={t('手选将绕过主备与默认前置')}><b>{t('手选将绕过主备与默认前置')}</b>{nodes.find(n=>n.id===choice)?.name}</span></span><button onClick={()=>choose('')}>{t('取消')}</button><button disabled={busy} onClick={()=>{void action('select',choice);choose('')}}>{t('确认手选')}</button></>:<>
-       <span title={t('主 {primary} · 备 {backups} · 前置 {fronts}',{primary:data.egress.primary,backups:data.egress.backups.join('、')||t('无'),fronts:data.egress.fronts.join(' → ')||t('无')})}>
-        <b>{data.egress.follow?t('跟随'):t('手选')} · {data.selected}</b>
-        {t('主 {primary}　备 {backups}　前置 {fronts}',{primary:data.egress.primary,backups:data.egress.backups.join('、')||t('无'),fronts:data.egress.fronts.join(' → ')||t('无')})}
+      {choice?<><span><span title={t('手选将绕过主备与默认前置')}><b>{t('手选将绕过主备与默认前置')}</b>{nodes.find(n=>n.id===choice)?.displayName??nodes.find(n=>n.id===choice)?.name}</span></span><button onClick={()=>choose('')}>{t('取消')}</button><button disabled={busy} onClick={()=>{void action('select',choice);choose('')}}>{t('确认手选')}</button></>:<>
+       <span title={t('主 {primary} · 备 {backups} · 前置 {fronts}',{primary:displayTag(data.egress.primary),backups:data.egress.backups.map(displayTag).join('、')||t('无'),fronts:data.egress.fronts.map(displayTag).join(' → ')||t('无')})}>
+        <b>{data.egress.follow?t('跟随'):t('手选')} · {displayTag(data.selected)}</b>
+        {t('主 {primary}　备 {backups}　前置 {fronts}',{primary:displayTag(data.egress.primary),backups:data.egress.backups.map(displayTag).join('、')||t('无'),fronts:data.egress.fronts.map(displayTag).join(' → ')||t('无')})}
        </span>
        <button disabled={busy||(data.egress.follow&&!selected)} onClick={()=>data.egress?.follow?choose(selected?.id||''):action('follow')}>{data.egress.follow?t('固定手选'):t('恢复跟随')}</button>
       </>}
@@ -145,10 +136,10 @@ export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
      </div>
      <div className="qp-rows" role="listbox" aria-label={t('快捷节点列表')} onKeyDown={moveOption}>{rows.length?<VisibleRows items={rows} height={52} batch={8}>{(n,i)=><div role="option" aria-selected={selected===n} aria-posinset={i+1} aria-setsize={rows.length} className={'qp-node'+(selected===n?' active':'')} key={n.id}>
       <button className="qp-lead" aria-pressed={n===selected} disabled={busy} onClick={()=>data.egress?.follow?choose(n.id):action('select',n.id)}>{info(n)}</button>
-      {latency(n)}{button(lang==='zh'?(n.favorite?'取消收藏':'收藏')+n.name:n.favorite?t('取消收藏 {name}',{name:labelOf(n)}):t('收藏 {name}',{name:labelOf(n)}),'star',()=>action('favorite',n.id),n.favorite?'fav plain':'plain',busy)}
+      {latency(n)}{button(lang==='zh'?(n.favorite?'取消收藏':'收藏')+labelOf(n):n.favorite?t('取消收藏 {name}',{name:labelOf(n)}):t('收藏 {name}',{name:labelOf(n)}),'star',()=>action('favorite',n.id),n.favorite?'fav plain':'plain',busy)}
      </div>}</VisibleRows>:<div className="qp-empty">{!nodes.length?t('暂无可用节点，请在主窗口添加'):favorites?t('没有匹配的收藏'):t('找不到相关节点')}</div>}</div>
      <div className="qp-pair qp-bottom"><button className="qp-box" onClick={()=>action('route','nodes')}><Icon name="settings" size={17}/>{t('管理节点')}</button>
-     <button className="qp-cta" disabled={!nodes.length||busy} onClick={()=>action('testAll')}><Icon name="gauge" size={17}/>{data.testing?t('测速中…'):t('全部测速')}</button></div>
+     <button className="qp-cta" disabled={data.testing?data.stoppingTests:!nodes.length||busy} onClick={()=>action(data.testing?'cancelTests':'testAll')}><Icon name="gauge" size={17}/>{data.testing?t('停止测速'):t('测试全部延迟')}</button></div>
    </div>}
    {tab===2&&<div className="qp-page">
      <div className="qp-group"><div className="qp-caption">{t('本机代理')}<span>{on?t('正在运行'):t('未启动')}</span></div>

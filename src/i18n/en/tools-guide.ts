@@ -14,8 +14,8 @@
 const dict: Record<string, string> = {
   /* ───────────── page shell / header ───────────── */
   '网络工具': 'Network Tools',
-  '本机网络诊断、IP 归属、Ping、端口扫描、站点连通、DNS 泄漏、网络测速、证书检测与加密工具。所有输入与结果只保存在这台电脑上。':
-    'Local network diagnostics, IP ownership, Ping, port scanning, site reachability, DNS leaks, speed tests, TLS certificate checks and crypto tools. All input and results stay on this computer.',
+  '网络诊断会访问目标地址或检测服务。加密工具仅在本机处理输入内容。':
+    'Network checks contact the target or a diagnostic service. Crypto tools process input on this device.',
   '连接状态来自本机 P-BOX 核心': 'Connection status comes from the local P-BOX core',
   '本机直连 · 代理功能未启用': 'Local direct · Proxy off',
   '网络工具功能': 'Network tool tabs',
@@ -55,7 +55,7 @@ const dict: Record<string, string> = {
     'Network Tools brings everyday diagnostics into one workbench: check your egress and IP ownership, test latency and ports, inspect site reachability, DNS leaks and TLS certificates, and use local crypto tools that never upload your data.',
   '本机直连探测': 'Local direct probes',
   '经当前节点探测': 'Probes via current node',
-  '数据只留在本机': 'Data stays on this device',
+  '加密工具本机处理': 'Local crypto tools',
   '查询当前出口': 'Check current egress',
   '开始 Ping': 'Start ping',
   '当前已连接{node}：查询当前出口、DNS 泄漏检测与代理测速将经当前 P-BOX 节点。':

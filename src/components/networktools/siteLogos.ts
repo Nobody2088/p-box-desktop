@@ -106,24 +106,17 @@ export function builtinLogoSrc(key: string): string | null {
 /**
  * Resolve a site's `logo` field into an `<img src>`.
  *
- * - `builtin:<key>` → `./site-logos/<key>.png`; an unknown key falls back to
- *   `builtin:<site.id>` (for legacy mocks / newer built-in ids), else `null`.
- * - `data:image/...` → returned verbatim (already validated by the backend).
- * - anything else / missing → `null` (the UI renders a first-letter monogram).
+ * Built-in ids use the official asset, even with older, empty logo metadata.
+ * Custom sites keep their selected brand, uploaded image or monogram.
  */
 export function resolveSiteLogo(
-  site: { logo?: string; name?: string; id?: string } | null | undefined,
+  site: { logo?: string; name?: string; id?: string; custom?: boolean } | null | undefined,
 ): string | null {
-  if (!site || typeof site.logo !== 'string') return null
-  const logo = site.logo.trim()
-  if (!logo) return null
-  if (logo.startsWith('builtin:')) {
-    const key = logo.slice('builtin:'.length).trim()
-    const direct = LOGO_BY_KEY.get(key)
-    if (direct) return direct.src
-    const byId = typeof site.id === 'string' ? LOGO_BY_KEY.get(site.id) : undefined
-    return byId ? byId.src : null
-  }
+  if (!site) return null
+  const logo = typeof site.logo === 'string' ? site.logo.trim() : ''
+  const official = site.id && !site.custom ? builtinLogoSrc(site.id) : null
+  if (official && (site.custom === false || !logo)) return official
+  if (logo.startsWith('builtin:')) return builtinLogoSrc(logo.slice('builtin:'.length).trim()) ?? official
   if (logo.startsWith('data:image/')) return logo
-  return null
+  return official
 }

@@ -1,4 +1,4 @@
-import { Fragment, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Icon } from '../../art'
 import { Badge } from '../Page'
 import { api } from '../../lib/api'
@@ -51,24 +51,32 @@ function BreakableText({ text }: { text: string }) {
   )
 }
 
-export function DnsLeakTab({ connected }: { connected: boolean }) {
+export function DnsLeakTab({ connected, direct = false }: { connected: boolean; direct?: boolean }) {
   const { t } = useI18n('tools-utility')
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<ToolsDnsLeakResult | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
+  const blocked = !connected || direct
+  const guidance = !connected ? t('请先连接节点，再开始 DNS 泄漏检测。') : t('请切换到规则或全局代理模式后再检测。')
   const startTest = async () => {
-    if (loading) return
+    if (blocked || request.current) return
+    const controller = new AbortController()
+    request.current = controller
     setLoading(true)
     setError(null)
     setResult(null)
     try {
-      const data = await api.toolsDnsLeak()
-      setResult(data)
+      const data = await api.toolsDnsLeak(controller.signal)
+      if (!data?.servers?.length || !data.client_ip) throw Error(t('未收到有效的解析器和出口记录，请重新检测。'))
+      if (!controller.signal.aborted) setResult(data)
     } catch (err) {
-      setError(errorText(err, 'DNS 泄漏检测失败，请稍后重试。'))
+      if (!controller.signal.aborted) setError(errorText(err, 'DNS 泄漏检测失败，请稍后重试。'))
     } finally {
-      setLoading(false)
+      request.current = null
+      if (!controller.signal.aborted) setLoading(false)
     }
   }
 
@@ -82,9 +90,9 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
   const verdict = !result ? 'clean' : !leakKnown || inconclusive ? 'unknown' : result.leaked ? 'leaked' : 'clean'
   const verdictTitle =
     verdict === 'leaked'
-      ? t('检测到 DNS 泄漏')
+      ? t('发现直连 DNS')
       : verdict === 'clean'
-        ? t('未检测到 DNS 泄漏')
+        ? t('未发现直连 DNS')
         : t('无法判断 DNS 是否泄漏')
   const verdictIcon = verdict === 'leaked' ? 'shield' : verdict === 'clean' ? 'shield-check' : 'circle-help'
 
@@ -113,9 +121,9 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
       : phase === 'error'
         ? t('检测失败')
         : phase === 'leaked'
-          ? t('检测到泄漏')
+          ? t('有泄漏风险')
           : phase === 'clean'
-            ? t('未发现泄漏')
+            ? t('未发现直连')
             : phase === 'unknown'
               ? t('无法判断')
               : connected
@@ -140,37 +148,13 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
         ? { word: t('检测失败') }
         : phase === 'idle'
           ? { word: t('尚未检测') }
-          : phase === 'leaked'
-            ? {
-                num: String(chinaCount > 0 ? chinaCount : servers.length),
-                unit:
-                  chinaCount > 0
-                    ? t('个中国 DNS', { n: chinaCount })
-                    : t('个泄漏节点', { n: servers.length }),
-              }
-            : phase === 'clean'
-              ? { num: '0', unit: t('个泄漏节点', { n: 0 }) }
-              : { word: t('无法判断') }
+          : { num: String(servers.length), unit: t('解析服务器') }
 
-  const subline =
-    phase === 'running'
-      ? t('正在经当前 P-BOX 核心查询随机测试域，约需 5 秒，请保持节点连接…')
-      : phase === 'error'
-        ? t('本次检测未能完成；请查看下方错误提示后重试。')
-        : phase === 'idle'
-          ? connected
-            ? t('点击「开始检测」，约 5 秒后查看泄漏结论与解析服务器。')
-            : t('连接节点后由核心发起检测；也可以直接检测，由核心返回未连接提示。')
-          : phase === 'leaked'
-            ? t('共 {n} 个解析服务器，其中 {china} 个位于中国；解析请求可能未经过当前代理出口。', {
-                n: servers.length,
-                china: chinaCount,
-              })
-            : phase === 'clean'
-              ? t('共 {n} 个解析服务器均位于境外；未发现中国 DNS，解析路径与当前代理出口一致。', {
-                  n: servers.length,
-                })
-              : t('检测结果不完整或未返回解析服务器，暂时无法判断是否存在 DNS 泄漏。')
+  const subline = blocked ? guidance
+    : phase === 'running' ? t('正在通过核心检测，请保持节点连接…')
+    : phase === 'error' ? t('本次检测未能完成；请查看下方错误提示后重试。')
+    : result ? t(result.conclusion)
+    : t('点击「开始检测」查看实际解析服务器和核心使用的 DNS 上游。')
 
   const stepState = (index: number): 'done' | 'active' | 'idle' => {
     if (index === 0) return connected || result || loading ? 'done' : 'idle'
@@ -204,7 +188,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
         ? chinaCount > 0
           ? t('中国 DNS {n}', { n: chinaCount })
           : servers.length > 0
-            ? t('均为境外 DNS')
+            ? t('未发现中国 DNS')
             : t('未返回节点')
         : loading
           ? t('解析中…')
@@ -220,7 +204,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
         kicker="DNS LEAK SHIELD"
         title={t('DNS 泄漏检测')}
         description={t(
-          '通过运行中的 P-BOX 核心查询随机 bash.ws 测试域名，再读取解析结果，确认解析请求是否经当前代理出口发出。',
+          '通过当前核心查询 bash.ws 测试域名，结合核心 DNS 路由和解析器记录评估泄漏风险。',
         )}
         tone={stageTone}
         className={cn('pb-dns-stage', `is-${phase}`)}
@@ -230,7 +214,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
               {connected ? t('已连接节点') : t('尚未连接节点')}
             </Badge>
             <Badge tone="neutral" dot>
-              {t('约 5 秒 · 经当前核心')}
+              {t('经当前核心')}
             </Badge>
           </>
         }
@@ -264,7 +248,8 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
               id="pb-tools-dnsleak-start"
               type="button"
               className="pb-btn pb-btn-primary pb-tools-btn"
-              disabled={loading}
+              disabled={loading || blocked}
+              title={blocked ? guidance : undefined}
               aria-busy={loading}
               onClick={() => void startTest()}
             >
@@ -272,7 +257,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
               {loading ? t('检测中…') : t('开始检测')}
             </button>
             <span className="pb-dns-hero-hint">
-              {t('检测过程中请保持节点连接；结果只保存在当前页面，不会上传。')}
+              {t('检测过程中请保持当前节点连接。')}
             </span>
           </div>
           {loading && (
@@ -334,7 +319,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
                     <span className="pb-dns-resolver-geo">
                       {[server.country, server.isp].filter(Boolean).join(' · ') || t('未知归属')}
                     </span>
-                    <em>{server.is_china ? t('中国 DNS') : t('境外 DNS')}</em>
+                    <em>{server.is_china ? t('中国 DNS') : server.country ? t('境外 DNS') : t('未知归属')}</em>
                   </li>
                 ))}
                 {servers.length > 3 && (
@@ -387,7 +372,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
             </strong>
             <span>
               {result
-                ? t('中国 DNS {china} · 境外 {overseas}', {
+                ? t('中国 DNS {china} · 其他 {overseas}', {
                     china: chinaCount,
                     overseas: servers.length - chinaCount,
                   })
@@ -432,7 +417,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
             <p>{t('先确认节点连接，再由核心发出随机域名查询，最后读取解析服务器与命中规则。')}</p>
           </div>
           <span className="pb-dns-flow-meta">
-            <Icon name="clock-3" size={12} /> {t('约 5 秒')}
+            <Icon name="clock-3" size={12} /> {t('最多约 45 秒')}
           </span>
         </div>
 
@@ -457,18 +442,10 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
           })}
         </ol>
 
-        {!connected ? (
-          <ToolsNote tone="warn" icon="circle-alert">
-            {t(
-              '当前尚未连接节点：DNS 泄漏检测需要 P-BOX 核心正在运行。你可以先连接节点，也可以直接点击「开始检测」，由本机引擎返回明确的错误提示。',
-            )}
-          </ToolsNote>
+        {blocked ? (
+          <ToolsNote tone="warn" icon="circle-alert">{guidance}</ToolsNote>
         ) : (
-          <ToolsNote icon="info">
-            {t(
-              '当前已连接节点，检测将经当前 P-BOX 核心发起。核心会查询随机 bash.ws 测试域名并等待约 2 秒，整个过程约需 5 秒。',
-            )}
-          </ToolsNote>
+          <ToolsNote icon="info">{t('测试通过核心查询 8 个域名，bash.ws 会看到出口与解析器 IP。')}</ToolsNote>
         )}
       </section>
 
@@ -478,7 +455,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
           hint={
             !connected
               ? t('请先连接节点，确保 P-BOX 核心 DNS 正在运行，然后再试一次。')
-              : t('请确认 P-BOX 核心运行正常且当前节点可用；检测约需 5 秒，可稍后重试。')
+              : t('请确认核心和节点可用，稍后重试。')
           }
         />
       )}
@@ -490,7 +467,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
               <ToolsSpinner />
             </span>
             <div>
-              <strong>{t('检测中… 约需 5 秒')}</strong>
+              <strong>{t('正在读取解析记录…')}</strong>
               <small>{t('正在通过本机核心查询 bash.ws 测试域名并读取解析结果，请稍候。')}</small>
             </div>
           </div>
@@ -510,7 +487,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
         <ToolsIdle
           icon="shield-check"
           title={t('尚未进行 DNS 泄漏检测')}
-          text={t('连接节点后点击「开始检测」，约 5 秒即可查看结论与解析服务器列表。')}
+          text={blocked ? guidance : t('点击「开始检测」查看实际解析服务器和核心使用的 DNS 上游。')}
           className="pb-dns-idle"
         />
       )}
@@ -519,7 +496,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
         <section
           id="pb-tools-dnsleak-result"
           className="pb-card pb-tools-tech-panel pb-tools-result pb-tools-dnsleak-result"
-          data-leak={result.leaked ? 'true' : 'false'}
+          data-leak={verdict === 'unknown' ? 'unknown' : String(result.leaked)}
           data-dnsleak-result="done"
           aria-live="polite"
         >
@@ -538,6 +515,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
           </div>
 
           {result.details && <p className="pb-tools-leak-details">{t(result.details)}</p>}
+          {result.service_conclusion && <p className="pb-tools-leak-details">bash.ws · {result.service_conclusion}</p>}
 
           <div className="pb-dns-result-tiles is-quad">
             <div className="pb-dns-tile">
@@ -545,7 +523,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
                 <Icon name="laptop" size={11} /> {t('客户端出口 IP')}
               </small>
               <code title={result.client_ip || undefined}>{result.client_ip || '—'}</code>
-              <span>{t('经当前代理出口访问 bash.ws')}</span>
+              <span>{t('bash.ws 观察到的出口')}</span>
             </div>
             <div className="pb-dns-tile">
               <small>
@@ -556,7 +534,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
                 <em> {t('个', { n: servers.length })}</em>
               </code>
               <span>
-                {t('中国 DNS {china} 个 · 境外 {overseas} 个', {
+                {t('中国 DNS {china} 个 · 其他 {overseas} 个', {
                   china: chinaCount,
                   overseas: servers.length - chinaCount,
                 })}
@@ -630,14 +608,14 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
               </span>
               <h4>{t('解析服务器')}</h4>
               <p>
-                {t('共 {n} 个 · 中国 DNS {china} 个 · 境外 DNS {overseas} 个', {
+                {t('共 {n} 个 · 中国 DNS {china} 个 · 其他 DNS {overseas} 个', {
                   n: servers.length,
                   china: chinaCount,
                   overseas: servers.length - chinaCount,
                 })}
               </p>
             </div>
-            <span className={cn('pb-dns-list-badge', chinaCount > 0 ? 'is-china' : 'is-ok')}>
+            <span className={cn('pb-dns-list-badge', chinaCount > 0 ? 'is-china' : verdict === 'clean' && 'is-ok')}>
               <i aria-hidden="true" />
               {chinaCount > 0
                 ? t('发现 {n} 个中国 DNS', { n: chinaCount })
@@ -677,7 +655,7 @@ export function DnsLeakTab({ connected }: { connected: boolean }) {
                     </small>
                   </span>
                   <Badge tone={server.is_china ? 'warn' : 'neutral'} dot>
-                    {server.is_china ? t('中国 DNS') : t('境外 DNS')}
+                    {server.is_china ? t('中国 DNS') : server.country ? t('境外 DNS') : t('未知归属')}
                   </Badge>
                 </li>
               ))}

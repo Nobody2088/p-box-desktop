@@ -1,0 +1,73 @@
+body.a .help-modal { --muted: #465f82; }
+.help-modal .modal-body { padding-top: 0; }
+.help-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  padding: 4px 0 12px;
+}
+body.b .help-toolbar { background: #171e36; }
+.help-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  background: var(--track);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0 11px;
+  height: 38px;
+}
+.help-search:focus-within { border-color: var(--main); }
+.help-search input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  padding: 0;
+  outline: none;
+  font: inherit;
+  font-size: 12px;
+}
+.help-search input::placeholder { color: var(--muted); }
+.help-search button { display: grid; place-items: center; width: 26px; height: 26px; }
+.help-sections { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+.help-sections button, .help-search button {
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  border-radius: 9px;
+}
+.help-sections button { flex: auto; padding: 7px 8px; font-size: 12px; font-weight: 600; }
+.help-sections button:hover, .help-search button:hover { background: var(--track); color: var(--ink); }
+.help-sections button[aria-pressed=true], .help-modal .help-steps {
+  background: color-mix(in srgb, var(--main) 9%, var(--panel));
+  color: var(--main);
+}
+.help-modal .help-steps { border-color: color-mix(in srgb, var(--main) 28%, var(--line)); }
+.help-modal .help-card { min-width: 0; overflow-wrap: anywhere; }
+.help-modal .help-card h4 { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; color: var(--ink); }
+.help-modal .help-icon { flex: none; margin: 0; }
+.help-modal .help-card p, .help-steps li { font-size: 12px; line-height: 1.65; }
+.help-modal .help-card p + p { margin-top: 6px; }
+.help-steps ol { padding-left: 21px; margin: 0; color: var(--ink); }
+.help-steps li { padding-left: 4px; }
+.help-steps li + li { margin-top: 5px; }
+.help-steps li::marker { color: var(--main); font-weight: 700; }
+.help-result-count:not(:empty) { margin-bottom: 10px; color: var(--muted); font-size: 12px; }
+.help-modal .help-shortcut-grid { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
+.help-shortcut-grid > div { display: flex; gap: 8px; align-items: center; }
+.help-shortcut-grid > div > span { display: flex; gap: 4px; min-width: 56px; }
+@media (max-width: 660px) {
+  .help-modal .help-grid { grid-template-columns: minmax(0, 1fr); }
+  .help-modal .modal-body { padding-inline: 14px; }
+  .help-modal .modal-head, .help-modal .modal-foot { padding: 12px 14px; }
+  .help-modal .help-sections button { font-size: 11.5px; padding: 6px; }
+  .help-modal .help-about { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-height: 520px) {
+  .help-toolbar { position: static; }
+}

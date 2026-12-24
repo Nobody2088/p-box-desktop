@@ -164,53 +164,21 @@ async function startTcpOnCommonPort(t) {
 
 async function startLeakMock(t, options = {}) {
   const runId = options.runId || '1f29ac89a363ec7c'
-  const state = { runId, startCalls: [], resultCalls: [] }
+  const state = { requests: [], results: 0 }
   const mock = await startHttp(t, (req, res) => {
-    let raw = ''
-    req.on('data', (chunk) => {
-      raw += chunk
-    })
-    req.on('end', () => {
-      res.setHeader('content-type', 'application/json')
-      if (req.method === 'POST' && req.url === '/dnsleak') {
-        state.startCalls.push({ headers: req.headers, body: raw })
-        if (options.startStatus && options.startStatus !== 200) {
-          res.statusCode = options.startStatus
-          res.end(JSON.stringify({ error: options.startError || 'start failed' }))
-          return
-        }
-        if (options.startError) {
-          res.end(JSON.stringify({ error: options.startError }))
-          return
-        }
-        const payload = {
-          kind: 'test',
-          run_id: runId,
-          cmd: 'dnsleaktest',
-          url: `/dnsleak/test/${runId}`,
-          title: 'DNS leak test - bash.ws',
-        }
-        if (options.startUrl) payload.url = options.startUrl
-        res.end(JSON.stringify(payload))
-        return
-      }
-      if (req.method === 'GET' && req.url === `/dnsleak/test/${runId}?json`) {
-        state.resultCalls.push({ headers: req.headers })
-        if (options.resultStatus && options.resultStatus !== 200) {
-          res.statusCode = options.resultStatus
-          res.end(JSON.stringify({ error: options.resultError || 'result failed' }))
-          return
-        }
-        if (options.resultError) {
-          res.end(JSON.stringify({ error: options.resultError }))
-          return
-        }
-        res.end(JSON.stringify(options.response !== undefined ? options.response : []))
-        return
-      }
-      res.statusCode = 404
-      res.end(JSON.stringify({ error: `unexpected request ${req.method} ${req.url}` }))
-    })
+    state.requests.push(req.method + ' ' + req.url)
+    if (req.url === '/id') {
+      res.statusCode = options.startStatus || 200
+      return res.end(runId)
+    }
+    if (req.url === '/myip/test/' + runId) return res.end('OK')
+    if (req.url === '/dnsleak/test/' + runId + '?json=2') {
+      state.results++
+      res.statusCode = options.resultStatus || 200
+      const value = state.results === 1 && options.first ? options.first : options.response
+      return res.end(typeof value === 'string' ? value : JSON.stringify(value))
+    }
+    res.writeHead(404).end()
   })
   return { ...mock, state, runId }
 }
@@ -940,195 +908,119 @@ test('myIp maps ip-api data through a local HTTP proxy', async (t) => {
 // 6. DNS 泄漏检测
 // ---------------------------------------------------------------------------
 
-test('dnsLeak runs the bash.ws 3-step flow, detects Chinese resolvers and remembers query metadata', async (t) => {
-  const mock = await startLeakMock(t, {
-    runId: '1f29ac89a363ec7c',
-    response: [
-      { ip: '198.51.100.7', type: 'ip' },
-      { ip: '202.96.128.86', country: 'cn', country_name: 'China', asn: 'AS4134', org: 'China Telecom', type: 'dns' },
-      { ip: '202.96.134.133', country: '', country_name: '', asn: 'AS9808', org: 'China Mobile', type: 'dns' },
-      { ip: '8.8.8.8', country: 'us', country_name: 'United States', asn: 'AS15169', org: 'Google LLC', type: 'dns' },
-      { ip: 'DNS may be leaking.', country: '', country_name: '', asn: '', org: '', type: 'conclusion' },
-    ],
-  })
-  const queries = []
-  const sleeps = []
-  const tools = new NetworkTools({
-    leakBase: mock.base,
-    sleep: async (ms) => sleeps.push(ms),
-    now: () => new Date(FIXED_MS),
-  })
+const leakClient = { type: 'ip', ip: '203.0.113.22' }
+const leakResolver = { type: 'dns', ip: '8.8.8.8', country_name: 'United States', asn: 'AS15169' }
+const leakProbe = async () => ({ dnsServer: 'dns-proxy', dnsServerType: 'https', matchedRule: 'test-rule' })
+const leakEmpty = { type: 'error', text: 'No DNS servers found. Try again...' }
 
-  const queryDns = async (domain) => {
-    queries.push(domain)
-    const index = queries.length
-    if (index === 2) return { matchedRule: 'rule-2', dnsServer: '223.5.5.5', dnsServerType: 'udp' }
-    if (index === 3) throw new Error('query failed')
-    if (index === 4) return { matchedRule: 'rule-4', dnsServer: '119.29.29.29', dnsServerType: 'tcp' }
-    return {}
-  }
-
-  const result = await tools.dnsLeak({ queryDns })
-
-  // 第一步：POST /dnsleak，表单体与 XHR 头必须符合 bash.ws 现行接口
-  assert.equal(mock.state.startCalls.length, 1)
-  const startCall = mock.state.startCalls[0]
-  assert.equal(startCall.headers['x-requested-with'], 'XMLHttpRequest')
-  assert.ok(startCall.headers['content-type'].startsWith('application/x-www-form-urlencoded'))
-  assert.equal(startCall.body, 'ajax=1&start=1&url=%2Fdnsleak')
-
-  // 第二步：8 个随机十位数字 + run_id 的查询域名，严格顺序执行
-  assert.equal(queries.length, 8)
-  const suffix = `.${mock.runId}.bash.ws`
-  for (const domain of queries) {
-    assert.ok(domain.endsWith(suffix), `域名应以 run_id 结尾: ${domain}`)
-    assert.match(domain.slice(0, -suffix.length), /^\d{10}$/)
-  }
-  assert.equal(new Set(queries.map((domain) => domain.split('.')[0])).size, 8, '8 个随机标签应互不相同')
-
-  assert.deepEqual(sleeps, [2000])
-
-  // 第四步：GET /dnsleak/test/<run_id>?json，带 XHR 头
-  assert.equal(mock.state.resultCalls.length, 1)
-  assert.equal(mock.state.resultCalls[0].headers['x-requested-with'], 'XMLHttpRequest')
-
+test('dnsLeak uses bash.ws v2, probes eight names in parallel, retries delayed telemetry and keeps real metadata', async t => {
+  const mock = await startLeakMock(t, { first: [leakClient, leakEmpty], response: [
+    leakClient, { ip: '203.0.113.99' }, leakResolver, leakResolver, { type: 'dns', ip: 'invalid' },
+    { type: 'dns', ip: '2606:4700:4700::1111', country: 'US', org: 'Cloudflare' },
+  ] })
+  const delays = [], queries = []
+  const tools = new NetworkTools({ leakBase: mock.base, sleep: async ms => delays.push(ms), now: () => new Date(FIXED_MS) })
+  let peak = 0, active = 0
+  const result = await tools.dnsLeak({ queryDns: async name => {
+    queries.push(name)
+    peak = Math.max(peak, ++active)
+    await Promise.resolve()
+    active--
+    return leakProbe()
+  } })
+  assert.equal(peak, 8)
+  assert.deepEqual(queries, Array.from({length: 8}, (_,i) => (i+1) + '.' + mock.runId + '.bash.ws'))
+  assert.deepEqual(delays, [2000, 1000])
+  const url = 'GET /dnsleak/test/' + mock.runId + '?json=2'
+  assert.deepEqual(mock.state.requests, ['GET /id', 'GET /myip/test/' + mock.runId, 'GET /myip/test/' + mock.runId, url, url])
   assert.equal(result.run_id, mock.runId)
   assert.equal(result.test_id, mock.runId)
-  assert.equal(result.client_ip, '198.51.100.7')
-  assert.deepEqual(result.servers, [
-    { ip: '202.96.128.86', country: 'China', isp: 'AS4134', is_china: true },
-    { ip: '202.96.134.133', country: '', isp: 'AS9808', is_china: true },
-    { ip: '8.8.8.8', country: 'United States', isp: 'AS15169', is_china: false },
-  ])
-  assert.equal(result.leaked, true)
-  assert.equal(result.conclusion, '检测到 2 个中国 DNS 服务器，可能存在 DNS 泄漏')
-  assert.ok(result.details.includes('202.96.128.86'))
-  assert.ok(result.details.includes('202.96.134.133'))
-  assert.ok(result.details.includes('8.8.8.8'))
-  assert.equal(result.service_conclusion, 'DNS may be leaking.')
-  assert.equal(result.matched_rule, 'rule-4')
-  assert.equal(result.dns_server, '119.29.29.29')
-  assert.equal(result.dns_server_type, 'tcp')
+  assert.equal(result.client_ip, leakClient.ip)
+  assert.deepEqual(result.servers.map(s => s.ip), ['8.8.8.8', '2606:4700:4700::1111'])
+  assert.equal(result.matched_rule, 'test-rule')
+  assert.equal(result.dns_server, 'dns-proxy')
+  assert.equal(result.dns_server_type, 'https')
   assert.equal(result.tested_at, FIXED_ISO)
+  assert.equal(result.leaked, false)
 })
 
-test('dnsLeak parses object responses, ignores non-DNS entries and treats overseas resolvers as safe', async (t) => {
-  const mock = await startLeakMock(t, {
-    response: {
-      ip: '198.51.100.7',
-      dns: [
-        { ip: '8.8.8.8', country_name: 'United States', isp: 'Google LLC', type: 'dns' },
-        { ip: '1.1.1.1', country: 'Australia', asn_name: 'Cloudflare', type: 'dns' },
-        { ip: '9.9.9.9', type: 'asn' },
-        { ip: '203.0.113.53', type: '' },
-      ],
-      error: '',
-    },
-  })
+test('dnsLeak never treats missing evidence, an error row, invalid report or failed upstream as a successful check', async t => {
+  const opts = [
+    { startStatus: 500 }, { runId: '../invalid-id' }, { resultStatus: 503 },
+    { response: 'not json' }, { response: {error:'session expired'} }, { response: [] },
+    { response: [leakClient, leakEmpty] }, { response: [leakClient, { ip: '8.8.8.8' }] },
+    { response: [leakResolver] }, { response: [leakClient, leakResolver, { type: 'error', text: 'rate limit' }] },
+  ]
+  for (const option of opts) {
+    const mock = await startLeakMock(t, option)
+    const tools = new NetworkTools({ leakBase: mock.base, sleep: async () => {} })
+    await expectToolError(() => tools.dnsLeak({queryDns: leakProbe}), 502, 'DNS 泄漏检测失败')
+  }
+  const mock = await startLeakMock(t, { response: [leakClient, leakResolver] })
   const tools = new NetworkTools({ leakBase: mock.base, sleep: async () => {} })
-
-  const result = await tools.dnsLeak({ queryDns: async () => null })
-  assert.equal(result.client_ip, '198.51.100.7')
-  assert.equal(result.servers.length, 3)
-  assert.deepEqual(result.servers.map((server) => server.ip), ['8.8.8.8', '1.1.1.1', '203.0.113.53'])
-  assert.deepEqual(result.servers[1], { ip: '1.1.1.1', country: 'Australia', isp: 'Cloudflare', is_china: false })
-  assert.ok(result.servers.every((server) => server.is_china === false))
-  assert.equal(result.leaked, false)
-  assert.equal(result.conclusion, 'DNS 查询使用境外服务器，未检测到泄漏')
-  assert.ok(result.details.includes('8.8.8.8'))
-  assert.ok(!('matched_rule' in result))
-  assert.ok(!('dns_server' in result))
-  assert.ok(!('dns_server_type' in result))
-  assert.ok(!('service_conclusion' in result))
-
-  // 可选的 clientIp 覆盖（引擎可用代理出口 IP 覆盖 type=ip 的判定）
-  const overridden = await tools.dnsLeak({ queryDns: async () => null, clientIp: '203.0.113.200' })
-  assert.equal(overridden.client_ip, '203.0.113.200')
+  await expectToolError(() => tools.dnsLeak({ queryDns: async () => { throw Error('failed') } }), 502)
+  assert.equal(mock.state.results, 0)
 })
 
-test('dnsLeak reports 无法判断 when no resolvers are found and tolerates failed queries', async (t) => {
-  const mock = await startLeakMock(t, { response: [] })
-  const queries = []
-  const sleeps = []
-  const tools = new NetworkTools({ leakBase: mock.base, sleep: async (ms) => sleeps.push(ms) })
+test('dnsLeak never infers route safety from resolver geography, service warnings or equal IPs', async t => {
+  const responses = [
+    [[leakClient, leakResolver], async () => ({dnsServer:'dns-direct-2'}), true],
+    [[leakClient, {...leakResolver, ip:leakClient.ip}], async () => ({}), null],
+    [[leakClient, {...leakResolver, country_name:'China'}], leakProbe, null],
+    [[leakClient, leakResolver, {type:'conclusion', text:'DNS may be leaking.'}], leakProbe, null],
+    [[leakClient, leakResolver], async name => name.startsWith('1.') ? null : leakProbe(), null],
+    [{ip:leakClient.ip, dns:[leakResolver]}, leakProbe, false],
+  ]
+  for (const [response, queryDns, expected] of responses) {
+    const mock = await startLeakMock(t, { response })
+    const tools = new NetworkTools({ leakBase: mock.base, sleep: async () => {} })
+    assert.equal((await tools.dnsLeak({queryDns})).leaked, expected)
+  }
+})
 
-  const result = await tools.dnsLeak({
-    queryDns: async (domain) => {
-      queries.push(domain)
-      throw new Error('all DNS queries failed')
-    },
+test('dnsLeak requires a mixed listener and tunnels bash.ws by hostname without a direct fallback', async t => {
+  const tools = new NetworkTools()
+  await expectToolError(() => tools.dnsLeak({}), 400)
+  await expectToolError(() => tools.dnsLeak({queryDns:leakProbe}), 400)
+  let host = ''
+  const mock = await startTcp(t, socket => {
+    socket.once('data', () => {
+      socket.write(Buffer.from([5,0]))
+      socket.once('data', request => {
+        host = request.subarray(5, 5 + request[4]).toString()
+        socket.destroy()
+      })
+    })
   })
-
-  assert.equal(mock.state.startCalls.length, 1)
-  assert.equal(mock.state.resultCalls.length, 1)
-  assert.equal(queries.length, 8)
-  assert.ok(queries.every((domain) => domain.endsWith(`.${mock.runId}.bash.ws`)))
-  assert.deepEqual(sleeps, [2000])
-  assert.deepEqual(result.servers, [])
-  assert.equal(result.client_ip, '')
-  assert.equal(result.leaked, false)
-  assert.equal(result.conclusion, '无法判断')
-  assert.equal(result.details, '未检测到 DNS 服务器信息')
+  await expectToolError(() => tools.dnsLeak({queryDns:leakProbe, proxyPort:mock.port}), 502)
+  assert.equal(host, 'bash.ws')
 })
 
-test('dnsLeak keeps a contradictory bash.ws conclusion as metadata without overriding resolver analysis', async (t) => {
-  const mock = await startLeakMock(t, {
-    response: [
-      { ip: '198.51.100.7', type: 'ip' },
-      { ip: '8.8.8.8', country_name: 'United States', isp: 'Google LLC', type: 'dns' },
-      { ip: 'DNS may be leaking.', country: '', country_name: '', asn: '', org: '', type: 'conclusion' },
-    ],
+test('dnsLeak engine rejects offline/direct modes, DNS SERVFAIL and node changes without falling back to system DNS', async t => {
+  const { StandaloneEngine } = require('./engine.cjs')
+  const mock = await startLeakMock(t, {response:[leakClient,leakResolver]})
+  const engine = Object.assign(Object.create(StandaloneEngine.prototype), {
+    running:false, state:{settings:{selectedNode:'first',mode:'direct',mixedPort:1080}},
+    networkTools:new NetworkTools({leakBase:mock.base}),
   })
-  const tools = new NetworkTools({ leakBase: mock.base, sleep: async () => {} })
-  const result = await tools.dnsLeak({ queryDns: async () => ({}) })
-
-  assert.equal(result.leaked, false)
-  assert.equal(result.conclusion, 'DNS 查询使用境外服务器，未检测到泄漏')
-  assert.equal(result.service_conclusion, 'DNS may be leaking.')
-  assert.ok(!result.details.includes('DNS may be leaking.'))
-  assert.ok(result.details.includes('8.8.8.8'))
-})
-
-test('dnsLeak requires queryDns and maps start/result errors and HTTP failures to 502', async (t) => {
-  const bad = new NetworkTools({ leakBase: 'http://127.0.0.1:1' })
-  await expectToolError(() => bad.dnsLeak({}), 400)
-  await expectToolError(() => bad.dnsLeak({ queryDns: 'not-a-function' }), 400)
-
-  const startError = await startLeakMock(t, { startError: 'invalid start token' })
-  const t1 = new NetworkTools({ leakBase: startError.base, sleep: async () => {} })
-  const e1 = await expectToolError(() => t1.dnsLeak({ queryDns: async () => ({}) }), 502, 'DNS 泄漏检测失败：')
-  assert.ok(e1.message.includes('invalid start token'))
-  assert.equal(startError.state.resultCalls.length, 0)
-
-  const startFailed = await startLeakMock(t, { startStatus: 500, startError: 'start exploded' })
-  const t2 = new NetworkTools({ leakBase: startFailed.base, sleep: async () => {} })
-  const e2 = await expectToolError(() => t2.dnsLeak({ queryDns: async () => ({}) }), 502, 'DNS 泄漏检测失败：')
-  assert.ok(e2.message.includes('start exploded'))
-  assert.equal(startFailed.state.startCalls.length, 1)
-  assert.equal(startFailed.state.resultCalls.length, 0)
-
-  const resultError = await startLeakMock(t, { resultError: 'session expired' })
-  const t3 = new NetworkTools({ leakBase: resultError.base, sleep: async () => {} })
-  const queries = []
-  const e3 = await expectToolError(
-    () =>
-      t3.dnsLeak({
-        queryDns: async (domain) => {
-          queries.push(domain)
-          return {}
-        },
-      }),
-    502,
-    'DNS 泄漏检测失败：',
-  )
-  assert.ok(e3.message.includes('session expired'))
-  assert.equal(queries.length, 8)
-  assert.equal(resultError.state.resultCalls.length, 1)
-
-  const resultFailed = await startLeakMock(t, { resultStatus: 503, resultError: 'service unavailable' })
-  const t4 = new NetworkTools({ leakBase: resultFailed.base, sleep: async () => {} })
-  const e4 = await expectToolError(() => t4.dnsLeak({ queryDns: async () => ({}) }), 502, 'DNS 泄漏检测失败：')
-  assert.ok(e4.message.includes('service unavailable') || e4.message.includes('503'))
+  let fallback = 0
+  engine.queryDns = async () => { fallback++ }
+  await assert.rejects(engine._toolsDnsLeak(), {status:400})
+  engine.running = true
+  await assert.rejects(engine._toolsDnsLeak(), {status:400})
+  assert.equal(mock.state.requests.length,0)
+  engine.settings.mode = 'rule'
+  engine._coreRequest = async () => ({status:200,data:{Status:2}})
+  await assert.rejects(engine._toolsDnsLeak(), {status:502})
+  for (const action of [() => { engine.settings.selectedNode='second' }, () => { engine.running=false }]) {
+    engine._coreRequest = async (_method,_path,{signal}) => {
+      setImmediate(action)
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once:true}))
+    }
+    await assert.rejects(engine._toolsDnsLeak(), {status:409})
+  }
+  assert.equal(fallback,0)
+  assert.equal(mock.state.results,0)
 })
 
 // ---------------------------------------------------------------------------

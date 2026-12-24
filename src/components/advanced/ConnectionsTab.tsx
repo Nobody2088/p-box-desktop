@@ -66,7 +66,7 @@ function matchesQuery(conn: ConnectionSnapshot, query: string): boolean {
 
 export function ConnectionsTab() {
   const { t } = useI18n('advanced')
-  const { isConnected, status, currentNodeName, notify } = usePbox()
+  const { isConnected, status, currentNodeName, currentNode, notify } = usePbox()
 
   const [snapshot, setSnapshot] = useState<ConnectionsResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -231,7 +231,7 @@ export function ConnectionsTab() {
         <MiniStat
           icon="gauge"
           label={t('当前节点')}
-          value={connected ? currentNodeName || t('未选择节点') : t('未连接')}
+          value={connected ? (currentNode?.displayName ?? currentNodeName) || t('未选择节点') : t('未连接')}
           hint={
             connected
               ? t('{mode} · {core}', {

@@ -94,7 +94,7 @@ export function QingchuanHome({ onGo, onNodePicker, onHelp }: HomeProps) {
                 <RegionFlag code={currentLabel.code} />
                 <strong title={currentNodeName ? currentLabel.label : undefined}>{!nodes.length ? t('添加节点') : currentNodeName ? currentLabel.label : t('选择节点')}</strong>
                 {!!nodes.length && currentNodeName && <small className={latency !== null && latency > 110 ? 'ping amber' : 'ping'}>
-                  {latency !== null && latency > 0 ? `${latency} ms` : latencyText(latency, { testing: testingAll })}
+                  {latency !== null && latency > 0 ? `${latency} ms` : latencyText(latency, { testing: testingAll, failure: nodes.find(node => node.name === currentNodeName)?.delayFailure })}
                 </small>}
                 <Icon name="chevron-right" size={16} />
               </button>

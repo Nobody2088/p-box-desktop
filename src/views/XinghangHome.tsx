@@ -4,7 +4,7 @@ import { OriginControl,useOrigin } from '../components/OriginControl'
 import { useI18n } from '../i18n'
 import { cn, formatDuration } from '../lib/format'
 import { buildNodeLabels, labelForProxyName, localizeCityName, nodeDestination } from '../lib/regions'
-import { latencyText, resolveLatency } from '../lib/nodeUtils'
+import { latencyText, protocolSearch, resolveLatency } from '../lib/nodeUtils'
 import { usePbox } from '../lib/usePbox'
 import { PBOX_CORE_CHIP } from '../lib/core'
 import { GlobeScene, Icon } from '../art'
@@ -29,7 +29,7 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
     proxies,
     delays,
     testing,
-    testingAll,
+    testKind, stoppingTests, cancelTests,
     busy,
     currentNodeName,
     isConnected, connectionLabel,
@@ -58,15 +58,15 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
     return [...nodes].sort((a, b) => {
       if (a.name === currentNodeName) return -1
       if (b.name === currentNodeName) return 1
-      return (nodeLabels[a.id]?.label || a.name).localeCompare(nodeLabels[b.id]?.label || b.name, lang === 'en' ? 'en' : 'zh-CN')
+      return (a.displayName ?? a.name).localeCompare(b.displayName ?? b.name, lang === 'en' ? 'en' : 'zh-CN')
     })
   }, [currentNodeName, lang, nodeLabels, nodes])
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase()
     return sortedNodes.filter((node) => {
-      const label = nodeLabels[node.id]?.label || node.name
-      const hay = `${label} ${node.name} ${node.type} ${node.server} ${node.serverPort}`.toLowerCase()
+      const label = nodeLabels[node.id]?.detail || ''
+      const hay = `${label} ${node.displayName ?? node.name} ${protocolSearch(node)} ${node.server} ${node.serverPort}`.toLowerCase()
       return (!q || hay.includes(q)) && (!onlyFav || prefs.favorites.includes(node.name))
     })
   }, [nodeLabels, onlyFav, prefs.favorites, query, sortedNodes])
@@ -122,12 +122,12 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
             </button>
             <button
               type="button"
-              onClick={() => void testAll()}
-              disabled={testingAll || !nodes.length || !!busy}
-              title={t('测试全部节点延迟')}
+              onClick={() => testKind ? cancelTests() : void testAll()}
+              disabled={testKind ? stoppingTests : !nodes.length || !!busy}
+              title={testKind ? t('停止测速') + ' (Esc)' : t('测试全部节点延迟')}
             >
               <Icon name="gauge" size={17} />
-              {testingAll ? t('测速中…') : t('测速')}
+              {testKind ? t('停止测速') : t('测速')}
             </button>
           </div>
           <div className="search">
@@ -181,10 +181,10 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
                       title={isConnected ? t('切换到 {label}', { label: label?.label || node.name }) : t('请先连接 P-BOX')}
                     >
                       <RegionFlag code={label?.code || 'UNKNOWN'} />
-                      <span>{label?.label || node.name}</span>
+                      <span title={node.displayName ?? node.name}>{node.displayName ?? node.name}</span>
                       {active && <Icon name="check" size={15} />}
                       <small className={cn('ping', latency !== null && latency > 110 && 'amber')}>
-                        {latencyText(latency, { testing: testingNode, placeholder: '—' })}
+                        {latencyText(latency, { testing: testingNode, failure: node.delayFailure, placeholder: '—' })}
                       </small>
                     </button>
                     <button

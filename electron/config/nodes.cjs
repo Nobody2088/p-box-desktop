@@ -20,8 +20,9 @@
 const crypto = require('node:crypto');
 const net = require('node:net');
 
-const SUPPORTED_SHARE_SCHEMES = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'hy2', 'tuic', 'anytls', 'socks', 'socks5', 'http-proxy', 'https-proxy'];
-const KNOWN_NODE_TYPES = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic', 'anytls', 'socks', 'http'];
+const extraLinks = require('./extra-links.cjs');
+const SUPPORTED_SHARE_SCHEMES = [...extraLinks.schemes,'vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'hy2', 'tuic', 'anytls', 'socks', 'socks5', 'http-proxy', 'https-proxy'];
+const KNOWN_NODE_TYPES = ['shadowsocksr','hysteria','ssh','shadowtls','juicity','mieru','quantumveil','starpass','snell','vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic', 'anytls', 'socks', 'http'];
 
 function fail(message, code = 'INVALID_LINK') {
   const err = new Error(message);
@@ -55,6 +56,7 @@ function firstDefined(...values) {
 function canonicalNodeType(type) {
   const t = String(type || '').trim().toLowerCase();
   if (!t) return '';
+  if (t === 'ssr') return 'shadowsocksr';
   if (t === 'shadowsocks' || t === 'ss') return 'ss';
   if (t === 'hy2' || t === 'hysteria2') return 'hysteria2';
   if (t === 'vmess' || t === 'vless' || t === 'trojan' || t === 'tuic') return t;
@@ -729,12 +731,16 @@ function toSingboxOutbound(rawInput, nodeType, server, port, name) {
   }
 
   // ---- Transport ---------------------------------------------------------
+  if (sbType === 'shadowsocksr' && raw.protocol) out.protocol = raw.protocol;
+  if (sbType === 'http' && raw.path) out.path = raw.path;
+  if (['quantumveil','mieru'].includes(sbType) && typeof raw.transport === 'string') out.transport = raw.transport;
+  if (raw.type && raw.server && raw.server_port && raw.network && [].concat(raw.network).every(x=>['tcp','udp'].includes(x))) out.network = raw.network;
   let transport = null;
   if (raw.transport && typeof raw.transport === 'object') {
     transport = normalizeTransport(raw.transport, raw);
   } else {
     const netType = String(raw.network || raw.net || '').toLowerCase();
-    if (netType && netType !== 'tcp' && netType !== 'raw' && netType !== 'none') {
+    if (!out.network && netType && netType !== 'tcp' && netType !== 'raw' && netType !== 'none') {
       try {
         transport = buildTransportFromRawFields(flatTransportSource(raw, netType), netType);
       } catch (err) {
@@ -1192,6 +1198,7 @@ function parseSs(link) {
     const opts = semi >= 0 ? pluginParam.slice(semi + 1).trim() : '';
     if (plugin) cfg.plugin = plugin;
     if (opts) cfg.plugin_opts = opts;
+    validatePlugin(cfg);
   }
   return {
     name: name || `${server}:${serverPort}`,
@@ -1371,6 +1378,14 @@ function parseShareLink(link) {
       node = parseTuic(text);
       break;
     default:
+      if (extraLinks.schemes.includes(scheme)) {
+        try { node = extraLinks.parseExtraLink(text,scheme); }
+        catch (err) {
+          if (scheme==='http' || scheme==='https') throw fail('Unsupported share link scheme for subscription URL','UNSUPPORTED_SCHEME');
+          throw err;
+        }
+        break;
+      }
       throw fail(`Unsupported share link scheme "${scheme}"`, 'UNSUPPORTED_SCHEME');
   }
 
@@ -1415,28 +1430,53 @@ function nodeDedupeKey(node) {
   return [type,host,port,digest].join('|');
 }
 
-function looksLikeClashYaml(text) {
-  if (!/^\s*(proxies|proxy-providers|proxy-groups)\s*:/m.test(text)) return false;
-  // If real share links are present, let the line scanner handle them.
-  return !/^\s*(vless|vmess|trojan|ss|hysteria2|hy2|tuic|socks5?|anytls|https?-proxy):\/\//m.test(text);
+const { ImportError, loadClash, clashProxy, validateOutbound, validatePlugin } = require('./clash.cjs');
+
+// Never let a subscription configure local files, controllers or routing.
+function filterSubscriptionFields(value, depth = 0) {
+  if (!value || typeof value !== 'object') return;
+  if (depth > 32) throw new ImportError('Invalid JSON outbound');
+  for (const [key, child] of Object.entries(value)) {
+    const name = key.toLowerCase().replaceAll('-', '_');
+    if (name.endsWith('_path') && !['ws_path','grpc_path','http_path','httpupgrade_path','xhttp_path'].includes(name))
+      throw new ImportError('Unsupported file-backed credentials');
+    if (child && /^(pinsha256|pin_sha256|pinned_certchain_sha256|pinnedpeercertificatechainsha256|verifypeercertinnames|pcs|vcn)$/.test(name))
+      throw new ImportError('Unsupported pinSHA256');
+    if (['__proto__','constructor','prototype','inbounds','outbounds','endpoints','route','dns','log','experimental','services','providers','rule_set','script','scripts','command','external_controller','detour','bind_interface','routing_mark','netns','domain_resolver','inet4_bind_address','inet6_bind_address','bind_address_no_port','reuse_addr','network_strategy','network_type','fallback_network_type','domain_strategy','tcp_fast_open','tcp_multi_path','udp_fragment','connect_timeout','tcp_keep_alive','tcp_keep_alive_interval','disable_tcp_keep_alive','fallback_delay'].includes(name)) {
+      delete value[key];
+    } else filterSubscriptionFields(child, depth + 1);
+  }
 }
 
-function subscriptionNodeFromOutbound(obj) {
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
-  const rawType = obj.type || obj.protocol;
-  if (!rawType) return null;
-  if (['selector', 'urltest', 'direct', 'block', 'dns', 'load_balance', 'fallback'].includes(String(rawType).toLowerCase())) {
-    return null;
+function subscriptionNodeFromOutbound(obj, clash = false) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new ImportError(clash ? 'Invalid Clash proxy' : 'Invalid JSON outbound');
+  if (!clash && typeof obj.config === 'string') obj.config = JSON.parse(obj.config);
+  const raw = clash ? obj : obj.config?.outbound ?? obj.config ?? obj;
+  const type = canonicalNodeType(raw.type || raw.protocol || obj.type);
+  if (['selector','urltest','direct','block','dns','load_balance','fallback','reject'].includes(type)) return null;
+  if (['naive','naive+https','naive+http'].includes(type)) throw new ImportError('Unsupported Naive');
+  if (['wireguard','wg'].includes(type)) throw new ImportError('Unsupported WireGuard');
+  filterSubscriptionFields(obj);
+  if (clash) obj = clashProxy(obj);
+  else if (!KNOWN_NODE_TYPES.includes(type)) throw new ImportError('Unsupported JSON protocol');
+  if (!clash) {
+    // Reject ambiguous flags before the manual-form normalizer can coerce
+    // arbitrary nonempty strings to true or discard malformed TLS/REALITY.
+    const flags = [raw.insecure, raw.allowInsecure, raw['skip-cert-verify'], raw.tls_insecure, raw.tls?.insecure];
+    if (flags.some(v => v != null && ![true,false,1,0,'true','false','1','0'].includes(v)))
+      throw new ImportError('Invalid JSON outbound');
+    const reality = raw.tls?.reality ?? raw.reality;
+    if (reality && reality.enabled !== false && (!raw.tls || raw.tls.enabled === false ||
+        !(reality.public_key || reality.publicKey || reality.pbk))) throw new ImportError('Invalid JSON outbound');
+    if (raw.tls != null && typeof raw.tls !== 'boolean' &&
+        (typeof raw.tls !== 'object' || Array.isArray(raw.tls))) throw new ImportError('Invalid JSON outbound');
+    if (typeof raw.transport === 'string' && !['mieru','quantumveil'].includes(type))
+      throw new ImportError('Unsupported transport');
   }
-  if (['naive','wireguard'].includes(rawType)) throw fail('Unsupported endpoint');
   const normalized = normalizeNode(obj);
-  return {
-    name: normalized.name,
-    type: normalized.type,
-    server: normalized.server,
-    serverPort: normalized.serverPort,
-    config: normalized.config,
-  };
+  const { name, server, serverPort, config } = normalized;
+  validateOutbound(config, checkedTransportExtras);
+  return { name, type: normalized.type, server, serverPort, config };
 }
 
 /**
@@ -1445,12 +1485,12 @@ function subscriptionNodeFromOutbound(obj) {
  *     share links or JSON
  *   - plain newline-separated share links
  *   - JSON array of share links or sing-box outbounds; { outbounds: [...] } is accepted too
- *   - Clash YAML is NOT parsed (no YAML dependency); a clear message is returned via `errors`
+ *   - Clash YAML/JSON with an inline proxies list
  *
  * Dedupe key includes all effective settings (see nodeDedupeKey).
  *
  * @param {string} text
- * @param {{ dedupe?: boolean, namePrefix?: string }} [opts]
+ * @param {{ dedupe?: boolean, namePrefix?: string, retainShareUrl?: boolean }} [opts]
  * @returns {{ nodes: Array<object>, skipped: number, duplicates: number, errors: string[] }}
  */
 function parseSubscriptionBody(text, opts = {}) {
@@ -1466,7 +1506,7 @@ function parseSubscriptionBody(text, opts = {}) {
     if (errors.length < 20) errors.push(message);
   };
 
-  const addNode = (node) => {
+  const addNode = (node, shareUrl) => {
     if (!node || !node.config || !node.server || !Number.isInteger(node.serverPort)) {
       skipped += 1;
       return;
@@ -1488,6 +1528,7 @@ function parseSubscriptionBody(text, opts = {}) {
       server: node.server,
       serverPort: node.serverPort,
       config: node.config,
+      ...(options.retainShareUrl && shareUrl ? { shareUrl } : {}),
     });
   };
 
@@ -1495,99 +1536,66 @@ function parseSubscriptionBody(text, opts = {}) {
     const textLink = String(link || '').trim();
     if (!textLink) return;
     try {
-      addNode(parseShareLink(textLink));
+      addNode(parseShareLink(textLink), textLink);
     } catch (err) {
       skipped += 1;
+      if (err.code==='UNSUPPORTED_SCHEME') return addError('Unsupported link scheme');
       addError(`${describeLinkForError(textLink)}: ${String(err.message||'Invalid link').replace(/"[^"]*"/g,'').slice(0,100)}`);
     }
   };
 
-  const addJsonValue = (value) => {
-    if (typeof value === 'string') {
-      addLink(value);
-      return;
-    }
-    if (Array.isArray(value)) {
-      for (const item of value) addJsonValue(item);
-      return;
-    }
-    if (!value || typeof value !== 'object') {
-      skipped += 1;
-      return;
-    }
+  const addJsonValue = (value, clash = false) => {
+    if (!clash && typeof value === 'string') return addLink(value);
     try {
-      const node = subscriptionNodeFromOutbound(value);
+      const node = subscriptionNodeFromOutbound(value, clash);
       if (node) addNode(node);
       else skipped += 1;
     } catch (err) {
       skipped += 1;
-      addError('Invalid JSON outbound');
+      addError(err instanceof ImportError ? err.message : clash ? 'Invalid Clash proxy' : 'Invalid JSON outbound');
     }
   };
 
-  const rawText = String(text == null ? '' : text)
-    .replace(/^\uFEFF/, '')
-    .trim();
-  if (!rawText) {
-    return { nodes, skipped: 0, duplicates: 0, errors: ['Empty subscription body'] };
-  }
-
-  // 1) JSON body -----------------------------------------------------------
-  if (rawText.startsWith('[') || rawText.startsWith('{')) {
-    let parsed;
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      parsed = undefined;
-    }
-    if (parsed !== undefined) {
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) addJsonValue(item);
-        return { nodes, skipped, duplicates, errors };
-      }
-      if (parsed && typeof parsed === 'object') {
-        if (Array.isArray(parsed.outbounds)) {
-          for (const item of parsed.outbounds) addJsonValue(item);
-          return { nodes, skipped, duplicates, errors };
-        }
-        if (Array.isArray(parsed.nodes)) {
-          for (const item of parsed.nodes) addJsonValue(item);
-          return { nodes, skipped, duplicates, errors };
-        }
-        if (parsed.type || parsed.protocol) {
-          addJsonValue(parsed);
-          return { nodes, skipped, duplicates, errors };
-        }
-      }
-      // Other JSON: fall through to text handling (will be skipped as lines)
-    }
-  }
-
-  // 2) base64 body ---------------------------------------------------------
-  if (!rawText.includes('://')) {
+  let rawText = String(text ?? '').trim();
+  const invalid = message => ({ nodes, skipped: 1, duplicates, errors: [message] });
+  if (!rawText) return { nodes, skipped, duplicates, errors: ['Empty subscription body'] };
+  // A list of independently encoded lines must not be decoded as one stream.
+  for (let depth = 0; depth < 3; depth++) {
+    if (rawText.includes('\n') && rawText.split(/\r?\n/).filter(Boolean).every(line => /^[\w+.-]+:\/\//.test(tryBase64Text(line) || ''))) break;
     const decoded = tryBase64Text(rawText);
-    if (decoded && (decoded.includes('://') || /^\s*[\[{]/.test(decoded))) {
-      const inner = parseSubscriptionBody(decoded, options);
-      return {
-        nodes: inner.nodes,
-        skipped: inner.skipped,
-        duplicates: inner.duplicates,
-        errors: inner.errors,
-      };
-    }
+    if (!decoded) break;
+    rawText = decoded.trim();
   }
+  if (rawText.startsWith('<') || /<\/?(?:html|head|body|script)\b/i.test(rawText)) return invalid('Unsupported HTML subscription');
 
-  // 3) Clash YAML (unsupported, clear error) -------------------------------
-  if (looksLikeClashYaml(rawText)) {
-    const proxyCount = (rawText.match(/^\s*-\s*\{?\s*(?:name|type)\s*:/gm) || []).length;
-    return {
-      nodes,
-      skipped: proxyCount || 1,
-      duplicates: 0,
-      errors: [
-        'Clash YAML subscriptions are not supported (no YAML parser); use share links, base64, or a sing-box JSON subscription instead',
-      ],
-    };
+  const jsonLike = /^[\[{]/.test(rawText);
+  const yamlLike = /^[ \t]*(?:\{[ \t]*)?["']?(?:proxies|proxy-providers|proxy-groups)["']?[ \t]*:/m.test(rawText);
+  if (jsonLike || yamlLike) {
+    let parsed;
+    if (jsonLike) {
+      try { parsed = JSON.parse(rawText); }
+      catch { if (!yamlLike) return invalid('Invalid JSON outbound'); }
+    }
+    if (parsed === undefined) {
+      try { parsed = loadClash(rawText); }
+      catch { return invalid('Invalid Clash YAML'); }
+    }
+    if (Array.isArray(parsed?.proxies)) {
+      for (const item of parsed.proxies) addJsonValue(item, true);
+      if (!parsed.proxies.length) addError('Invalid Clash proxy');
+    } else if (Array.isArray(parsed)) {
+      for (const item of parsed) addJsonValue(item);
+    } else if (Array.isArray(parsed?.outbounds) || Array.isArray(parsed?.nodes) || Array.isArray(parsed?.endpoints)) {
+      for (const item of (Array.isArray(parsed.outbounds) ? parsed.outbounds : Array.isArray(parsed.nodes) ? parsed.nodes : [])) addJsonValue(item);
+      if (Array.isArray(parsed.endpoints)) {
+        for (const item of parsed.endpoints) {
+          skipped++;
+          addError(item?.type === 'wireguard' ? 'Unsupported WireGuard' : 'Unsupported JSON protocol');
+        }
+      }
+    } else if (parsed?.type || parsed?.protocol) addJsonValue(parsed);
+    else return invalid(yamlLike ? 'Invalid Clash YAML' : 'Invalid JSON outbound');
+    return { nodes, skipped, duplicates, errors };
   }
 
   // 4) Plain text / newline-separated links --------------------------------
@@ -1621,7 +1629,7 @@ function parseSubscriptionBody(text, opts = {}) {
         addError(/^naive/i.test(tok)?'Naive requires Cronet':'WireGuard requires an endpoint');
         continue;
       }
-      if (/^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|socks5?|anytls|https?-proxy):\/\//i.test(tok)) {
+      if (SUPPORTED_SHARE_SCHEMES.includes(tok.split(':',1)[0].toLowerCase())) {
         addLink(tok);
       } else {
         nonLinkTokens += 1;
@@ -1764,7 +1772,32 @@ function normalizeNode(node) {
   return out;
 }
 
+// Match the web serializer at the outbound boundary, including records
+// already saved by earlier builds. Never re-import a stale URL over edits.
+function runtimeOutbound(node) {
+  const c = node.config;
+  if (c.type !== 'vless' || c.transport?.type !== 'xhttp' || !node.shareUrl || node.localOverride) return c;
+  const transport = { ...c.transport };
+  if (!transport.host && c.tls?.server_name) transport.host = c.tls.server_name;
+  function ranges(obj, keys) {
+    const copy = { ...obj };
+    for (const key of keys) {
+      const value = copy[key];
+      if (typeof value !== 'string' || !/^\d+(-\d+)?$/.test(value)) continue;
+      const [from, to = from] = value.split('-').map(Number);
+      if (from <= to && to <= 2147483647) copy[key] = { from, to };
+    }
+    return copy;
+  }
+  if (transport.extra) {
+    transport.extra = ranges(transport.extra, ['xPaddingBytes','scMaxEachPostBytes','scMinPostsIntervalMs','scStreamUpServerSecs']);
+    if (transport.extra.xmux) transport.extra.xmux = ranges(transport.extra.xmux, ['maxConcurrency','maxConnections','cMaxReuseTimes','hMaxRequestTimes','hMaxReusableSecs']);
+  }
+  return { ...c, transport, ...(!c.flow && c.packet_encoding === undefined ? { packet_encoding: 'xudp' } : {}) };
+}
+
 module.exports = {
+  runtimeOutbound,
   parseShareLink,
   parseSubscriptionBody,
   normalizeNode,

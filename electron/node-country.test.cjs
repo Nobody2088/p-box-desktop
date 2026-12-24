@@ -45,7 +45,7 @@ test('system name lookup only for domains, deduplicated and cached with expiry a
   assert.equal(count, 3)
 })
 
-test('all ISO flags are local SVGs and IP country takes priority over the label', async () => {
+test('ISO flags use the original name first, with separate server-IP metadata and local SVGs', async () => {
   const { createServer } = await import('vite')
   const React = require('react')
   const { renderToStaticMarkup } = require('react-dom/server')
@@ -57,15 +57,51 @@ test('all ISO flags are local SVGs and IP country takes priority over the label'
   try {
     const { buildNodeLabels, nodeDestination, detectRegion } = await server.ssrLoadModule('/src/lib/regions.ts')
     const { RegionFlag } = await server.ssrLoadModule('/src/components/RegionFlag.tsx')
-    const labels = buildNodeLabels([{ id: '1', name: 'US', countryCode: countryForIp('94.200.0.1') }], 'en')
-    assert.equal(labels['1'].code, 'AE')
-    assert.match(labels['1'].label, /United Arab Emirates/)
-    assert.equal(nodeDestination(labels['1']), undefined)
-    for (const name of ['AE-01', '阿联酋', 'Dubai', '🇦🇪 UAE']) assert.equal(detectRegion(name), 'AE')
+    const nodes = [
+      { id: '1', name: 'US', countryCode: countryForIp('94.200.0.1') },
+      { id: '2', name: '🇦🇪 美国 01 • 2x / [A] ', countryCode: 'US' },
+      { id: '3', name: 'Edge-007', countryCode: 'AE' },
+      { id: '4', name: '美国 05', countryCode: 'US' },
+      { id: '5', name: 'Japan Tokyo 03', countryCode: 'US' },
+      { id: '6', name: 'unknown' },
+      { id: '7', name: 'US (2)', displayName: 'US', countryCode: 'AE' },
+      { id: '8', name: 'US (3)', displayName: '🇦🇪 特殊名称 01 | 2x', countryCode: 'US' },
+    ]
+    for (const lang of ['zh', 'en']) {
+      const labels = buildNodeLabels(nodes, lang)
+      for (const node of nodes) assert.equal(labels[node.id].label, node.displayName ?? node.name)
+      assert.equal(labels['7'].label, labels['1'].label)
+      assert.equal(labels['8'].code, 'AE')
+      assert.equal(nodes[6].name, 'US (2)') // distinct selector tag must survive
+      assert.equal(labels['1'].code, 'US')
+      assert.equal(labels['1'].source, 'name')
+      assert.equal(labels['1'].conflict, true)
+      assert.match(labels['1'].detail, lang === 'zh' ? /美国.*服务器 IP.*阿联酋/ : /United States.*Server IP.*United Arab Emirates/)
+      assert.equal(labels['2'].source, 'flag')
+      assert.equal(labels['2'].code, 'AE')
+      assert.equal(labels['3'].source, 'ip')
+      assert.equal(labels['3'].code, 'AE')
+      assert.equal(labels['4'].conflict, false)
+      assert.equal(labels['6'].code, 'UNKNOWN')
+      for (const id of ['1', '2', '3', '4', '6']) assert.equal(nodeDestination(labels[id]), undefined)
+      assert.equal(nodeDestination(labels['5']).city, lang === 'zh' ? '东京' : 'Tokyo')
+    }
+    for (const name of ['AE-01', '阿联酋', 'Dubai', '🇦🇪 UAE', 'United Arab Emirates']) assert.equal(detectRegion(name), 'AE')
+    for (const name of ['are you in', 'join us today', 'user', 'status', 'VLESS WS', 'CF-Test']) assert.equal(detectRegion(name), null)
+    assert.equal(detectRegion('CF-SG-VLESS'), 'SG')
+    assert.equal(detectRegion('中国香港'), 'HK')
+    assert.equal(detectRegion('印度尼西亚'), 'ID')
     const html = code => renderToStaticMarkup(React.createElement(RegionFlag, { code }))
     const countries = require('flag-icons/country.json').filter(item => item.iso)
     assert.equal(countries.length, 249)
-    for (const { code } of countries) assert.ok(html(code.toUpperCase()).includes('/' + code + '.svg'), code)
+    const zh = new Intl.DisplayNames('zh-CN', { type: 'region' })
+    for (const { code, name } of countries) {
+      const expected = code.toUpperCase()
+      assert.ok(html(expected).includes('/' + code + '.svg'), code)
+      assert.equal(detectRegion(name), expected)
+      assert.equal(detectRegion(zh.of(expected)), expected)
+      assert.equal(detectRegion(expected), expected)
+    }
     assert.match(html('UNKNOWN'), /region-flag-generic/)
   } finally { await server.close() }
 })

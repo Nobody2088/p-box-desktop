@@ -3,145 +3,23 @@ import { getLocale } from '../i18n'
 import type { Locale, NodeItem } from './types'
 
 export type RegionCode = string
-type KnownRegionCode = 'JP' | 'SG' | 'HK' | 'US' | 'KR' | 'DE' | 'GB' | 'AU' | 'TW' | 'CA' | 'FR' | 'NL' | 'TR' | 'IN'
-const countryCodes = new Set(countries.filter(c => c.iso || c.code === 'xk').map(c => c.code.toUpperCase()))
-const displayNames = {
-  en: new Intl.DisplayNames('en', { type: 'region' }),
-  zh: new Intl.DisplayNames('zh-CN', { type: 'region' }),
-}
-
-function countryOnly(code: RegionCode, lang: Locale): RegionMeta {
-  return { ...unknownRegion(lang), code, country: displayNames[lang].of(code) || code }
-}
-
 export interface RegionMeta {
   code: RegionCode
   country: string
   city: string
-  /** Longitude / latitude used by the night-globe route drawing. */
   lon: number
   lat: number
 }
 
-interface RegionCopy {
-  country: string
-  city: string
-}
-
-const COORDS: Record<KnownRegionCode, { lon: number; lat: number }> = {
-  JP: { lon: 139.7, lat: 35.7 },
-  SG: { lon: 103.8, lat: 1.35 },
-  HK: { lon: 114.2, lat: 22.3 },
-  US: { lon: -118.2, lat: 34.05 },
-  KR: { lon: 127.0, lat: 37.57 },
-  DE: { lon: 8.68, lat: 50.11 },
-  GB: { lon: -0.13, lat: 51.5 },
-  AU: { lon: 151.2, lat: -33.87 },
-  TW: { lon: 121.56, lat: 25.04 },
-  CA: { lon: -123.12, lat: 49.28 },
-  FR: { lon: 2.35, lat: 48.86 },
-  NL: { lon: 4.9, lat: 52.37 },
-  TR: { lon: 28.98, lat: 41.01 },
-  IN: { lon: 72.87, lat: 19.07 },
-}
-
-/** Localised country / city copy for each known region. */
-const COPY: Record<Locale, Record<KnownRegionCode, RegionCopy>> = {
-  zh: {
-    JP: { country: '日本', city: '东京' },
-    SG: { country: '新加坡', city: '新加坡' },
-    HK: { country: '中国香港', city: '中国香港' },
-    US: { country: '美国', city: '洛杉矶' },
-    KR: { country: '韩国', city: '首尔' },
-    DE: { country: '德国', city: '法兰克福' },
-    GB: { country: '英国', city: '伦敦' },
-    AU: { country: '澳大利亚', city: '悉尼' },
-    TW: { country: '中国台湾', city: '台北' },
-    CA: { country: '加拿大', city: '温哥华' },
-    FR: { country: '法国', city: '巴黎' },
-    NL: { country: '荷兰', city: '阿姆斯特丹' },
-    TR: { country: '土耳其', city: '伊斯坦布尔' },
-    IN: { country: '印度', city: '孟买' },
-  },
-  en: {
-    JP: { country: 'Japan', city: 'Tokyo' },
-    SG: { country: 'Singapore', city: 'Singapore' },
-    HK: { country: 'Hong Kong, China', city: 'Hong Kong, China' },
-    US: { country: 'United States', city: 'Los Angeles' },
-    KR: { country: 'South Korea', city: 'Seoul' },
-    DE: { country: 'Germany', city: 'Frankfurt' },
-    GB: { country: 'United Kingdom', city: 'London' },
-    AU: { country: 'Australia', city: 'Sydney' },
-    TW: { country: 'Taiwan, China', city: 'Taipei' },
-    CA: { country: 'Canada', city: 'Vancouver' },
-    FR: { country: 'France', city: 'Paris' },
-    NL: { country: 'Netherlands', city: 'Amsterdam' },
-    TR: { country: 'Turkey', city: 'Istanbul' },
-    IN: { country: 'India', city: 'Mumbai' },
-  },
-}
-
-function copyFor(code: KnownRegionCode, lang: Locale): RegionCopy {
-  return COPY[lang][code]
-}
-
-function buildRegions(lang: Locale): Record<KnownRegionCode, RegionMeta> {
-  const out = {} as Record<KnownRegionCode, RegionMeta>
-  for (const code of Object.keys(COORDS) as KnownRegionCode[]) {
-    const copy = copyFor(code, lang)
-    out[code] = { code, country: copy.country, city: copy.city, ...COORDS[code] }
-  }
-  return out
-}
-
-/** Chinese region catalogue kept for backwards compatibility; use `regionMeta(code, lang)` for locale-aware data. */
-export const REGIONS: Record<KnownRegionCode, RegionMeta> = buildRegions('zh')
-
-const UNKNOWN_COPY: Record<Locale, string> = { zh: '代理节点', en: 'Proxy node' }
-
-function unknownRegion(lang: Locale): RegionMeta {
-  return {
-    code: 'UNKNOWN',
-    country: UNKNOWN_COPY[lang],
-    city: '',
-    lon: Number.NaN,
-    lat: Number.NaN,
-  }
-}
-
-const MATCHERS: Array<[KnownRegionCode, RegExp]> = [
-  ['HK', /(?:^|[^A-Z])(?:HK|HKG)(?:[^A-Z]|$)|香港|Hong[\s-]*Kong/i],
-  ['SG', /(?:^|[^A-Z])(?:SG|SGP)(?:[^A-Z]|$)|新加坡|Singapore/i],
-  ['JP', /(?:^|[^A-Z])(?:JP|JPN)(?:[^A-Z]|$)|日本|东京|Tokyo|Osaka|大阪|Japan/i],
-  ['US', /(?:^|[^A-Z])(?:US|USA)(?:[^A-Z]|$)|美国|洛杉矶|硅谷|纽约|西雅图|Los[\s-]*Angeles|San[\s-]*Jose|Seattle|New[\s-]*York|United[\s-]*States|California|San[\s-]*Francisco/i],
-  ['KR', /(?:^|[^A-Z])(?:KR|KOR)(?:[^A-Z]|$)|韩国|首尔|Korea|Seoul/i],
-  ['DE', /(?:^|[^A-Z])(?:DE|DEU)(?:[^A-Z]|$)|德国|法兰克福|Frankfurt|Germany/i],
-  ['GB', /(?:^|[^A-Z])(?:GB|UK|GBR)(?:[^A-Z]|$)|英国|伦敦|London|Britain|United[\s-]*Kingdom/i],
-  ['AU', /(?:^|[^A-Z])(?:AU|AUS)(?:[^A-Z]|$)|澳大利亚|澳洲|悉尼|Sydney|Australia/i],
-  ['TW', /(?:^|[^A-Z])(?:TW|TWN)(?:[^A-Z]|$)|台湾|台北|Taiwan|Taipei/i],
-  ['CA', /(?:^|[^A-Z])(?:CA|CAN)(?:[^A-Z]|$)|加拿大|温哥华|多伦多|Canada|Vancouver|Toronto/i],
-  ['FR', /(?:^|[^A-Z])(?:FR|FRA)(?:[^A-Z]|$)|法国|巴黎|France|Paris/i],
-  ['NL', /(?:^|[^A-Z])(?:NL|NLD)(?:[^A-Z]|$)|荷兰|阿姆斯特丹|Netherlands|Amsterdam/i],
-  ['TR', /(?:^|[^A-Z])(?:TR|TUR)(?:[^A-Z]|$)|土耳其|伊斯坦布尔|Turkey|Istanbul/i],
-  ['IN', /(?:^|[^A-Z])(?:IN|IND)(?:[^A-Z]|$)|印度|孟买|India|Mumbai/i],
-]
-
-/** Infer an airport/region from a node name. Never invents a location when nothing matches. */
-export function detectRegion(name: string): RegionCode | null {
-  const probe = String(name || '')
-  const emoji = probe.match(/\p{Regional_Indicator}{2}/u)?.[0]
-  if (emoji) {
-    const code = [...emoji].map(c => String.fromCharCode(c.codePointAt(0)! - 0x1f1e6 + 65)).join('')
-    if (countryCodes.has(code)) return code
-  }
-  if (/(?:^|[^A-Z])(?:AE|UAE|ARE|DXB)(?:[^A-Z]|$)|阿联酋|阿拉伯联合酋长国|迪拜|阿布扎比|United Arab Emirates|Dubai|Abu Dhabi/i.test(probe)) return 'AE'
-  for (const [code, re] of MATCHERS) {
-    if (re.test(probe)) return code
-  }
-  for (const token of probe.split(/[^A-Za-z]+/)) {
-    if (countryCodes.has(token)) return token
-  }
-  return null
+export interface NodeLabel {
+  /** The user's actual name, including markup, emoji, punctuation and numbers. */
+  label: string
+  code: RegionCode
+  region: RegionMeta
+  source: 'flag' | 'name' | 'ip' | 'unknown'
+  conflict: boolean
+  /** Independent metadata for subtitles, hover text and search, never a node alias. */
+  detail: string
 }
 
 function resolveLang(lang?: Locale): Locale {
@@ -153,94 +31,123 @@ function resolveLang(lang?: Locale): Locale {
   }
 }
 
-export function regionMeta(code: RegionCode, lang?: Locale): RegionMeta {
-  const l = resolveLang(lang)
-  if (code === 'UNKNOWN') return unknownRegion(l)
-  if (!countryCodes.has(code)) return unknownRegion(l)
-  if (!Object.hasOwn(COORDS, code)) return countryOnly(code, l)
-  const known = code as KnownRegionCode
-  return { code, ...COPY[l][known], ...COORDS[known] }
+const displayNames = {
+  en: new Intl.DisplayNames('en', { type: 'region' }),
+  zh: new Intl.DisplayNames('zh-CN', { type: 'region' }),
 }
-
-export interface NodeLabel {
-  code: RegionCode
-  region: RegionMeta
-  /** e.g. 日本 · 东京 01 / Japan · Tokyo 01 */
-  label: string
-  /** e.g. 日本 · 东京 / 美国 · 纽约 */
-  place: string
-  number: number
+const codes = new Set<string>()
+const names = new Map<string, string>()
+function normal(text: string) {
+  return text.normalize('NFKC').toLowerCase().replace(/[\s_-]+/gu, ' ')
 }
-
-interface CityNames {
-  zh: string
-  en: string
+for (const country of countries) {
+  if (!country.iso && country.code !== 'xk') continue
+  const code = country.code.toUpperCase()
+  codes.add(code)
+  for (const name of [country.name, displayNames.zh.of(code), displayNames.en.of(code)]) {
+    if (name && name !== code) names.set(normal(name), code)
+  }
 }
+for (const [name, code] of Object.entries({
+  香港: 'HK', 中国香港: 'HK', 澳門: 'MO', 澳门: 'MO', 中国澳门: 'MO', 台湾: 'TW', 臺灣: 'TW', 台灣: 'TW', 中国台湾: 'TW',
+  阿联酋: 'AE', 阿聯酋: 'AE', 美國: 'US', 美利坚合众国: 'US', 英國: 'GB', 德國: 'DE', 韓國: 'KR', 澳洲: 'AU',
+  'Hong Kong': 'HK', 'Hongkong': 'HK', 'Macao': 'MO', 'Macau': 'MO', 'United States of America': 'US',
+  'Great Britain': 'GB', 'Korea': 'KR', 'Russia': 'RU', 'Vietnam': 'VN', 'Türkiye': 'TR',
+})) names.set(normal(name), code)
 
-const CITY_OVERRIDES: Array<[KnownRegionCode, RegExp, CityNames, number, number]> = [
-  ['US', /纽约|New[\s-]*York/i, { zh: '纽约', en: 'New York' }, -74.01, 40.71],
-  ['US', /西雅图|Seattle/i, { zh: '西雅图', en: 'Seattle' }, -122.33, 47.61],
-  ['US', /硅谷|圣何塞|San[\s-]*Jose/i, { zh: '圣何塞', en: 'San Jose' }, -121.89, 37.34],
-  ['CA', /多伦多|Toronto/i, { zh: '多伦多', en: 'Toronto' }, -79.38, 43.65],
-  ['JP', /大阪|Osaka/i, { zh: '大阪', en: 'Osaka' }, 135.5, 34.69],
+// Prefer whole place names over substrings, e.g. South Sudan before Sudan and 中国香港 before 中国.
+const byLength = [...names.keys()].sort((a, b) => b.length - a.length)
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const namePattern = new RegExp(byLength.map(name => {
+  const word = escaped(name)
+  return /\p{Script=Han}/u.test(name) ? word : `(?<!\\p{L})${word}(?!\\p{L})`
+}).join('|'), 'u')
+
+// Keep coordinates only for cities explicitly identified by a name. A country
+// or an IP assignment cannot establish a city or the egress of a proxy chain.
+type City = [string, string, string, number, number]
+const cities: City[] = [
+  ['AE', '迪拜', 'Dubai', 55.27, 25.2], ['AE', '阿布扎比', 'Abu Dhabi', 54.38, 24.45],
+  ['US', '洛杉矶', 'Los Angeles', -118.2, 34.05], ['US', '纽约', 'New York', -74.01, 40.71],
+  ['US', '西雅图', 'Seattle', -122.33, 47.61], ['US', '圣何塞', 'San Jose', -121.89, 37.34],
+  ['US', '旧金山', 'San Francisco', -122.42, 37.77], ['JP', '东京', 'Tokyo', 139.7, 35.7],
+  ['JP', '大阪', 'Osaka', 135.5, 34.69], ['KR', '首尔', 'Seoul', 126.98, 37.57],
+  ['DE', '法兰克福', 'Frankfurt', 8.68, 50.11], ['GB', '伦敦', 'London', -0.13, 51.5],
+  ['AU', '悉尼', 'Sydney', 151.2, -33.87], ['TW', '台北', 'Taipei', 121.56, 25.04],
+  ['CA', '温哥华', 'Vancouver', -123.12, 49.28], ['CA', '多伦多', 'Toronto', -79.38, 43.65],
+  ['FR', '巴黎', 'Paris', 2.35, 48.86], ['NL', '阿姆斯特丹', 'Amsterdam', 4.9, 52.37],
+  ['TR', '伊斯坦布尔', 'Istanbul', 28.98, 41.01], ['IN', '孟买', 'Mumbai', 72.87, 19.07],
 ]
+const cityPatterns = cities.map(([, zh, en]) => new RegExp(`${zh}|(?<!\\p{L})${normal(en)}(?!\\p{L})`, 'u'))
+const abbreviations = new Map(Object.entries({
+  UK: 'GB', USA: 'US', UAE: 'AE', DXB: 'AE', HKG: 'HK', SGP: 'SG', JPN: 'JP', KOR: 'KR',
+  DEU: 'DE', GBR: 'GB', AUS: 'AU', TWN: 'TW', FRA: 'FR', NLD: 'NL', TUR: 'TR', IND: 'IN',
+}))
+// These ISO codes also occur as English words and transport / CDN labels.
+const ambiguous = new Set('AM AS AT BE BY CAN CF DO ID IN IS IT ME MY NO ON SO SS TO TV WS'.split(' '))
 
-function locationFor(name: string, code: RegionCode, lang: Locale): RegionMeta {
-  if (code === 'UNKNOWN') return unknownRegion(lang)
-  const standard = regionMeta(code, lang)
-  const hit = CITY_OVERRIDES.find(([c, re]) => code === c && re.test(name))
-  if (!hit) return standard
-  return { ...standard, city: hit[2][lang], lon: hit[3], lat: hit[4] }
+function namedRegion(name: string) {
+  const probe = normal(name)
+  const city = cities[cityPatterns.findIndex(pattern => pattern.test(probe))]
+  for (const [emoji] of name.matchAll(/\p{Regional_Indicator}{2}/gu)) {
+    const code = [...emoji].map(c => String.fromCharCode(c.codePointAt(0)! - 0x1f1e6 + 65)).join('')
+    if (codes.has(code)) return { code, source: 'flag' as const, city }
+  }
+  const full = namePattern.exec(probe)?.[0]
+  const explicit = full && names.get(full)
+  if (explicit || city) return { code: explicit || city[0], source: 'name' as const, city }
+  // Codes must be standalone uppercase tokens, never fragments of free text.
+  for (const match of name.matchAll(/(?<!\p{L})[A-Z]{2,3}(?!\p{L})/gu)) {
+    const token = match[0]
+    if (ambiguous.has(token) && name.trim() !== token && !new RegExp(`[【[(]${token}[】\\])]|${token}[-_ ]?\\d`).test(name)) continue
+    const code = abbreviations.get(token) || token
+    if (codes.has(code)) return { code, source: 'name' as const, city }
+  }
+  return undefined
 }
 
-function placeFor(code: RegionCode, region: RegionMeta): string {
-  if (!region.city || code === 'UNKNOWN') return region.country
-  if (code === 'HK' || region.country === region.city) return region.country
-  return `${region.country} · ${region.city}`
+export function detectRegion(name: string): RegionCode | null {
+  return namedRegion(name)?.code ?? null
 }
 
-/**
- * Build human-friendly labels for the nodes, numbering them per region. Several
- * PBox nodes are named `CF-SG-VLESS-xxxx`; those become 新加坡 01 / Singapore 01, …
- * Pass `lang` explicitly when the caller needs to react to language switches.
- */
+function countryName(code: string, lang: Locale) {
+  if (lang === 'zh' && code === 'AE') return '阿联酋'
+  return displayNames[lang].of(code) || code
+}
+
+function describe(name: string, ipCountry: string | null | undefined, lang: Locale): NodeLabel {
+  const named = namedRegion(name)
+  const ipCode = ipCountry && codes.has(ipCountry) ? ipCountry : undefined
+  const code = named?.code ?? ipCode ?? 'UNKNOWN'
+  const source = named?.source ?? (ipCode ? 'ip' : 'unknown')
+  const conflict = !!(named && ipCode && named.code !== ipCode)
+  const prefix = lang === 'zh'
+    ? { flag: '名称旗帜', name: '名称', ip: '服务器 IP', unknown: '地区未知' }
+    : { flag: 'Name flag', name: 'Name', ip: 'Server IP', unknown: 'Unknown region' }
+  const country = code === 'UNKNOWN' ? '' : countryName(code, lang)
+  const city = named?.city?.[0] === code ? named.city : undefined
+  const region = {
+    code, country,
+    city: city ? city[lang === 'zh' ? 1 : 2] : '',
+    lon: city?.[3] ?? Number.NaN,
+    lat: city?.[4] ?? Number.NaN,
+  }
+  let detail = country ? `${prefix[source]} · ${country}` : prefix.unknown
+  if (conflict && ipCode) detail += ` / ${prefix.ip} · ${countryName(ipCode, lang)}`
+  return { label: name, code, region, source, conflict, detail }
+}
+
 export function buildNodeLabels(nodes: NodeItem[], lang?: Locale): Record<string, NodeLabel> {
-  const l = resolveLang(lang)
-  const counts = new Map<RegionCode, number>()
-  const sorted = [...nodes].sort((a, b) => a.name.localeCompare(b.name, l === 'en' ? 'en' : 'zh-CN'))
-  const out: Record<string, NodeLabel> = {}
-  for (const node of sorted) {
-    const named = detectRegion(node.name)
-    const code = node.countryCode && countryCodes.has(node.countryCode) ? node.countryCode : named ?? 'UNKNOWN'
-    const number = (counts.get(code) || 0) + 1
-    counts.set(code, number)
-    // An IP assignment identifies a country only. Do not infer a city from a conflicting name.
-    const region = code !== 'UNKNOWN' && named !== code ? countryOnly(code, l) : locationFor(node.name, code, l)
-    const place = placeFor(code, region)
-    const label = code === 'UNKNOWN' ? `${node.name}` : `${place} ${String(number).padStart(2, '0')}`
-    out[node.id] = { code, region, label, place, number }
-  }
-  return out
+  const locale = resolveLang(lang)
+  return Object.fromEntries(nodes.map(node => [node.id, describe(node.displayName ?? node.name, node.countryCode, locale)]))
 }
 
-/** Short label for a raw proxy name (used when /api/nodes is unavailable). */
 export function labelForProxyName(name: string, lang?: Locale): NodeLabel {
-  const l = resolveLang(lang)
-  const code = detectRegion(name) ?? 'UNKNOWN'
-  const region = locationFor(name, code, l)
-  const place = placeFor(code, region)
-  return {
-    code,
-    region,
-    label: code === 'UNKNOWN' ? name : place,
-    place,
-    number: 1,
-  }
+  return describe(name, undefined, resolveLang(lang))
 }
 
-// Unknown labels must never place a synthetic marker.
 export function nodeDestination(label?: NodeLabel | null): RegionMeta | undefined {
-  return label && Number.isFinite(label.region.lon) && Number.isFinite(label.region.lat) ? label.region : undefined
+  return label?.region.city ? label.region : undefined
 }
 
 /**

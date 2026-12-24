@@ -1,7 +1,7 @@
 'use strict'
 const path=require('node:path')
 const routes=new Set(['nodes','tools','logs','rules','traffic','advanced','settings','overview'])
-const actions=new Set(['follow','system','tun','refresh','testAll','open','hide','address','terminal'])
+const actions=new Set(['follow','system','tun','refresh','testAll','cancelTests','open','hide','address','terminal'])
 function valid(action,value){
  if(action==='language')return value==='zh'||value==='en'
  if(actions.has(action))return value==null
@@ -43,7 +43,7 @@ function applyMaterial(panel,theme,platform=process.platform,release=require('no
 }
 function createQuick({state,showMainWindow,baseWebPreferences,logWarn}){
  const {BrowserWindow,ipcMain,screen,clipboard,nativeTheme}=require('electron')
- let win=null,loading=false,wanted=false,seq=0,request=null,blurred=0
+ let win=null,loading=false,wanted=false,testsActive=false,seq=0,request=null,blurred=0
  const trusted=(event,w)=>!!w&&!w.isDestroyed()&&event.sender===w.webContents&&event.senderFrame===event.sender.mainFrame&&
   !!event.senderFrame&&!!state.rendererUrl&&event.senderFrame.url.split('#')[0]===state.rendererUrl.split('#')[0]
  function send(w,key,data){
@@ -53,7 +53,7 @@ function createQuick({state,showMainWindow,baseWebPreferences,logWarn}){
  function setLanguage(lang){send(win,'quick:language',lang==='en'?'en':'zh')}
  function inform(visible){send(state.mainWindow,'quick:visible',visible)}
  function hide(){
-  wanted=false;inform(false)
+  wanted=false;testsActive=false;inform(false)
   if(win&&!win.isDestroyed()){send(win,'quick:state',null);win.hide()}
  }
  function place(){
@@ -85,7 +85,13 @@ function createQuick({state,showMainWindow,baseWebPreferences,logWarn}){
   wc.session.setPermissionCheckHandler(()=>false)
   for(const event of ['will-navigate','will-redirect','will-attach-webview'])wc.on(event,e=>e.preventDefault())
   wc.setWindowOpenHandler(()=>({action:'deny'}))
-  wc.on('before-input-event',(e,key)=>{if(key.key==='Escape'){e.preventDefault();hide()}})
+  wc.on('before-input-event',(e,key)=>{
+   if(key.key!=='Escape')return
+   e.preventDefault()
+   if(key.type!=='keyDown'||key.isAutoRepeat)return
+   if(testsActive)send(state.mainWindow,'quick:command',{action:'cancelTests'})
+   else hide()
+  })
   panel.on('blur',()=>{if(wanted){blurred=Date.now();hide()}})
   panel.on('close',e=>{if(!state.isQuitting){e.preventDefault();hide()}})
   panel.on('closed',()=>{if(win===panel){win=null;loading=false;wanted=false;inform(false)}})
@@ -113,22 +119,23 @@ function createQuick({state,showMainWindow,baseWebPreferences,logWarn}){
  ipcMain.on('quick:ready',e=>{if(wanted&&trusted(e,win))inform(true)})
  ipcMain.on('quick:update',(e,s)=>{
   if(!wanted||!trusted(e,state.mainWindow)||!s||!Array.isArray(s.nodes)||!Array.isArray(s.samples))return
-  const {running,mode,uptime,system,tun,supported,busy,testing,selected,samples,nodes,toast,live,still}=s
+  const {running,mode,uptime,system,tun,supported,busy,testing,stoppingTests,selected,samples,nodes,toast,live,still}=s
+  testsActive=!!testing
   const engine=state.engine
   const port=engine?.settings?.mixedPort
   const totals=running&&engine?.running&&engine.lastTotals
-  send(win,'quick:state',{transition:validPhase(s.transition),running,mode,uptime,system,tun,supported,busy,testing,selected,toast,live,still,
+  send(win,'quick:state',{transition:validPhase(s.transition),running,mode,uptime,system,tun,supported,busy,testing,stoppingTests,selected,toast,live,still,
    egress:s.egress?{follow:s.egress.follow,primary:s.egress.primary,strategy:s.egress.strategy,
     backups:s.egress.backups,fronts:s.egress.fronts}:undefined,
    samples:samples.slice(-24).map(({up,down})=>({up,down})),
-   nodes:nodes.map(({id,name,label,code,favorite,delay,pending})=>({id,name,label,code,favorite,delay,pending})),
+   nodes:nodes.map(({id,name,displayName,detail,code,favorite,delay,pending})=>({id,name,displayName,detail,code,favorite,delay,pending})),
    port:proxyText(port)?port:0,windows:process.platform==='win32',totals:totals?{up:totals.up,down:totals.down}:null})
  })
  const finish=(result)=>{if(request){clearTimeout(request.timer);request.resolve(result);request=null}}
  ipcMain.on('quick:done',(e,id,result)=>{if(trusted(e,state.mainWindow)&&request?.id===id)finish(result===true)})
  ipcMain.handle('quick:action',(e,action,value)=>{
   if(!trusted(e,win)||!wanted||!valid(action,value))return false
-  if(action==='language')return send(state.mainWindow,'quick:command',{action,value})
+  if(action==='language'||action==='cancelTests')return send(state.mainWindow,'quick:command',{action,value})
   if(action==='hide'){hide();return true}
   if(action==='open'){hide();showMainWindow();return true}
   if(action==='address'||action==='terminal'){

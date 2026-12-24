@@ -85,7 +85,24 @@ test('real core isolates each batch member, reuses the ping socket, no TCP fallb
       setTimeout(() => res.writeHead(204).end(), 15)
     } else {
       downloads++
-      if (downloads < 3) return res.writeHead(503).end()
+      assert.equal(req.headers['user-agent'], 'Downloader/7.1.0')
+      assert.equal(req.headers.accept, '*/*')
+      assert.equal(req.headers['cache-control'], 'no-cache')
+      assert.equal(req.headers['accept-encoding'], 'identity')
+      assert.equal(req.headers.connection, 'close')
+      if (downloads === 1) {
+        assert.equal(req.headers.range, 'bytes=0-0')
+        return res.writeHead(503).end()
+      }
+      if (downloads === 2) {
+        assert.equal(req.headers.range, undefined)
+        return res.writeHead(200, { 'Content-Length': 2000000 }).end()
+      }
+      if (downloads === 3) {
+        assert.equal(req.headers.range, 'bytes=0-0')
+        return res.writeHead(206, { 'Content-Range': 'bytes 0-0/2000000' }).end('x')
+      }
+      assert.equal(req.headers.range, undefined)
       res.write(Buffer.alloc(1000000))
       setTimeout(() => res.end(Buffer.alloc(1000000)), 1050)
     }
@@ -116,7 +133,7 @@ test('real core isolates each batch member, reuses the ping socket, no TCP fallb
   assert.equal(downloads, 0)
   const result = await engine.testNodeDownloadSpeed('good', {url: 'http://example.invalid/data'})
   assert.equal(pings, 4)
-  assert.equal(downloads, 3)
+  assert.equal(downloads, 4)
   assert.equal(result.downloadBytes, 2000000)
   assert.ok(result.downloadMbps > 0)
   assert.equal(engine.settings.tun, true)
@@ -150,4 +167,135 @@ test('saved failure beats background proxy history and displays decimal speed', 
     assert.equal(formatDownloadSpeed(9.6), '1.2 MB/s')
     assert.equal(formatDownloadSpeed(136), '17.0 MB/s')
   } finally { await vite.close() }
+})
+
+test('legacy ping default migrates only once, explicit overrides persist', t => {
+  const engine = setup(t)
+  const old = 'https://www.gstatic.com/generate_204'
+  engine._normalizeState({settings: {testUrl: old}})
+  assert.equal(engine.settings.testUrl, probe.PING_URL)
+  engine._normalizeState({settings: {testUrl: old, testUrlVersion: 2}})
+  assert.equal(engine.settings.testUrl, old)
+  engine._normalizeState({settings: {testUrl: 'https://other.invalid/test'}})
+  assert.equal(engine.settings.testUrl, 'https://other.invalid/test')
+})
+
+test('batch IDs isolate mixed workers, reject duplicates and stop late arrivals', async t => {
+  const engine = setup(t)
+  const jobs = Array.from({ length: 10 }, (_, index) => engine._runProbe({
+    batchId: 'mixed', mixed: true, nodeId: 'n' + index,
+  }, async (signal, progress) => {
+    progress.mbps = index
+    await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+  }))
+  assert.equal(engine._testProgress().items.length, 10)
+  assert.equal(engine._testProgress().items[9].mbps, 9)
+  for (const [batchId, nodeId] of [['other', 'n0'], ['mixed', 'n11'], ['mixed', 'n3']])
+    await assert.rejects(engine._runProbe({batchId, mixed: true, nodeId}, () => {}), /已有测速/)
+  assert.equal(engine._cancelNodeTests('other').cancelled, false)
+  assert.equal(engine._cancelNodeTests('mixed').cancelled, true)
+  await Promise.all(jobs.map(job => assert.rejects(job, /取消/)))
+  assert.equal(engine._testProgress().items.length, 0)
+  await assert.rejects(engine._runProbe({batchId:'mixed'}, () => {}), /取消/)
+  assert.equal(await engine._runProbe({batchId:'next'}, async () => 'ok'), 'ok')
+})
+
+test('mixed probes use separate live cores, cookies, redirects and interrupt ongoing streams without saving', async t => {
+  const engine = setup(t)
+  if (!fs.existsSync(engine.coreBin())) return t.skip('run npm run resources for the host platform')
+  let active = 0, closed = 0, headers = 0
+  const started = Promise.withResolvers ? Promise.withResolvers() : (() => {
+    let resolve
+    const promise = new Promise(ok => { resolve = ok })
+    return {promise, resolve}
+  })()
+  const origin = await listen(t, (req, res) => {
+    if (req.url === '/ping') return setTimeout(() => res.writeHead(204).end(), 12)
+    if (req.url === '/html') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('blocked')
+    if (req.url === '/redirect') {
+      assert.equal(req.headers.range, 'bytes=0-0')
+      headers++
+      return res.writeHead(302, { 'Set-Cookie': 'ok=yes; Path=/', Location: '/download' }).end()
+    }
+    assert.equal(req.url, '/download')
+    assert.equal(req.headers.cookie, 'ok=yes')
+    if (req.headers.range) return res.writeHead(206, { 'Content-Range': 'bytes 0-0/104857600' }).end('x')
+    const timer = setInterval(() => res.write(Buffer.alloc(16384)), 20)
+    res.on('close', () => { clearInterval(timer); closed++ })
+    res.write(Buffer.alloc(1024))
+    if (++active === 2) started.resolve()
+  })
+  const peers = ['one','two'].map(id => ({id, name:id, type:'direct', server:loop, serverPort:443,
+    config:{type:'direct'}}))
+  engine.state.nodes = peers
+  const base = 'http://' + loop + ':' + origin.address().port
+  const options = {pingUrl: base + '/ping', url:base + '/redirect', batchId:'live', mixed:true}
+  const jobs = peers.map(n => engine.testNodeDownloadSpeed(n.id, options))
+  const results = Promise.allSettled(jobs)
+  let timer
+  try {
+    await Promise.race([started.promise, new Promise((_,reject) => {timer=setTimeout(()=>reject(Error('timed out waiting for probes')),8000)})])
+    assert.equal(engine._probePorts.size, 4)
+    assert.equal(headers, 2)
+  } finally {
+    clearTimeout(timer)
+    engine._cancelNodeTests('live')
+  }
+  for (const result of await results) assert.match(result.reason.message, /取消/)
+  assert.equal(engine._probePorts.size, 0)
+  assert.equal(closed, 2)
+  assert.equal(peers.some(p => p.measurement), false)
+  await assert.rejects(engine.testNodeDownloadSpeed('one', {...options, url:base+'/html', batchId:'html'}), /网页/)
+  assert.equal(peers[0].measurement.speed.failed, true)
+})
+
+test('edits in flight never stamp delay or mixed download results on a new endpoint', async t => {
+  const engine = setup(t)
+  engine._normalizeState({ nodes: [node('A', 12345)] })
+  engine._writeRuntimeConfig = async () => {}
+  await engine._recordMeasurements([{ node: engine.state.nodes[0], delay: 42 }])
+  engine._withProbeCore = async () => {
+    const patch = engine.nodeDetails('A')
+    patch.config.server_port++
+    await engine.updateNode('A', patch)
+    throw Error('old test failed')
+  }
+  await engine.testNodeDelays(['A'])
+  assert.equal(engine._nodeItems()[0].delay, 42)
+  await assert.rejects(engine.testNodeDownloadSpeed('A', {mixed:true,batchId:'edit'}), /old test failed/)
+  assert.equal(engine._nodeItems()[0].serverPort, 12347)
+  assert.equal(engine._nodeItems()[0].delay, 42)
+  assert.equal(engine._nodeItems()[0].downloadFailed, undefined)
+})
+
+test('only anonymous per-outbound failure categories survive chunking, save and successful retest', async t=>{
+  const e=setup(t), raw=new (require('node:stream').PassThrough)()
+  const failures=[]
+  probe.probeLog(raw,failures,4)
+  raw.write('ERROR using outbound/vless[out-0]: REALITY verifi')
+  raw.write('cation failed sensitive-content\nERROR outbound/trojan[out-1]: tls: handshake failure\n')
+  raw.write('ERROR outbound/vless[out-2]: i/o timeout\nERROR outbound/socks[out-3]: connection refused\n')
+  raw.end('ERROR outbound/vless[out-17]: REALITY verification failed\n')
+  assert.deepEqual(failures,['reality','tls','timeout','connection'])
+  const items=failures.map((_,i)=>node('n'+i,48100+i))
+  e._normalizeState({nodes:items})
+  await e._recordMeasurements(items.map((node,i)=>({node,delay:0,failure:failures[i]})))
+  const disk=fs.readFileSync(e.stateFile,'utf8')
+  assert.ok(!disk.includes('sensitive-content'))
+  e._normalizeState(JSON.parse(disk))
+  assert.deepEqual(e._nodeItems().map(n=>n.delayFailure),failures)
+  await e._recordMeasurements([{node:items[0],delay:12}])
+  assert.equal(e._nodeItems()[0].delayFailure,undefined)
+})
+
+test('single and batch probes classify invalid credentials separately from timeout', async t=>{
+  const e=setup(t)
+  e._normalizeState({nodes:[node('one',48101),node('two',48102)]})
+  e._withProbeCore=async (nodes,_cb,_signal,failures)=>{
+    failures[0]='reality'
+    if(nodes.length===2)failures[1]='timeout'
+    return nodes.map(()=>0)
+  }
+  assert.deepEqual((await e.testNodeDelays(['one','two'])).map(r=>r.delayFailure),['reality','timeout'])
+  assert.equal((await e.testNodeDelays(['one']))[0].delayFailure,'reality')
 })

@@ -26,8 +26,12 @@ const crypto = require('node:crypto');
 const tunAuth=require('./tun-authorization.cjs');
 const {countryForIp, createCountryResolver} = require('./node-country.cjs');
 const { spawn, execFile } = require('node:child_process');
+const { setTimeout: probeSleep } = require('node:timers/promises');
 
-const { parseShareLink, parseSubscriptionBody, normalizeNode, nodeDedupeKey } = require('./config/nodes.cjs');
+const subscriptionInput = require('./subscription-input.cjs');
+const { shareNode } = require('./config/node-share.cjs');
+const { isDeepStrictEqual } = require('node:util');
+const { parseShareLink, normalizeNode, nodeDedupeKey } = require('./config/nodes.cjs');
 const {
   DEFAULT_SETTINGS,
   ROUTE_PRESETS,
@@ -405,6 +409,7 @@ function requestJson(port, requestPath, options = {}) {
         host: '127.0.0.1',
         port,
         path: requestPath,
+        signal: options.signal,
         method,
         headers: {
           Accept: 'application/json',
@@ -436,9 +441,9 @@ function requestJson(port, requestPath, options = {}) {
   });
 }
 
-function runCommand(file, args, timeout = 15_000) {
+function runCommand(file, args, timeout = 15_000, signal) {
   return new Promise((resolve) => {
-    execFile(file, args, { timeout, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+    execFile(file, args, { timeout, signal, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
       resolve({
         ok: !err,
         code: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
@@ -495,9 +500,46 @@ function importIssue(error) {
   if (/Naive/i.test(msg)) return '此版本不含 Naive 所需的 Cronet 组件';
   if (/pqv/i.test(msg)) return 'REALITY 验证密钥无效或冲突';
   if (/transport/i.test(msg)) return '此版本不支持该传输方式';
-  if (/Clash YAML/i.test(msg)) return '暂不支持 Clash YAML，请改用分享链接或 sing-box JSON';
+  if (/Clash YAML/i.test(msg)) return 'Clash YAML 内容无效';
+  if (/HTML subscription/i.test(msg)) return '收到网页而非节点内容，请检查订阅地址';
+  if (/Clash plugin/i.test(msg)) return '插件或插件参数不受支持，已跳过节点';
+  if (/insecure Clash TLS/i.test(msg)) return '不接受要求跳过证书校验的 Clash 节点';
+  if (/Incomplete response/i.test(msg)) return '补充请求失败，已保留原有节点';
+  if (/Clash protocol|JSON protocol/i.test(msg)) return '此版本不支持该节点协议';
+  if (/Clash proxy|JSON outbound/i.test(msg)) return '节点配置无效，已跳过';
+  if (/file-backed/i.test(msg)) return '订阅不能引用本机文件';
+  if (/Snell version/i.test(msg)) return '不支持该 Snell 版本';
+  if (/JSON option/i.test(msg)) return '含不支持的节点选项，已跳过';
+  if (/SSH host_key/i.test(msg)) return 'SSH 节点需提供 host_key 以验证服务器';
+  if (/Encrypted QuantumVeil/i.test(msg)) return '无法导入需要解密的 QuantumVeil 链接';
+  if (/^Core rejected [a-z0-9]+$/i.test(msg)) return msg.split(' ').pop().toUpperCase()+' 节点未通过核心校验';
+  if (msg==='Core unavailable') return '本地核心无法执行配置校验';
+  if (msg==='Validation limit') return '无效节点过多，已停止校验';
+  if (msg==='Body too large') return '订阅内容过大（超过 10MB）';
   return '节点链接无效或协议不受支持';
 }
+
+// A local subscription edit must keep matching the provider's original
+// record, not an unrelated peer at the newly edited endpoint.
+function providerKeys(node) {
+  const endpoint = [node.type, node.server.toLowerCase(), node.serverPort];
+  const name = node.displayName || node.name;
+  const credential = [...endpoint, node.config.uuid, node.config.username, node.config.password, node.config.method];
+  const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  return {
+    identity: hash(nodeDedupeKey(node)),
+    reality: hash(node.config.tls?.reality || null),
+    namedCredential: hash([credential, name]),
+    credential: hash(credential),
+    namedEndpoint: hash([endpoint, name]),
+  };
+}
+
+function nodeRevision(node) {
+  return crypto.createHash('sha256').update(JSON.stringify([node.name, node.displayName, node.config])).digest('hex');
+}
+
+const { validHours, schedule, restoreSchedule, SubscriptionScheduler } = require('./subscription-schedule.cjs');
 
 class StandaloneEngine {
   constructor(opts = {}) {
@@ -547,8 +589,9 @@ class StandaloneEngine {
     this.startTimeMs = 0;
     this.versionCache = {};
     this._probeAbort = new AbortController();
-    this._probeProgress = null;
-    this._speedTesting = false;
+    this._probeBatch = null;
+    this._cancelledTests = new Set();
+    this._probePorts = new Set();
     // 站点连通目录（自定义分组/站点/logo）：持久化到 desktop-data/tool-sites.json，
     // 与 NetworkTools 共享同一实例，CRUD 后 getMeta/siteCheck 立即生效。
     this.siteCatalogFile = path.join(this.dataDir, 'tool-sites.json');
@@ -597,6 +640,8 @@ class StandaloneEngine {
     this._tunReason = '当前环境无临时 TUN 权限，请使用普通用户启动完整客户端。';
     this._lease = ['darwin','win32'].includes(process.platform) ? new Lease(this.dataDir,adapter(process.platform,runCommand,this.dataDir)) : null;
     this._opChain = Promise.resolve();
+    this.subscriptionScheduler = new SubscriptionScheduler(this);
+    this._deferredSubscriptions = new Set();
 
     this._routes = [];
 
@@ -732,6 +777,9 @@ class StandaloneEngine {
       typeof settings.testUrl === 'string' && /^https?:\/\//i.test(settings.testUrl)
         ? settings.testUrl.slice(0, 500)
         : base.settings.testUrl;
+    if (settings.testUrlVersion !== 2 && settings.testUrl === 'https://www.gstatic.com/generate_204')
+      settings.testUrl = probe.PING_URL;
+    settings.testUrlVersion = 2;
 
     const nodes = [];
     const seenIds = new Set();
@@ -757,10 +805,13 @@ class StandaloneEngine {
         id: String(s.id),
         name: typeof s.name === 'string' && s.name.trim() ? s.name.trim() : '未命名订阅',
         url: String(s.url),
+        ...(Array.isArray(s.supplementalAgents) ? {supplementalAgents:subscriptionInput.agents.filter(a=>s.supplementalAgents.includes(a))} : {}),
+        ...(subscriptionInput.agents.includes(s.preferredAgent) ? {preferredAgent:s.preferredAgent} : {}),
         enabled: s.enabled !== false,
         createdAt: s.createdAt || nowIso(),
         updatedAt: s.updatedAt || nowIso(),
         lastError: s.lastError || null,
+        ...restoreSchedule(s),
       }));
 
     // Preserve the full routing-group model (custom groups, node bindings,
@@ -834,6 +885,7 @@ class StandaloneEngine {
       if (used.has(name)) {
         let i = 2;
         while (used.has(`${name} ${i}`)) i += 1;
+        node.displayName ||= node.name;
         node.name = `${name} ${i}`;
         name = node.name;
       }
@@ -878,6 +930,11 @@ class StandaloneEngine {
       } else raw = migrated;
     }
     this._normalizeState(raw);
+    if (source === 'existing' && Array.isArray(raw.subscriptions) &&
+        raw.subscriptions.some(s=>s?.url && s.id && !validHours(s.autoUpdateHours))) {
+      const migrated = raw.subscriptions.map(s=>s?.url && s.id ? { ...s, ...restoreSchedule(s) } : s);
+      await this._saveState(false, { ...raw, subscriptions: migrated });
+    }
 
     // A stale "system proxy enabled" flag from a crashed previous run: the OS
     // setting may still point at our old port, so keep the flag (the user can
@@ -985,12 +1042,15 @@ class StandaloneEngine {
       isManual: !n.subscriptionId,
       delay: n.measurement?.delay ?? 0,
       lastTest: n.measurement?.at,
+      ...(n.measurement?.delay === 0 && Object.hasOwn(probe.failureLabels, n.measurement.failure)
+        ? { delayFailure: n.measurement.failure } : {}),
       downloadFailed: n.measurement?.speed?.failed,
       downloadSpeed: n.measurement?.speed?.mbps,
       downloadSpeedAt: n.measurement?.speed?.testedAt,
       downloadBytes: n.measurement?.speed?.bytes,
       downloadDurationMs: n.measurement?.speed?.durationMs,
-      config: typeof n.config === 'string' ? n.config : JSON.stringify(n.config || {}),
+      ...(n.displayName ? { displayName: n.displayName } : {}),
+      ...(n.localOverride ? { localOverride: true } : {}),
     }));
   }
 
@@ -1262,6 +1322,7 @@ class StandaloneEngine {
 
   _coreRequest(method, apiPath, options = {}) {
     return requestJson(this.coreApiPort, apiPath, {
+      signal: options.signal,
       method,
       body: options.body,
       headers: { Authorization: `Bearer ${this.coreSecret}` },
@@ -1275,7 +1336,7 @@ class StandaloneEngine {
       throw new HttpError(409,'请先更新到支持临时 TUN 授权的核心（r2 或更高）');
   }
 
-  async _startCoreLow() {
+  async _startCoreLow(strictSelection = false) {
     if(this._shuttingDown)throw Error('应用正在退出');
     if (this.running && this.child) return this.getStatus();
     if(this.settings.tun&&!this._tunAllowed)throw new HttpError(403,this._tunReason);
@@ -1408,11 +1469,12 @@ class StandaloneEngine {
           }
           if (!egress.following(this.state.egress)) this.state.settings.selectedNode = selected;
         } catch (err) {
-          if (egress.active(this.state.egress)) throw err;
+          if (strictSelection || egress.active(this.state.egress)) throw err;
           this._engineLog(`未能恢复节点选择：${err.message || err}`);
         }
       }
 
+      this._deferredSubscriptions.clear();
       this._startTrafficPolling();
       return this.getStatus();
     } catch (err) {
@@ -1736,6 +1798,7 @@ class StandaloneEngine {
           throw new HttpError(400, '测试地址必须是以 http:// 或 https:// 开头的有效地址');
         }
         next.testUrl = url;
+        next.testUrlVersion = 2;
       }
       if ('mode' in patch) {
         if (!MODES.includes(patch.mode)) throw new HttpError(400, '无效的代理模式');
@@ -1889,6 +1952,27 @@ class StandaloneEngine {
     const previousRevision=this.state.egressRevision||0;
     const next=follow?'proxy-main':name;
     const old=oldFollow?'proxy-main':previous;
+    // A background refresh of an unrelated subscription intentionally left the
+    // live core alone. Load its new outbounds before first selecting one.
+    if(this.running && !follow && this._deferredSubscriptions.has(node.subscriptionId)){
+      await this._writeRuntimeConfig(true,true);
+      try {
+        await this._stopCoreLow();
+        this.settings.selectedNode=name;
+        if(policy)policy.follow=false;
+        if(egress.active(policy)&&next!==old)this.state.egressRevision=previousRevision+1;
+        await this._startCoreLow(true);
+        await this._saveState(true);
+      } catch(err) {
+        this.settings.selectedNode=previous;
+        if(policy)policy.follow=oldFollow;
+        this.state.egressRevision=previousRevision;
+        if(this.child || this.running)await this._stopCoreLow();
+        await this._startCoreLow(true);
+        throw new HttpError(400,'切换订阅节点失败，已恢复原选择');
+      }
+      return {selectedNode:next};
+    }
     try {
       // The generated route always uses proxy, including in global mode.
       // GLOBAL is a synthetic Clash selector and may not accept writes.
@@ -1931,16 +2015,59 @@ class StandaloneEngine {
     });
   }
 
-  async _recordMeasurements(rows) {
+  get _speedTesting() { return !!this._probeBatch; }
+
+  _cancelNodeTests(id) {
+    if (typeof id !== 'string' || !id || id.length > 128) throw new HttpError(400, '无效测速批次');
+    // A cancellation may arrive before a worker request, or between two pages.
+    this._cancelledTests.add(id);
+    if (this._cancelledTests.size > 128) this._cancelledTests.delete(this._cancelledTests.values().next().value);
+    const batch = this._probeBatch;
+    if (batch?.id === id) batch.controller.abort();
+    return { cancelled: batch?.id === id };
+  }
+
+  _testProgress() {
+    const items = [...(this._probeBatch?.jobs.values() || [])].filter(item => item.id);
+    return { ...items[0], items };
+  }
+
+  async _runProbe({ batchId, mixed, nodeId }, run) {
+    if (batchId !== undefined && (typeof batchId !== 'string' || !batchId || batchId.length > 128))
+      throw new HttpError(400, '无效测速批次');
+    const id = batchId || crypto.randomUUID();
+    if (this._cancelledTests.has(id)) throw new HttpError(409, '测速已取消');
+    const current = this._probeBatch;
+    if (current && (current.id !== id || !current.mixed || !mixed || current.jobs.size >= 10 || current.jobs.has(nodeId)))
+      throw new HttpError(409, '已有测速正在进行，请稍候');
+    const batch = this._probeBatch ||= { id, mixed, jobs: new Map(), controller: new AbortController() };
+    const progress = { id: nodeId };
+    batch.jobs.set(nodeId, progress);
+    const signal = AbortSignal.any([this._probeAbort.signal, batch.controller.signal]);
+    try {
+      signal.throwIfAborted();
+      return await run(signal, progress);
+    } catch (error) {
+      if (signal.aborted) throw new HttpError(409, '测速已取消');
+      throw error;
+    } finally {
+      batch.jobs.delete(nodeId);
+      if (!batch.jobs.size) this._probeBatch = null;
+    }
+  }
+
+  async _recordMeasurements(rows, signal = this._probeAbort.signal) {
     await this._exclusive(async () => {
-      this._probeAbort.signal.throwIfAborted();
+      signal.throwIfAborted();
       const current = new Map(this.state.nodes.map(n => [n.id, n]));
       const changes = [];
-      for (const { node, delay, speed } of rows) {
+      for (const { node, delay, speed, failure } of rows) {
         const target = current.get(node.id);
         if (!target || nodeDedupeKey(target) !== nodeDedupeKey(node)) continue;
         changes.push([target, target.measurement]);
         target.measurement = { ...target.measurement, delay, at: Date.now(), ...(speed ? { speed } : {}) };
+        if (!delay && Object.hasOwn(probe.failureLabels, failure)) target.measurement.failure = failure;
+        else delete target.measurement.failure;
       }
       if (!changes.length) return;
       try {
@@ -1953,12 +2080,12 @@ class StandaloneEngine {
     });
   }
 
-  async _testPage(nodes, url, timeout) {
-    const signal = this._probeAbort.signal;
+  async _testPage(nodes, url, timeout, signal) {
     let delays;
+    const failures = [];
     try {
       delays = await this._withProbeCore(nodes, ports =>
-        Promise.all(ports.map(port => probe.realPing(port, url, signal, timeout))));
+        Promise.all(ports.map((port, i) => probe.realPing(port, url, signal, timeout, reason => { failures[i] ||= reason; }))), signal, failures);
     } catch (error) {
       signal.throwIfAborted();
       // A bad outbound must not mark every other node as unreachable.
@@ -1966,34 +2093,34 @@ class StandaloneEngine {
         const size = Math.floor(nodes.length / 2);
         if (size <= 10) {
           for (let i = 0; i < nodes.length; i += 10)
-            await Promise.all(nodes.slice(i, i + 10).map(n => this._testPage([n], url, timeout)));
+            await Promise.all(nodes.slice(i, i + 10).map(n => this._testPage([n], url, timeout, signal)));
         } else {
           for (let i = 0; i < nodes.length; i += size)
-            await this._testPage(nodes.slice(i, i + size), url, timeout);
+            await this._testPage(nodes.slice(i, i + size), url, timeout, signal);
         }
         return;
       }
-      this._engineLog('节点测速核心启动失败：' + error.message);
+      failures[0] = error.message.includes('配置校验失败') ? 'config' : 'core';
+      this._engineLog(probe.failureLabels[failures[0]]);
       delays = [0];
     }
-    await this._recordMeasurements(nodes.map((node, i) => ({ node, delay: delays[i] })));
+    await this._recordMeasurements(nodes.map((node, i) => ({ node, delay: delays[i], failure: failures[i] })), signal);
   }
 
-  async testNodeDelays(ids, url, timeout = 5000) {
+  async testNodeDelays(ids, url, timeout = 5000, batchId) {
     if (!Array.isArray(ids) || !ids.length || ids.length > 1000) throw new HttpError(400, '请选择 1–1000 个节点');
     if (url && (typeof url !== 'string' || !/^https?:\/\//i.test(url) || url.length > 1000))
       throw new HttpError(400, '测速地址不是有效的 URL');
     const selected = new Set(ids);
-    const nodes = this.state.nodes.filter(n => selected.has(n.id) && n.enabled !== false);
+    // Editing a node updates the live record in place. Keep the tested
+    // configuration immutable until _recordMeasurements compares identities.
+    const nodes = this.state.nodes.filter(n => selected.has(n.id) && n.enabled !== false).map(deepClone);
     if (nodes.length !== selected.size) throw new HttpError(400, '节点不存在或已停用');
-    if (this._speedTesting) throw new HttpError(409, '已有测速正在进行，请稍候');
-    this._speedTesting = true;
-    try {
-      await this._testPage(nodes, url || this.settings.testUrl || probe.PING_URL, Math.min(15000, Math.max(1000, Math.floor(timeout) || 5000)));
-      return this._nodeItems().filter(n => selected.has(n.id)).map(({ id, delay, lastTest }) => ({ id, delay, lastTest }));
-    } finally {
-      this._speedTesting = false;
-    }
+    return this._runProbe({ batchId }, async signal => {
+      await this._testPage(nodes, url || this.settings.testUrl || probe.PING_URL,
+        Math.min(15000, Math.max(1000, Math.floor(timeout) || 5000)), signal);
+      return this._nodeItems().filter(n => selected.has(n.id)).map(({ id, delay, lastTest, delayFailure }) => ({ id, delay, lastTest, ...(delayFailure ? {delayFailure} : {}) }));
+    });
   }
 
   async probeDelay(name, url, timeout) {
@@ -2064,7 +2191,7 @@ class StandaloneEngine {
     finally { await fsp.rm(file,{force:true}); }
   }
 
-  async _mutateState(mutator) {
+  async _mutateState(mutator, subscriptionChange = null) {
     return this._exclusive(async () => {
       const prevState=deepClone(this.state);
       const wasRunning=this.running;
@@ -2080,10 +2207,15 @@ class StandaloneEngine {
         // Validate in a private candidate file while the live controller,
         // runtime config, and child process are still untouched.
         if(wasRunning&&enabled.length)await this._writeRuntimeConfig(true,true);
+        if(wasRunning && subscriptionChange && !subscriptionChange.active){
+          await this._saveState(true);
+          this._deferredSubscriptions.add(subscriptionChange.id);
+          return result;
+        }
         applying=true;
         if(wasRunning)await this._stopCoreLow();
         if(enabled.length){
-          if(wasRunning)await this._startCoreLow();
+          if(wasRunning)await this._startCoreLow(!!subscriptionChange);
           else await this._writeRuntimeConfig(true);
         }
         await this._saveState(true);
@@ -2117,7 +2249,8 @@ class StandaloneEngine {
   _makeNode(parsed, extra = {}) {
     const config = { ...(parsed.config && typeof parsed.config === 'object' ? parsed.config : {}) };
     delete config.tag;
-    const name = this._uniqueNodeName(extra.name || parsed.name || `${parsed.server}:${parsed.serverPort}`);
+    const displayName = extra.displayName || extra.name || parsed.name || `${parsed.server}:${parsed.serverPort}`;
+    const name = this._uniqueNodeName(extra.name || displayName);
     return normalizeNode({
       id: `node-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
       name,
@@ -2127,6 +2260,8 @@ class StandaloneEngine {
       enabled: true,
       source: extra.source || 'manual',
       ...(extra.subscriptionId ? { subscriptionId: extra.subscriptionId } : {}),
+      ...(name !== displayName ? { displayName } : {}),
+      ...(parsed.shareUrl ? { shareUrl: parsed.shareUrl } : {}),
       config,
       createdAt: nowIso(),
       updatedAt: nowIso(),
@@ -2138,6 +2273,7 @@ class StandaloneEngine {
     if (input && typeof input.link === 'string' && input.link.trim()) {
       try {
         parsed = parseShareLink(input.link.trim());
+        parsed.shareUrl = input.link.trim();
       } catch (err) {
         throw new HttpError(400, importIssue(err));
       }
@@ -2227,7 +2363,8 @@ class StandaloneEngine {
       this.state.nodes.push(node);
       if (!this.state.settings.selectedNode) this.state.settings.selectedNode = node.name;
     });
-    return { nodes: this._nodeItems(), node };
+    const nodes = this._nodeItems();
+    return { nodes, node: nodes.find(item => item.id === node.id) };
   }
 
   async importNodeLinks(text) {
@@ -2235,12 +2372,12 @@ class StandaloneEngine {
     if (!raw) throw new HttpError(400, '请粘贴节点分享链接');
     let parsed;
     try {
-      parsed = parseSubscriptionBody(raw, { sourceLabel: '导入' });
+      parsed = await subscriptionInput.validated(raw,this.coreBin());
     } catch (err) {
-      throw new HttpError(400, `无法解析节点链接：${err.message || err}`);
+      throw new HttpError(400, importIssue(err));
     }
     const list = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
-    if (!list.length) throw new HttpError(400, importIssue(parsed?.errors?.[0]));
+    if (!list.length) throw new HttpError(400, [...new Set(parsed.errors.map(importIssue))].slice(0,4).join('；') || importIssue());
     const addedNodes = [];
     await this._mutateState(() => {
       for (const item of list) {
@@ -2256,8 +2393,19 @@ class StandaloneEngine {
       nodes: this._nodeItems(),
       added: addedNodes.length,
       skipped: Number(parsed?.skipped) || 0,
-      ...(Array.isArray(parsed?.errors) && parsed.errors.length ? { errors: parsed.errors.slice(0, 8).map(importIssue) } : {}),
+      ...(Array.isArray(parsed?.errors) && parsed.errors.length ? { errors: [...new Set(parsed.errors.map(importIssue))].slice(0,8) } : {}),
     };
+  }
+
+  nodeDetails(id, share = false) {
+    const node = this.state.nodes.find(item => item.id === id);
+    if (!node) throw new HttpError(404, '节点不存在');
+    if (share) {
+      const link = shareNode({ ...node, name: node.displayName || node.name });
+      if (!link) throw new HttpError(422, '当前配置不能无损转换为节点 URL，请查看完整配置');
+      return { link };
+    }
+    return { name: node.displayName || node.name, config: deepClone(node.config), revision: nodeRevision(node) };
   }
 
   async updateNode(id, patch) {
@@ -2266,15 +2414,40 @@ class StandaloneEngine {
     await this._mutateState(() => {
       const target = this.state.nodes.find((n) => n.id === id);
       if (!target) throw new Error('节点不存在');
+      if (patch?.config !== undefined) {
+        if (patch.revision !== nodeRevision(target)) throw new Error('节点已变化，请关闭并重新打开编辑窗口');
+        const cfg = patch.config;
+        if (!cfg || cfg.type !== target.config.type || typeof cfg.server !== 'string' || !cfg.server ||
+            /[\s/?#@]/.test(cfg.server)) throw new Error('请检查协议和服务器地址');
+        if (!Number.isInteger(cfg.server_port) || cfg.server_port < 1 || cfg.server_port > 65535)
+          throw new Error('端口必须是 1–65535 的整数');
+        let updated;
+        try {
+          updated = normalizeNode({ name: target.name, config: cfg });
+          if (!isDeepStrictEqual(updated.config, cfg)) throw new Error();
+        } catch { throw new Error('配置无效，请检查协议字段、凭据和 TLS 参数'); }
+        if (!isDeepStrictEqual(target.config, updated.config)) {
+          if (target.subscriptionId) target.localOverride ||= providerKeys(target);
+          target.config = updated.config;
+          target.server = updated.server;
+          target.serverPort = updated.serverPort;
+          target.updatedAt = nowIso();
+          delete target.shareUrl;
+        }
+      }
       if (typeof patch?.enabled === 'boolean') target.enabled = patch.enabled;
-      if (typeof patch?.name === 'string' && patch.name.trim()) {
-        const newName = this._uniqueNodeName(patch.name.trim().slice(0, 120), id);
+      if (typeof patch?.name === 'string' && patch.name !== (target.displayName || target.name)) {
+        const newName = patch.name.trim();
+        if (!newName || newName !== patch.name || /[\r\n]/.test(newName)) throw new Error('请填写有效的节点名称，首尾不能有空格');
+        if (this._uniqueNodeName(newName, id) !== newName) throw new Error('节点名称已存在');
+        delete target.shareUrl;
         const wasSelected = this.state.settings.selectedNode === target.name;
         for(const g of this.state.routeGroups){
           if(Array.isArray(g.outbounds))g.outbounds=g.outbounds.map(value=>value===target.name?newName:value);
           if(g.target===target.name)g.target=newName;
         }
         for(const r of this.state.customRules)if(r.target===target.name)r.target=newName;
+        delete target.displayName;
         target.name = newName;
         target.updatedAt = nowIso();
         if (wasSelected) this.state.settings.selectedNode = newName;
@@ -2353,64 +2526,63 @@ class StandaloneEngine {
   }
 
   async testNodeDownloadSpeed(id, options = {}) {
-    const node = this.state.nodes.find(n => n.id === id);
-    if (!node || node.enabled === false) throw new HttpError(400, '节点不存在或已停用');
-    if (this._speedTesting) throw new HttpError(409, '已有测速正在进行，请稍候');
+    const current = this.state.nodes.find(n => n.id === id);
+    if (!current || current.enabled === false) throw new HttpError(400, '节点不存在或已停用');
+    const node = deepClone(current);
+    const pingUrl = options.pingUrl || this.settings.testUrl || probe.PING_URL;
+    if (typeof pingUrl !== 'string' || !/^https?:\/\//i.test(pingUrl) || pingUrl.length > 1000)
+      throw new HttpError(400, '延迟测试地址不是有效的 URL');
     const url = options.url || probe.DOWNLOAD_URL;
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || url.length > 1000)
       throw new HttpError(400, '测速地址不是有效的 URL');
     const timeout = Math.min(60000, Math.max(10000, Math.floor(Number(options.timeoutMs)) || 10000));
-    const signal = this._probeAbort.signal;
-    this._speedTesting = true;
-    let delay = 0, speed, failure;
-    try {
+    return this._runProbe({ batchId: options.batchId, nodeId: id, mixed: options.mixed === true }, async (signal, progress) => {
+      let delay = 0, speed, failure;
+      const failures = [];
       try {
         speed = await this._withProbeCore([node], async ([port]) => {
-          delay = await probe.realPing(port, this.settings.testUrl || probe.PING_URL, signal);
+          delay = await probe.realPing(port, pingUrl, signal, 5000, reason => { failures[0] ||= reason; });
           if (!delay) throw Error('节点延迟测试失败');
-          return probe.download(port, url, timeout, signal, result => {
-            this._probeProgress = { id, mbps: result.mbps, delay };
-          });
-        });
+          progress.delay = delay;
+          return probe.download(port, url, timeout, signal, result => { progress.mbps = result.mbps; });
+        }, signal, failures);
       } catch (error) {
         signal.throwIfAborted();
         failure = error;
       }
       const testedAt = nowIso();
-      await this._recordMeasurements([{ node, delay, speed: speed ? { ...speed, testedAt } : { failed: true, testedAt } }]);
-      if (failure) throw new HttpError(502, '下载测速失败：' + failure.message);
-      return { nodeId: id, nodeName: node.name, downloadMbps: speed.mbps, downloadBytes: speed.bytes,
+      await this._recordMeasurements([{ node, delay, failure: failures[0], speed: speed ? { ...speed, testedAt } : { failed: true, testedAt } }], signal);
+      if (failure) throw new HttpError(502, '下载测速失败：' + (!delay && probe.failureLabels[failures[0]] || failure.message));
+      return { nodeId: id, nodeName: node.displayName || node.name, downloadMbps: speed.mbps, downloadBytes: speed.bytes,
         durationMs: speed.durationMs, testedAt, url, delay };
-    } finally {
-      this._probeProgress = null;
-      this._speedTesting = false;
-    }
+    });
   }
 
-  async _withProbeCore(nodes, measure) {
-    const signal = this._probeAbort.signal;
+  async _withProbeCore(nodes, measure, signal = this._probeAbort.signal, failures = []) {
     signal.throwIfAborted();
     const bin = this.coreBin();
     const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pbox-speed-'));
     let child;
     const onCancel = () => child?.kill('SIGTERM');
+    const used = new Set();
     try {
-      const used = new Set();
       let attempts = 0;
       while (used.size <= nodes.length) {
         if (++attempts > nodes.length * 2 + 16) throw Error('无法分配测速端口');
         signal.throwIfAborted();
-        used.add(await findFreePort());
+        const port = await findFreePort();
+        if (this._probePorts.has(port)) continue;
+        this._probePorts.add(port);
+        used.add(port);
       }
       const [controllerPort, ...ports] = used;
       const secret = crypto.randomBytes(18).toString('hex');
       const config = probe.config(nodes, ports, controllerPort, secret);
       const configPath = path.join(tempDir, 'speed-config.json');
       await fsp.writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-      const checked = await runCommand(bin, ['check', '-c', configPath], 15_000);
+      const checked = await runCommand(bin, ['check', '-c', configPath], 15_000, signal);
       if (!checked.ok) {
-        const detail = stripAnsi(`${checked.stderr}\n${checked.stdout}`).trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' | ');
-        throw new Error(`测速配置校验失败${detail ? `：${detail}` : ''}`);
+        throw new Error('测速配置校验失败');
       }
       signal.throwIfAborted();
       const env = { ...process.env };
@@ -2418,28 +2590,20 @@ class StandaloneEngine {
       child = spawn(bin, ['run', '-c', configPath], {
         cwd: tempDir,
         env,
-        stdio: ['ignore', 'ignore', 'pipe'],
+        stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       });
       signal.addEventListener('abort', onCancel, { once: true });
       const started = Date.now();
       let exited = false;
-      let exitInfo = '';
-      let stderrTail = '';
-      child.stderr?.on('data', (chunk) => {
-        stderrTail = (stderrTail + chunk.toString()).slice(-2000);
-      });
-      child.once('error', (err) => {
-        exited = true;
-        exitInfo = err.message || String(err);
-      });
-      child.once('exit', (code, signal) => {
-        exited = true;
-        exitInfo = `exit ${code}${signal ? ` ${signal}` : ''}`;
-      });
+      probe.probeLog(child.stdout, failures, nodes.length);
+      probe.probeLog(child.stderr, failures, nodes.length);
+      child.once('error', () => { exited = true; });
+      child.once('exit', () => { exited = true; });
       let ready = false;
       const readyDeadline = Date.now() + 15_000;
       while (Date.now() < readyDeadline) {
+        signal.throwIfAborted();
         if (exited) break;
         try {
           const probe = await requestJson(controllerPort, '/version', {
@@ -2456,10 +2620,9 @@ class StandaloneEngine {
         await sleep(80);
       }
       if (!ready) {
-        const tail = stripAnsi(stderrTail).trim().split(/\r?\n/).filter(Boolean).slice(-1)[0] || '';
-        throw new Error(`临时测速核心启动失败${exitInfo ? `（${exitInfo}）` : ''}${tail ? `：${tail.slice(0, 180)}` : ''}`);
+        throw new Error('临时测速核心启动失败');
       }
-      await sleep(Math.max(0, 1000 - (Date.now() - started)));
+      await probeSleep(Math.max(0, 1000 - (Date.now() - started)), undefined, { signal });
       signal.throwIfAborted();
       if (exited) throw Error('临时测速核心提前退出');
       return await measure(ports);
@@ -2478,6 +2641,7 @@ class StandaloneEngine {
           /* ignore */
         }
       }
+      for (const port of used) this._probePorts.delete(port);
       if (tempDir) {
         try {
           await fsp.rm(tempDir, { recursive: true, force: true });
@@ -2490,7 +2654,7 @@ class StandaloneEngine {
 
   // ───────────────────────────── subscriptions ─────────────────────────────
 
-  async _fetchSubscription(url, nameHint) {
+  async _fetchSubscription(url, nameHint, sub) {
     let parsedUrl;
     try {
       parsedUrl = new URL(url);
@@ -2500,40 +2664,39 @@ class StandaloneEngine {
     if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
       throw new HttpError(400, '订阅地址仅支持 http/https');
     }
-    let text = '';
+    const old = sub ? this.state.nodes.filter(n=>n.subscriptionId===sub.id && !n.localOverride) : [];
     try {
-      const res = await fetch(parsedUrl.href, {
-        redirect: 'follow',
-        signal: AbortSignal.timeout(25_000),
-        headers: {
-          'User-Agent': 'PBox-Desktop/1.0 (standalone)',
-          Accept: '*/*',
-        },
-      });
-      if (!res.ok) throw new Error(`订阅服务器返回 HTTP ${res.status}`);
-      text = await res.text();
+      const {parsed,agent,supplemental} = await subscriptionInput.negotiate(url,this.coreBin(),old,sub?.preferredAgent,sub?.supplementalAgents);
+      return {list:parsed.nodes,skipped:parsed.skipped,agent,supplemental,errors:[...new Set(parsed.errors.map(importIssue))]};
     } catch (err) {
-      const msg = err?.name === 'TimeoutError' ? '请求订阅超时（25 秒）' : /^订阅服务器返回 HTTP \d+$/.test(err?.message) ? err.message : '订阅刷新失败';
-      throw new HttpError(502, `获取订阅失败：${msg}`);
+      if (err.name==='TimeoutError') throw new HttpError(502,'获取订阅超时（25 秒）');
+      if (/^HTTP [0-9]{3}$/.test(err.message)) throw new HttpError(502,'订阅服务器返回 '+err.message);
+      if (err instanceof TypeError) throw new HttpError(502,'获取订阅失败');
+      throw new HttpError(400,importIssue(err));
     }
-    if (!text.trim()) throw new HttpError(400, '订阅返回内容为空');
-    if (text.length > 10 * 1024 * 1024) throw new HttpError(400, '订阅内容过大（超过 10MB）');
-    let parsed;
-    try {
-      parsed = parseSubscriptionBody(text, { sourceLabel: '订阅' });
-    } catch (err) {
-      throw new HttpError(400, `无法解析订阅内容：${err.message || err}`);
-    }
-    const list = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
-    if (!list.length) throw new HttpError(400, importIssue(parsed.errors?.[0]));
-    return { list, skipped: Number(parsed?.skipped) || 0, errors: Array.isArray(parsed?.errors) ? parsed.errors.map(importIssue) : [] };
   }
 
   async listSubscriptions() {
     return { subscriptions: this._subscriptionViews() };
   }
 
+  async updateSubscription(id, input) {
+    if (!validHours(input?.autoUpdateHours)) throw new HttpError(400,'订阅间隔必须为 0 至 87600 的整数小时');
+    return this._exclusive(async () => {
+      const s = this.state.subscriptions.find(x=>x.id===id);
+      if (!s) throw new HttpError(404,'订阅不存在');
+      const previous = {...s};
+      Object.assign(s, schedule(input.autoUpdateHours));
+      try { await this._saveState(true); }
+      catch (err) { Object.assign(s, previous); throw err; }
+      const subscriptions = this._subscriptionViews();
+      return {subscription: subscriptions.find(x=>x.id===id), subscriptions};
+    });
+  }
+
   async addSubscription(input) {
+    if (input?.autoUpdateHours !== undefined && !validHours(input.autoUpdateHours))
+      throw new HttpError(400,'订阅间隔必须为 0 至 87600 的整数小时');
     const url = String(input?.url || '').trim();
     if (!url) throw new HttpError(400, '请输入订阅地址');
     const name = String(input?.name || '').trim().slice(0, 80) || (() => {
@@ -2547,7 +2710,7 @@ class StandaloneEngine {
     const id = `sub-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
     const stamp = nowIso();
     await this._mutateState(() => {
-      this.state.subscriptions.push({ id, name, url, enabled: true, createdAt: stamp, updatedAt: stamp, lastError: null });
+      this.state.subscriptions.push({ id, name, url, preferredAgent:fetched.agent, supplementalAgents:fetched.supplemental, enabled: true, createdAt: stamp, updatedAt: stamp, lastError: null, ...schedule(input.autoUpdateHours) });
       for (const item of fetched.list) {
         this.state.nodes.push(this._makeNode(item, { source: 'subscription', subscriptionId: id }));
       }
@@ -2555,7 +2718,7 @@ class StandaloneEngine {
         const first = this._enabledNodes()[0];
         if (first) this.state.settings.selectedNode = first.name;
       }
-    });
+    }, {id,active:false});
     const subscription = this._subscriptionViews().find((s) => s.id === id) || null;
     return {
       nodes: this._nodeItems(),
@@ -2567,21 +2730,32 @@ class StandaloneEngine {
     };
   }
 
-  async refreshSubscription(id,stillValid) {
-    const sub = structuredClone(this.state.subscriptions.find((s) => s.id === id));
-    if (!sub) throw new HttpError(404, '订阅不存在');
-    let fetched;
-    try {
-      fetched = await this._fetchSubscription(sub.url, sub.name);
-    } catch (err) {
-      const current=this.state.subscriptions.find(s=>s.id===id);
-      if (current && current.url===sub.url && current.updatedAt===sub.updatedAt && (!stillValid || stillValid())) {
-        current.lastError=err instanceof HttpError ? err.message : '订阅刷新失败';
-        await this._saveState();
+  refreshSubscription(id, stillValid) {
+    return this.subscriptionScheduler.enqueue(id, async () => {
+      if (this._shuttingDown || (stillValid && !stillValid())) throw new HttpError(409,'订阅计划已变化');
+      const sub = structuredClone(this.state.subscriptions.find(s=>s.id===id));
+      if (!sub) throw new HttpError(404, '订阅不存在');
+      try {
+        const fetched = await this._fetchSubscription(sub.url, sub.name, sub);
+        return await this._applySubscription(sub, fetched, stillValid);
+      } catch (err) {
+        await this._exclusive(async () => {
+          const current=this.state.subscriptions.find(s=>s.id===id);
+          if (this._shuttingDown || !current || current.url!==sub.url || current.updatedAt!==sub.updatedAt || (stillValid && !stillValid())) return;
+          current.lastError = /^订阅中的|^正在使用的节点/.test(err.message) ? err.message : '订阅刷新失败，已保留原配置';
+          Object.assign(current, schedule(current.autoUpdateHours, Date.now(), Math.min(11,(current.updateFailures||0)+1)));
+          await this._saveState();
+        });
+        throw err instanceof HttpError ? err : new HttpError(502,'订阅刷新失败');
       }
-      throw err instanceof HttpError ? err : new HttpError(502, err.message || String(err));
-    }
+    });
+  }
+
+  async _applySubscription(sub, fetched, stillValid) {
+    const id = sub.id;
+    const change = { id, active:false };
     await this._mutateState(() => {
+      if(this._shuttingDown) throw new Error('应用正在退出');
       const liveSub = this.state.subscriptions.find((s) => s.id === id);
       if ((stillValid && !stillValid()) || !liveSub || sub.url!==liveSub.url || liveSub.updatedAt!==sub.updatedAt) throw new Error('恢复设置或订阅已变化');
       if (!liveSub) throw new Error('订阅已不存在');
@@ -2596,6 +2770,8 @@ class StandaloneEngine {
       for(const n of old.values()){
         if(this.state.customRules?.some(r=>r.target===n.name || r.target===n.id))linked.add(n.id);
       }
+      const selected = !egress.following(policy) && old.get(this._selectedNodeName());
+      change.active = !!selected || [...old.values()].some(n=>linked.has(n.id));
       // Resolve stable identities before allocating names. A recycled display
       // name alone never grants access to existing route / failover targets.
       const peers = [...old.values()];
@@ -2610,12 +2786,11 @@ class StandaloneEngine {
         }
         return map;
       };
-      const identity = n => {
-        if (!signatures.has(n)) signatures.set(n,nodeDedupeKey(n));
+      const keys = n => {
+        if (!signatures.has(n)) signatures.set(n, n.localOverride || providerKeys(n));
         return signatures.get(n);
       };
-      const endpoint = n => JSON.stringify([n.type,n.server.toLowerCase(),n.serverPort]);
-      const credential = n => JSON.stringify([endpoint(n),n.config.uuid,n.config.username,n.config.password,n.config.method]);
+      const credential = n => keys(n).credential;
       const bind = (key, unique = false) => {
         const prev=index(peers,key);
         const next=index(fetched.list,key);
@@ -2628,22 +2803,45 @@ class StandaloneEngine {
           claimed.add(prior.id);
         }
       };
-      bind(identity);
-      bind(n=>JSON.stringify([credential(n),n.name]));
+      bind(n=>keys(n).identity);
+      bind(n=>keys(n).namedCredential);
       bind(credential);
-      bind(n=>JSON.stringify([endpoint(n),n.name]),true);
+      bind(n=>keys(n).namedEndpoint,true);
+      // Keep unmatched overrides local to this subscription until explicitly
+      // deleted. A changed provider endpoint is a separate, untrusted record.
+      const unmatched = peers.filter(n => (n.localOverride || fetched.errors?.length) && !claimed.has(n.id));
+      if (unmatched.some(n=>!n.localOverride)) fetched.errors.unshift('部分节点解析失败，已保留未匹配的原节点');
+      for (const n of unmatched) claimed.add(n.id);
+      if (this.running && selected && !claimed.has(selected.id))
+        throw new Error('正在使用的节点已从订阅移除，请先切换节点或断开连接后重试');
       for (const n of peers) if(linked.has(n.id)&&!claimed.has(n.id)) throw new Error('订阅中的策略节点已移除或地址变更，请先重新配置主备或前置');
       const keep = this.state.nodes.filter(n=>n.subscriptionId!==id);
       const reserved = new Set([...keep,...peers.filter(n=>claimed.has(n.id))].map(n=>n.name));
-      this.state.nodes = keep;
+      this.state.nodes = [...keep, ...unmatched];
       for (const {item,prior} of rows) {
+        if (prior?.localOverride) {
+          const local = providerKeys(prior);
+          const incoming = providerKeys(item);
+          // Follow a provider short-ID rotation only on the original endpoint
+          // with untouched REALITY settings and unchanged verification keys.
+          const reality = prior.config.tls?.reality, next = item.config.tls?.reality;
+          const followsProvider = local.reality === prior.localOverride.reality;
+          if (reality && next && followsProvider && local.credential === incoming.credential &&
+              isDeepStrictEqual({...reality,short_id:null}, {...next,short_id:null})) {
+            prior.config.tls.reality = deepClone(next);
+          }
+          prior.localOverride = incoming;
+          this.state.nodes.push(prior);
+          continue;
+        }
         let name = prior?.name || item.name;
         if (!prior) {
           let i=2;
           while(reserved.has(name)) name=item.name+' '+i++;
         }
         reserved.add(name);
-        const fresh=this._makeNode(item,{name,source:'subscription',subscriptionId:id});
+        const displayName = prior ? prior.displayName || prior.name : item.name;
+        const fresh=this._makeNode(item,{name,displayName,source:'subscription',subscriptionId:id});
         if (prior) {
           fresh.id=prior.id;
           if (prior.measurement) fresh.measurement = prior.measurement;
@@ -2652,13 +2850,19 @@ class StandaloneEngine {
         }
         this.state.nodes.push(fresh);
       }
+      if (fetched.agent) {
+        liveSub.preferredAgent = fetched.agent;
+        liveSub.supplementalAgents = fetched.supplemental;
+      }
       liveSub.updatedAt = nowIso();
+      Object.assign(liveSub, schedule(liveSub.autoUpdateHours));
       liveSub.lastError = null;
       if (!this._enabledNodes().some((n) => n.name === this.state.settings.selectedNode)) {
         const next = this._enabledNodes()[0];
         this.state.settings.selectedNode = next ? next.name : '';
       }
-    });
+    }, change);
+    this.health.revision++;
     return {
       nodes: this._nodeItems(),
       added: fetched.list.length,
@@ -3584,36 +3788,54 @@ class StandaloneEngine {
     return this._runTool(() => this.networkTools.lookupIp(ip, language));
   }
 
-  async _toolsDnsLeak(lang = '') {
-    if (!this.running) {
+  async _toolsDnsLeak(socket) {
+    if (!this.running || this.stopping || this._starting) {
       throw new HttpError(400, '请先连接节点后再进行 DNS 泄漏检测（需要运行中的 P-BOX 核心 DNS）');
     }
-    const result = await this._runTool(() =>
-      this.networkTools.dnsLeak({
-        queryDns: async (domain) => {
-          const res = await this.queryDns(domain, 'A');
-          const raw = res && res.raw && typeof res.raw === 'object' ? res.raw : {};
-          const rule = raw.MatchedRule || raw.matchedRule || {};
-          const server = raw.DNSServer || raw.dnsServer || {};
+    const { mixedPort, mode, selectedNode } = this.settings;
+    if (mode === 'direct') throw new HttpError(400, '请切换到规则或全局代理模式后再检测');
+    const child = this.child;
+    const revision = this.state.egressRevision;
+    const controller = new AbortController();
+    const check = () => {
+      if (!this.running || this.stopping || this._starting || this.child !== child ||
+          this.settings.mixedPort !== mixedPort || this.settings.mode !== mode ||
+          this.settings.selectedNode !== selectedNode || this.state.egressRevision !== revision) {
+        controller.abort(new HttpError(409, '连接或节点已变化，请重新检测'));
+      }
+    };
+    const onClose = () => controller.abort(new HttpError(409, 'DNS 泄漏检测已取消'));
+    socket?.once('close', onClose);
+    const timer = setInterval(check, 150);
+    try {
+      const result = await this._runTool(() => this.networkTools.dnsLeak({
+        proxyPort: mixedPort,
+        signal: controller.signal,
+        queryDns: async domain => {
+          check();
+          controller.signal.throwIfAborted();
+          // Never call queryDns's offline system-resolver fallback here.
+          const res = await this._coreRequest('GET', '/dns/query?name=' + encodeURIComponent(domain) + '&type=A', { timeout: 11000, signal: controller.signal });
+          check();
+          controller.signal.throwIfAborted();
+          const raw = res.data;
+          if (res.status !== 200 || ![0, 3].includes(raw?.Status) || raw.TC || raw.Cached ||
+              ['reject', 'fakeip'].includes(raw.Outbound?.type)) throw Error('核心 DNS 无有效响应');
           return {
-            matchedRule: String(rule.description || rule.Description || rule.name || rule.Name || ''),
-            dnsServer: String(server.tag || server.Tag || ''),
-            dnsServerType: String(server.type || server.Type || ''),
+            matchedRule: raw.MatchedRule?.description || '',
+            dnsServer: raw.DNSServer?.tag || '',
+            dnsServerType: raw.DNSServer?.type || '',
+            direct: raw.Outbound?.type === 'direct',
           };
         },
-        proxyPort: this.settings.mixedPort,
-      }),
-    );
-    // bash.ws reports the HTTP requester IP of the result fetch (direct). While
-    // connected, show the actual proxy exit IP so the client IP matches the
-    // DNS path being tested.
-    try {
-      const exit = await this.networkTools.myIp({ proxyPort: this.settings.mixedPort, lang: String(lang || '').toLowerCase().startsWith('en') ? 'en' : 'zh-CN' });
-      if (exit && exit.ip) result.client_ip = exit.ip;
-    } catch {
-      /* keep bash.ws client IP */
+      }));
+      check();
+      controller.signal.throwIfAborted();
+      return result;
+    } finally {
+      socket?.off('close', onClose);
+      clearInterval(timer);
     }
-    return result;
   }
 
   async _toolsSpeedTest(input) {
@@ -3772,8 +3994,9 @@ class StandaloneEngine {
     add('PUT','/api/desktop/egress',({body})=>this.saveEgress(body));
     add('POST','/api/desktop/egress/follow',()=>this._exclusive(()=>this._selectNodeLow('',true)));
     add('PUT', '/api/desktop/select-node', ({ body }) => this.selectNode(String(body?.name || '')));
-    add('POST', '/api/desktop/nodes/delays', ({ body }) => this.testNodeDelays(body?.ids, body?.url));
-    add('GET', '/api/desktop/nodes/speed-progress', () => this._probeProgress || {});
+    add('POST', '/api/desktop/nodes/delays', ({ body }) => this.testNodeDelays(body?.ids, body?.url, 5000, body?.batchId));
+    add('POST', '/api/desktop/nodes/cancel-tests', ({ body }) => this._cancelNodeTests(body?.batchId));
+    add('GET', '/api/desktop/nodes/speed-progress', () => this._testProgress());
     add('GET', '/api/proxy/proxies', () => this.getProxies());
     add('PUT', /^\/api\/proxy\/proxies\/(?<group>[^/]+)\/?$/, async ({ params, body }) => {
       const group = decodeURIComponent(params.group);
@@ -3856,7 +4079,7 @@ class StandaloneEngine {
     );
     add('GET', '/api/desktop/tools/ip/myip', ({ query }) => this._toolsMyIp(query.get('lang') || ''));
     add('POST', '/api/desktop/tools/ip/lookup', ({ body }) => this._toolsLookupIp(body || {}));
-    add('GET', '/api/desktop/tools/dnsleak', ({ query }) => this._toolsDnsLeak(query.get('lang') || ''));
+    add('GET', '/api/desktop/tools/dnsleak', ({ req }) => this._toolsDnsLeak(req.socket));
     add('POST', '/api/desktop/tools/speedtest', ({ body }) => this._toolsSpeedTest(body || {}));
     add('GET', '/api/desktop/tools/speedtest/options', () => this.speedTests.getOptions());
     add('GET', '/api/desktop/tools/speedtest/servers', ({ query }) =>
@@ -3895,6 +4118,9 @@ class StandaloneEngine {
     add('GET', '/api/desktop/settings', () => this._settingsResponse());
     add('PATCH', '/api/desktop/settings', ({ body }) => this.updateSettings(body || {}));
     add('POST', '/api/desktop/nodes', ({ body }) => this.addNode(body || {}));
+    add('POST', /^\/api\/desktop\/nodes\/(?<id>[^/]+)\/(?<operation>details|share)\/?$/, ({ params }) =>
+      this.nodeDetails(decodeURIComponent(params.id), params.operation === 'share'),
+    );
     add('POST', '/api/desktop/nodes/import', ({ body }) => this.importNodeLinks(body?.text || ''));
     add('POST', '/api/desktop/nodes/delete-batch', ({ body }) => this.deleteNodes(body || {}));
     add('POST', /^\/api\/desktop\/nodes\/(?<id>[^/]+)\/speedtest\/?$/, ({ params, body }) =>
@@ -3910,6 +4136,9 @@ class StandaloneEngine {
     add('POST', '/api/desktop/subscriptions', ({ body }) => this.addSubscription(body || {}));
     add('POST', /^\/api\/desktop\/subscriptions\/(?<id>[^/]+)\/refresh\/?$/, ({ params }) =>
       this.refreshSubscription(decodeURIComponent(params.id)),
+    );
+    add('PUT', /^\/api\/desktop\/subscriptions\/(?<id>[^/]+)\/?$/, ({ params, body }) =>
+      this.updateSubscription(decodeURIComponent(params.id), body),
     );
     add('DELETE', /^\/api\/desktop\/subscriptions\/(?<id>[^/]+)\/?$/, ({ params }) =>
       this.deleteSubscription(decodeURIComponent(params.id)),
@@ -4132,6 +4361,7 @@ class StandaloneEngine {
     }
     this._logReady = true;
     await this.startApiServer();
+    this.subscriptionScheduler.start();
     // Warm the bundled PBox-modified sing-box version asynchronously.
     void this._coreVersionFor().catch(() => {});
     return this;
@@ -4140,6 +4370,7 @@ class StandaloneEngine {
   async shutdown() {
     if (this._shuttingDown) return;
     this._shuttingDown = true;
+    this.subscriptionScheduler.stop();
     this._probeAbort.abort();
     this.child?.tunSession?.cancel();
     await this.health.stop();

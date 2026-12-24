@@ -451,14 +451,39 @@ function isChinaText(country, isp) {
   )
 }
 
-// bash.ws 的 conclusion 条目只是服务端提示，可能与按 DNS 归属得出的结论相左
-//（实测境外 Cloudflare 解析也会返回 "DNS may be leaking."）。仅在方向一致时
-// 才把它拼进 details，避免 UI 上出现自相矛盾的文案。
-function serviceLeakHint(text) {
-  const value = str(text).toLowerCase()
-  if (!/leak/.test(value)) return null
-  if (/no\s+leak|not\s+leak|no\s+dns\s+leak|未.*泄漏|没有.*泄漏/.test(value)) return false
-  return true
+// Only the local test fixture may bypass the mixed listener. SOCKS5h delegates
+// hostname resolution to the running core. A failed tunnel must never fall back.
+async function readLeakEndpoint(url, proxyPort, signal, timeout) {
+  const target = new URL(url)
+  const local = target.hostname === '127.0.0.1' && target.protocol === 'http:'
+  let agent = false
+  if (!local) {
+    if (!proxyPort) throw new ToolError(400, '请先连接节点后再进行 DNS 泄漏检测')
+    const { SocksProxyAgent } = require('node:fs').existsSync(require('node:path').join(__dirname, 'probe-socks.generated.cjs'))
+      ? require('./probe-socks.generated.cjs') : require('socks-proxy-agent')
+    agent = new SocksProxyAgent('socks5h://127.0.0.1:' + proxyPort, { timeout })
+  }
+  const deadline = AbortSignal.timeout(timeout)
+  try {
+    const response = await new Promise((resolve, reject) => {
+      const client = local ? http : https
+      const headers = { 'User-Agent': 'PBox-NetworkTools/1.0', 'Cache-Control': 'no-cache', Connection: 'close' }
+      client.get(target, { agent, headers, signal: AbortSignal.any([deadline, signal]) }, resolve).on('error', reject)
+    })
+    let body = ''
+    response.setEncoding('utf8')
+    for await (const chunk of response) {
+      body += chunk
+      if (body.length > 262144) throw Error('响应过大')
+    }
+    if (response.statusCode !== 200) throw Error('HTTP ' + response.statusCode)
+    return body.trim()
+  } catch (err) {
+    signal.throwIfAborted()
+    throw new ToolError(502, 'DNS 泄漏检测失败：bash.ws ' + (deadline.aborted ? '请求超时' : shortError(err)))
+  } finally {
+    if (agent) agent.destroy()
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -736,7 +761,6 @@ class NetworkTools {
           : null
     this.geoBase = typeof options.geoBase === 'string' && options.geoBase ? options.geoBase : 'https://ipwho.is'
     this.leakBase = typeof options.leakBase === 'string' && options.leakBase ? options.leakBase : 'https://bash.ws'
-    this.leakStart = typeof options.leakStart === 'string' && options.leakStart ? options.leakStart : '/dnsleak'
     this.pingBin = typeof options.pingBin === 'string' ? options.pingBin : ''
     // 站点目录：`siteCatalog`（共享实例，engine 注入）优先，其次 `siteCatalogFile`（文件）。
     // `sites` 仅作为旧测试/调用方的显式覆盖（完全替换目录站点，不读文件）。
@@ -1363,145 +1387,93 @@ class NetworkTools {
     const opts = isPlainObject(options) ? options : {}
     if (typeof opts.queryDns !== 'function') throw new ToolError(400, '缺少 DNS 查询函数 queryDns')
 
-    // bash.ws 现行流程：
-    //   1) POST /dnsleak 创建检测，拿到 run_id 与结果 URL
-    //   2) 通过 queryDns 触发 8 个 <随机数字>.<run_id>.bash.ws 域名解析
-    //   3) 等待 2s 后 GET 结果（?json），按 DNS 服务器归属判断是否泄漏
-    let leakBase = str(this.leakBase || 'https://bash.ws').replace(/\/+$/, '')
-    // 兼容旧式覆盖：允许 leakBase 指向 .../dnsleak/test 或 .../dnsleak，自动回到站点根。
-    if (/\/dnsleak\/test$/i.test(leakBase)) leakBase = leakBase.replace(/\/dnsleak\/test$/i, '')
-    else if (/\/dnsleak$/i.test(leakBase)) leakBase = leakBase.replace(/\/dnsleak$/i, '')
-    const leakStart = str(this.leakStart || '/dnsleak').trim()
-    const startUrl = /^https?:\/\//i.test(leakStart) ? leakStart : `${leakBase}/${leakStart.replace(/^\/+/, '')}`
+    const proxyPort = parseProxyPort(opts.proxyPort)
+    const signal = opts.signal || new AbortController().signal
+    const base = new URL(this.leakBase).origin
+    const get = (url, timeout) => readLeakEndpoint(url, proxyPort, signal, timeout)
+    const fail = message => { throw new ToolError(502, 'DNS 泄漏检测失败：' + message) }
+    signal.throwIfAborted()
+    const runId = await get(base + '/id', 8000)
+    if (!/^[a-zA-Z0-9]{8,48}$/.test(runId)) fail('bash.ws 未返回有效的测试 ID')
 
-    const start = await this._requestJson(
-      startUrl,
-      {
-        method: 'POST',
-        headers: {
-          'X-Requested-With': 'XMLHttpRequest',
-          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-          Accept: 'application/json, text/javascript, */*; q=0.01',
-        },
-        body: 'ajax=1&start=1&url=%2Fdnsleak',
-      },
-      15000,
-      'DNS 泄漏检测失败',
-    )
-    if (!isPlainObject(start)) throw new ToolError(502, 'DNS 泄漏检测失败：启动响应格式无效')
-    if (start.error) throw new ToolError(502, `DNS 泄漏检测失败：${str(start.error)}`)
-    const runId = str(start.run_id || start.runId).trim()
-    if (!runId) throw new ToolError(502, 'DNS 泄漏检测失败：未获取到测试 ID')
+    // bash.ws CLI protocol v1.5.0. IPv4-only and IPv6-only nodes are valid.
+    // The result endpoint also reports the requester when registration is unavailable.
+    await Promise.allSettled(['ipv4', 'ipv6'].map(family => {
+      const host = base === 'https://bash.ws' ? 'https://' + family + '.bash.ws' : base
+      return get(host + '/myip/test/' + runId, 4500)
+    }))
+    signal.throwIfAborted()
+    const queries = await Promise.allSettled(Array.from({ length: 8 }, async (_, index) =>
+      opts.queryDns(`${index + 1}.${runId}.bash.ws`)))
+    signal.throwIfAborted()
+    const successful = queries.filter(q => q.status === 'fulfilled' && isPlainObject(q.value)).map(q => q.value)
+    if (!successful.length) fail('核心 DNS 查询全部失败，请检查上游解析器和节点连接')
+    const matchedRule = successful.map(info => info.matchedRule).filter(Boolean).at(-1)
+    const dnsServer = successful.map(info => info.dnsServer).filter(Boolean).at(-1)
+    const dnsServerType = successful.map(info => info.dnsServerType).filter(Boolean).at(-1)
+    const viaProxy = successful.every(info => /^dns-proxy(?:-\d+)?$/.test(info.dnsServer))
+    const viaDirect = successful.some(info => info.direct || /^dns-direct(?:-\d+)?$/.test(info.dnsServer))
 
-    let matchedRule = ''
-    let dnsServer = ''
-    let dnsServerType = ''
-
-    const labels = new Set()
-    for (let i = 0; i < 8; i++) {
-      let label = ''
-      do {
-        label = String(Math.floor(1e9 + Math.random() * 9e9))
-      } while (labels.has(label))
-      labels.add(label)
-      let info
-      try {
-        info = await opts.queryDns(`${label}.${runId}.bash.ws`)
-      } catch (_) {
-        continue
-      }
-      if (!info || typeof info !== 'object') continue
-      const rule = info.matchedRule !== undefined ? info.matchedRule : info.matched_rule
-      const server = info.dnsServer !== undefined ? info.dnsServer : info.dns_server
-      const serverType = info.dnsServerType !== undefined ? info.dnsServerType : info.dns_server_type
-      if (rule !== undefined && rule !== null && String(rule).trim() !== '') matchedRule = String(rule)
-      if (server !== undefined && server !== null && String(server).trim() !== '') dnsServer = String(server)
-      if (serverType !== undefined && serverType !== null && String(serverType).trim() !== '') {
-        dnsServerType = String(serverType)
-      }
-    }
-
-    await this.sleep(2000)
-
-    let resultUrl = ''
-    if (typeof start.url === 'string' && start.url.trim() !== '') {
-      try {
-        resultUrl = new URL(start.url.trim(), startUrl).toString()
-      } catch (_) {
-        resultUrl = ''
-      }
-    }
-    if (!resultUrl) resultUrl = new URL(`/dnsleak/test/${encodeURIComponent(runId)}`, startUrl).toString()
-    resultUrl += `${resultUrl.includes('?') ? '&' : '?'}json`
-
-    const data = await this._requestJson(
-      resultUrl,
-      { method: 'GET', headers: { 'X-Requested-With': 'XMLHttpRequest' } },
-      15000,
-      'DNS 泄漏检测失败',
-    )
-    if (data !== null && !Array.isArray(data) && !isPlainObject(data)) {
-      throw new ToolError(502, 'DNS 泄漏检测失败：返回数据格式无效')
-    }
-    if (isPlainObject(data) && data.error) throw new ToolError(502, `DNS 泄漏检测失败：${str(data.error)}`)
-
-    let entries = []
-    let objectClientIp = ''
-    if (Array.isArray(data)) entries = data
-    else if (isPlainObject(data)) {
-      objectClientIp = str(data.ip)
-      entries = Array.isArray(data.dns) ? data.dns : []
-    }
-
-    let firstEntryClientIp = ''
+    let clientIp = ''
     let serviceConclusion = ''
     const servers = []
-    for (const entry of entries) {
-      if (!isPlainObject(entry)) continue
-      const type = str(entry.type).trim().toLowerCase()
-      if (type === 'conclusion') {
-        const text = str(entry.ip || entry.message || entry.text || entry.conclusion).trim()
-        if (text && !serviceConclusion) serviceConclusion = text
-        continue
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const wait = attempt ? 1000 : 2000
+      if (opts.signal) {
+        await require('node:timers/promises').setTimeout(wait, undefined, { signal }).catch(err => {
+          signal.throwIfAborted()
+          throw err
+        })
+      } else await this.sleep(wait)
+      signal.throwIfAborted()
+      const body = await get(`${base}/dnsleak/test/${runId}?json=2`, 6500)
+      let data
+      try { data = JSON.parse(body) } catch { fail('bash.ws 返回数据格式无效') }
+      if (data?.error) fail(str(data.error).slice(0, 180))
+      const entries = Array.isArray(data) ? data : data?.dns
+      if (!Array.isArray(entries)) fail('bash.ws 返回数据格式无效')
+      const errorEntry = entries.find(entry => entry?.type === 'error')
+      if (errorEntry) {
+        if (!attempt && /no dns servers found/i.test(errorEntry.text)) continue
+        fail(str(errorEntry.text || 'bash.ws 未返回解析服务器').slice(0, 180))
       }
-      const ip = str(entry.ip).trim()
-      if (!ip) continue
-      if (type === 'ip') {
-        if (!firstEntryClientIp) firstEntryClientIp = ip
-        continue
+      if (net.isIP(data.ip)) clientIp = data.ip
+      for (const entry of entries) {
+        if (!isPlainObject(entry)) continue
+        const type = str(entry.type).trim().toLowerCase()
+        if (type === 'conclusion') {
+          serviceConclusion = str(entry.text || entry.ip || entry.message).trim()
+          continue
+        }
+        const ip = str(entry.ip).trim()
+        if (!net.isIP(ip)) continue
+        if (type === 'ip') {
+          if (!clientIp) clientIp = ip
+          continue
+        }
+        // Only explicitly typed resolver rows (or entries in a legacy dns array)
+        // count. An untyped IP in the top-level array may be the HTTP client.
+        if (type !== 'dns' && (type || Array.isArray(data))) continue
+        if (servers.some(server => server.ip === ip)) continue
+        const country = str(entry.country_name || entry.country || '').trim()
+        const ispParts = [entry.isp, entry.asn_name, entry.asn, entry.org].filter(Boolean).map(str)
+        servers.push({ ip, country, isp: ispParts[0] || '', is_china: isChinaText(country, ispParts.join(' ')) })
       }
-      if (type !== 'dns' && type !== '') continue
-      const country = str(entry.country_name || entry.country)
-      const countryKeyword = [entry.country_name, entry.country].map(str).filter(Boolean).join(' ')
-      const ispParts = [entry.isp, entry.asn_name, entry.asn, entry.org].map(str).filter(Boolean)
-      const isp = ispParts[0] || ''
-      servers.push({ ip, country, isp, is_china: isChinaText(countryKeyword, ispParts.join(' ')) })
+      if (servers.length) break
     }
-    const clientIpOverride = str(opts.clientIp !== undefined ? opts.clientIp : opts.client_ip).trim()
-    const clientIp = clientIpOverride || firstEntryClientIp || objectClientIp
-
-    const chinaServers = servers.filter((server) => server.is_china)
-    const formatServer = (server) => `${server.ip}${server.isp ? `（${server.isp}）` : ''}`
-    let leaked = false
-    let conclusion
-    let details
-    if (!servers.length) {
-      conclusion = '无法判断'
-      details = '未检测到 DNS 服务器信息'
-    } else if (chinaServers.length) {
-      leaked = true
-      conclusion = `检测到 ${chinaServers.length} 个中国 DNS 服务器，可能存在 DNS 泄漏`
-      details = `共检测到 ${servers.length} 个 DNS 服务器，其中 ${chinaServers.length} 个位于中国：${servers
-        .map(formatServer)
-        .join('、')}`
-    } else {
-      conclusion = 'DNS 查询使用境外服务器，未检测到泄漏'
-      details = `检测到 ${servers.length} 个境外 DNS 服务器：${servers.map(formatServer).join('、')}`
-    }
-    if (serviceConclusion && servers.length) {
-      const hint = serviceLeakHint(serviceConclusion)
-      if (hint === null || hint === leaked) details += `；服务端提示：${serviceConclusion}`
-    }
+    signal.throwIfAborted()
+    if (!servers.length) fail('bash.ws 未返回有效的 DNS 服务器记录，请稍后重试')
+    if (!clientIp) fail('bash.ws 未返回有效的客户端出口 IP')
+    const chinaServers = servers.filter(server => server.is_china)
+    // A resolver's address or location alone cannot establish the route.
+    const incomplete = successful.length !== queries.length || !viaProxy || servers.some(server => !server.country)
+    const serviceWarning = /may be leaking|dns leak detected/i.test(serviceConclusion)
+    const leaked = viaDirect ? true : incomplete || chinaServers.length || serviceWarning ? null : false
+    const conclusion = viaDirect ? '核心使用了直连 DNS，可能存在泄漏'
+      : incomplete ? '核心查询或解析器信息不完整'
+      : viaProxy && leaked === null ? '核心使用了代理 DNS，解析器归属仍需核实'
+      : '核心使用了代理 DNS，本次未发现直连迹象'
+    const details = '解析器的 IP 和位置仅供参考，不能单独证明是否泄漏。'
 
     const result = {
       run_id: runId,

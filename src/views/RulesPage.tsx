@@ -56,7 +56,7 @@ function errMsg(err: unknown): string {
 }
 
 export function RulesPage() {
-  const { status, busy, nodes, notify, setMode, isConnected, currentNodeName } = usePbox()
+  const { status, busy, nodes, notify, setMode, isConnected, currentNodeName, currentNode } = usePbox()
   const { t, isEn } = useI18n('rules-tabs')
 
   /* ── data ────────────────────────────────────────────────────────────── */
@@ -922,8 +922,8 @@ export function RulesPage() {
               <small>{t('未命中时')}</small>
               <strong>{t('主代理')}</strong>
             </span>
-            <span className="pb-rh-defaultnode" title={currentNodeName || t('尚未选择节点')}>
-              {currentNodeName || t('未选择节点')}
+            <span className="pb-rh-defaultnode" title={(currentNode?.displayName ?? currentNodeName) || t('尚未选择节点')}>
+              {(currentNode?.displayName ?? currentNodeName) || t('未选择节点')}
             </span>
           </div>
         </div>

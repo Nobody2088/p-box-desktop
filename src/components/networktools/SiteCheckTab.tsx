@@ -8,6 +8,7 @@ import {
   type ChangeEvent,
   type ClipboardEvent as ReactClipboardEvent,
   type FormEvent,
+  type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '../../art'
@@ -73,7 +74,7 @@ const ORBIT_RINGS = [88, 72, 56]
 const ORBIT_COLORS = ['#5ed6ff', '#b79cff', '#5df0c0', '#ffd166', '#ff9fd0', '#8fa9ff']
 const ORBIT_RADIUS = 98
 const ORBIT_CIRCUMFERENCE = 2 * Math.PI * ORBIT_RADIUS
-const RATE_RADIUS = 37
+const RATE_RADIUS = 46
 const RATE_CIRCUMFERENCE = 2 * Math.PI * RATE_RADIUS
 
 const LOGO_FILE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml', 'image/x-icon', 'image/vnd.microsoft.icon'])
@@ -308,13 +309,7 @@ function logoModeLabel(logo: string, t: TFunction): string {
 
 function SiteLogo({ site, size = 40 }: { site: Pick<ToolsSite, 'id' | 'name' | 'logo' | 'custom'>; size?: number }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
-  const lookup = site.logo === undefined ? (site.custom ? '' : `builtin:${site.id}`) : site.logo
-  let src: string | null = null
-  try {
-    src = lookup ? resolveSiteLogo({ logo: lookup, name: site.name, id: site.id }) : null
-  } catch {
-    src = null
-  }
+  const src = resolveSiteLogo(site)
   const usable = src && failedSrc !== src ? src : null
   const tone = monogramTone(site.name)
   return (
@@ -347,14 +342,14 @@ function OrbitInstrument({
   sites,
   checks,
   rate,
-  completed,
+  children,
   running,
 }: {
   groups: ToolsSiteGroup[]
   sites: ToolsSite[]
   checks: Record<string, SiteCheckState>
   rate: number
-  completed: number
+  children: ReactNode
   running: boolean
 }) {
   const total = sites.length
@@ -415,7 +410,7 @@ function OrbitInstrument({
   return (
     <div
       className={cn('pb-sc-orbit', running && 'is-running')}
-      role="img"
+      role="group"
       aria-label={running ? translate(I18N_DOMAIN, '全球节点轨道，正在扫描') : translate(I18N_DOMAIN, '全球节点轨道')}
     >
       <span className="pb-sc-orbit-sweep" aria-hidden="true" />
@@ -483,11 +478,7 @@ function OrbitInstrument({
           ))}
         </g>
       </svg>
-      <div className="pb-sc-orbit-core" aria-hidden="true">
-        <span>RATE</span>
-        <strong>{completed > 0 ? `${rate}%` : '—'}</strong>
-        <small>{running ? 'SCANNING' : completed > 0 ? translate(I18N_DOMAIN, '成功率') : translate(I18N_DOMAIN, '待检测')}</small>
-      </div>
+      {children}
     </div>
   )
 }
@@ -704,6 +695,13 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
       setRunning(null)
     }
   }
+
+  const startProps = {
+    disabled: busy || metaLoading || sites.length === 0,
+    'aria-busy': busy,
+    onClick: () => void checkAll(),
+  }
+  const startLabel = busy ? t('检测中…') : t('一键检测')
 
   /* ── catalog mutation helpers ── */
   const applyCatalog = useCallback((response: ToolsSiteCatalog | null | undefined, changedSiteId?: string) => {
@@ -1302,7 +1300,21 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
         }
       >
         <div className="pb-sc-instrument">
-          <OrbitInstrument groups={groups} sites={sites} checks={checks} rate={successRate} completed={completed} running={busy} />
+          <OrbitInstrument groups={groups} sites={sites} checks={checks} rate={successRate} running={busy}>
+            <button
+              id="pb-tools-sitecheck-orbit-start"
+              type="button"
+              className="pb-sc-orbit-core"
+              {...startProps}
+              aria-label={startLabel}
+              title={`${startLabel} · ${typeMeta.short}`}
+            >
+              {busy ? <ToolsSpinner small /> : completed > 0 ? (
+                <strong>{successRate}%</strong>
+              ) : <Icon name="zap" size={19} />}
+              <span>{startLabel}</span>
+            </button>
+          </OrbitInstrument>
           <div className="pb-sc-instrument-copy">
             <span className="pb-tools-stage-kicker-label">
               <i aria-hidden="true" />
@@ -1513,12 +1525,10 @@ export function SiteCheckTab({ meta, metaLoading }: { meta: ToolsMeta; metaLoadi
               id="pb-tools-sitecheck-start"
               type="button"
               className="pb-btn pb-btn-primary pb-tools-btn pb-sc-btn pb-sc-start-btn"
-              disabled={busy || metaLoading || sites.length === 0}
-              aria-busy={busy}
-              onClick={() => void checkAll()}
+              {...startProps}
             >
               {busy ? <ToolsSpinner small /> : <Icon name="zap" size={15} />}
-              {busy ? t('检测中…') : t('一键检测')}
+              {startLabel}
             </button>
           </div>
         </div>

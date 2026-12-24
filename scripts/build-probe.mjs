@@ -4,7 +4,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const result = await build({
-  entryPoints: ['socks-proxy-agent'], bundle: true, platform: 'node', format: 'cjs',
+  stdin: {
+    contents: "exports.SocksProxyAgent = require('socks-proxy-agent').SocksProxyAgent; exports.CookieJar = require('tough-cookie').CookieJar; exports.yaml = require('js-yaml')",
+    resolveDir: process.cwd(),
+  },
+  bundle: true, platform: 'node', format: 'cjs',
   target: 'node20', minify: true, write: false, metafile: true,
 })
 const licenses = new Map()

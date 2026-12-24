@@ -45,7 +45,7 @@ const {
   groupOutboundTag,
   normalizeLoadBalanceStrategy,
 } = require('./presets.cjs');
-const { normalizeNode } = require('./nodes.cjs');
+const { normalizeNode, runtimeOutbound } = require('./nodes.cjs');
 const {
   normalizeDnsConfig,
   DNS_PRIVATE_DOMAIN_SUFFIXES,
@@ -552,7 +552,7 @@ function buildSingboxConfig(args) {
 
   // --- outbounds -----------------------------------------------------------
   const outbounds = normalized.map(({ tag, node }) => ({
-    ...node.config,
+    ...runtimeOutbound(node),
     tag,
   }));
   const directOnly=mode==='direct'&&!(dns.enabled&&dns.proxyInDirect&&dns.final==='proxy');

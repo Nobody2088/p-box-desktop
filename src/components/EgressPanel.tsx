@@ -40,7 +40,8 @@ export function EgressPanel({disabled}:{disabled:boolean}){
   finally{wait(false)}
  }
  const mutate=(v:Partial<EgressPolicy>)=>{report('');set(p=>p&&{...p,...v})}
- const entries=nodes.filter(n=>n.enabled!==false).map(n=>({id:n.id,name:n.name}))
+ const displayTag=(tag:string)=>nodes.find(n=>n.name===tag)?.displayName??tag
+ const entries=nodes.filter(n=>n.enabled!==false).map(n=>({id:n.id,name:n.displayName??n.name}))
  const chain=(title:string,ids:string[],update:(v:string[])=>void,group=false)=>{
    const options=group&&policy&&(policy.enabled||policy.frontEnabled)?[{id:'@main',name:t('策略出口')},...entries]:entries
    const move=(i:number,d:number)=>{const a=ids.slice();a.splice(i+d,0,...a.splice(i,1));update(a)}
@@ -66,7 +67,7 @@ export function EgressPanel({disabled}:{disabled:boolean}){
   const bound=groups.filter(g=>g.category==='proxy'&&g.outbounds?.length&&g.outbounds.every(n=>!['proxy','proxy-main'].includes(n)))
   const directPrefix=status?.mode==='direct'?t('直连模式')+' · ':''
   const followText=summary?.follow
-   ?(summary.fronts.length?t('跟随 · {node}　前置 {fronts}',{node:currentNodeName,fronts:summary.fronts.join(' → ')}):t('跟随 · {node}',{node:currentNodeName}))
+   ?(summary.fronts.length?t('跟随 · {node}　前置 {fronts}',{node:displayTag(currentNodeName),fronts:summary.fronts.map(displayTag).join(' → ')}):t('跟随 · {node}',{node:displayTag(currentNodeName)}))
    :t('手选 · 绕过主备与默认前置')
   return <>
    <div className="eg-banner">
