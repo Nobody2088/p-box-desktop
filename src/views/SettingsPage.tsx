@@ -42,7 +42,7 @@ const SKIN_COVERS_EN: Record<SkinCode, string> = {
   c: './skins/shengbo-en.jpg',
 }
 
-const DEFAULT_TEST_URL = 'https://www.gstatic.com/generate_204'
+const DEFAULT_TEST_URL = 'https://www.google.com/generate_204'
 const DEFAULT_HTTP_PORT = 7892
 const DEFAULT_SOCKS_PORT = 7891
 

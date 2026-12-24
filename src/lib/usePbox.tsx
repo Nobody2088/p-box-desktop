@@ -92,6 +92,7 @@ interface PboxContextValue {
   toast: ToastMessage | null
   prefs: ReturnType<typeof usePrefs>
   nodeLabels: Record<string, NodeLabel>
+  resolveNodeCountry: (id: string) => Promise<void>
   currentNodeName: string
   currentNode: NodeItem | null
   currentLabel: NodeLabel
@@ -163,7 +164,8 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     connected: false,
   })
   const [activities, setActivities] = useState<ActivityEntry[]>([])
-  const [delays, setDelays] = useState<Record<string, number>>({})
+  const delays = useMemo<Record<string, number>>(() =>
+    Object.fromEntries(nodes.filter(n => n.lastTest).map(n => [n.name, n.delay])), [nodes])
   const [testing, setTesting] = useState<Set<string>>(new Set())
   const [testingAll, setTestingAll] = useState(false)
   const [operation, renderBusy] = useState<BusyKind>(null)
@@ -639,53 +641,54 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     [addActivity, errText, notifySource, status, refreshRuntimeData, pending, syncStatus],
   )
 
-  const testNode = useCallback(
-    async (name: string): Promise<number> => {
-      setTesting((prev) => new Set(prev).add(name))
-      try {
-        const url = prefsRef.current.delayTestUrl || 'https://www.gstatic.com/generate_204'
-        const res = await api.probeDelay(name, url, 5000)
-        const delay = Number((res as { delay?: number } | null)?.delay) || 0
-        setDelays((prev) => ({ ...prev, [name]: delay }))
-        return delay
-      } catch {
-        setDelays((prev) => ({ ...prev, [name]: 0 }))
-        return 0
-      } finally {
-        setTesting((prev) => {
-          const next = new Set(prev)
-          next.delete(name)
-          return next
-        })
-      }
-    },
-    [],
-  )
+  const probeRows = useCallback(async (rows: NodeItem[]) => {
+    const result = await api.testNodeDelays(rows.map(n => n.id), prefsRef.current.delayTestUrl)
+    const measured = new Map(result.map(r => [r.id, r]))
+    setNodes(prev => prev.map(n => {
+      const row = measured.get(n.id)
+      return row ? { ...n, delay: row.delay, lastTest: row.lastTest } : n
+    }))
+    return result
+  }, [])
+
+  const testNode = useCallback(async (name: string): Promise<number> => {
+    const node = nodes.find(n => n.name === name)
+    if (!node || testingAll || testing.size) return 0
+    setTesting(new Set([name]))
+    try {
+      const [row] = await probeRows([node])
+      return row?.delay ?? 0
+    } catch {
+      return 0
+    } finally {
+      setTesting(new Set())
+    }
+  }, [nodes, probeRows, testing, testingAll])
 
   const testAll = useCallback(async () => {
-    if (testingAll || busyRef.current) return
+    if (testingAll || testing.size || busyRef.current) return
     setTestingAll(true)
     try {
-      const names = nodes.filter((n) => n.enabled !== false).map((n) => n.name)
-      if (!names.length) {
+      const targets = nodes.filter(n => n.enabled !== false)
+      if (!targets.length) {
         notifySource('info', { title: '还没有可测速的节点', message: '先在「节点」中添加分享链接或订阅，并启用至少一个节点' })
         return
       }
-      let cursor = 0
-      const worker = async () => {
-        while (cursor < names.length) {
-          const index = cursor
-          cursor += 1
-          await testNode(names[index])
-        }
+      for (let i = 0; i < targets.length; i += 1000) {
+        if (i) await new Promise(resolve => setTimeout(resolve, 1000))
+        const page = targets.slice(i, i + 1000)
+        setTesting(new Set(page.map(n => n.name)))
+        await probeRows(page)
       }
-      await Promise.all(Array.from({ length: Math.min(4, names.length) }, () => worker()))
-      addActivity('info', `已完成 ${names.length} 个节点的延迟测速`)
-      notifySource('success', { title: '测速完成', message: '已更新 {n} 个节点的延迟', messageVars: { n: names.length } })
+      addActivity('info', `已完成 ${targets.length} 个节点的延迟测速`)
+      notifySource('success', { title: '测速完成', message: '已更新 {n} 个节点的延迟', messageVars: { n: targets.length } })
+    } catch (error) {
+      notifySource('error', { title: '测速失败', message: errText(error) })
     } finally {
+      setTesting(new Set())
       setTestingAll(false)
     }
-  }, [addActivity, nodes, notifySource, testNode, testingAll])
+  }, [addActivity, nodes, notifySource, probeRows, testing, testingAll])
 
   const toggleSystemProxy = useCallback(async () => {
     if (busyRef.current || pending) return
@@ -842,6 +845,16 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     if (cv) applyCoreState(cv)
   }, [])
 
+  const resolveNodeCountry = useCallback(async (id: string) => {
+    try {
+      const { server, countryCode } = await api.nodeCountry(id)
+      if (countryCode) setNodes(items => items.map(item =>
+        item.server === server && item.countryCode !== countryCode ? { ...item, countryCode } : item))
+    } catch {
+      // The node may have been removed while its domain was resolving.
+    }
+  }, [])
+
   const nodeLabels = useMemo(() => buildNodeLabels(nodes, prefs.language), [nodes, prefs.language])
   const labelById = nodeLabels
   const labelByName = useMemo(() => {
@@ -955,6 +968,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     toast,
     prefs,
     nodeLabels,
+    resolveNodeCountry,
     currentNodeName,
     currentNode,
     currentLabel,

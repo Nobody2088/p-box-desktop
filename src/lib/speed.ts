@@ -1,21 +1,20 @@
 import { formatBytes, formatDateTime } from './format'
 import { translate } from '../i18n'
 
-/** A download throughput in Mbps is only meaningful when it is a positive finite number. */
+/** A download throughput in Mbps is only meaningful when it is a nonnegative finite number. */
 export function normalizeDownloadMbps(value: number | null | undefined): number | null {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
   return value
 }
 
 /**
- * Mbps → MB/s (`/ 8`). Speeds at or above 10 MB/s keep one decimal,
- * slower links keep two so the compact node cell stays informative.
+ * Mbps → decimal MB/s, matching the single decimal used by the probe.
  */
 export function formatDownloadSpeed(mbps: number | null | undefined): string | null {
   const value = normalizeDownloadMbps(mbps)
   if (value === null) return null
   const mbPerSec = value / 8
-  return `${mbPerSec >= 10 ? mbPerSec.toFixed(1) : mbPerSec.toFixed(2)} MB/s`
+  return `${mbPerSec.toFixed(1)} MB/s`
 }
 
 /**

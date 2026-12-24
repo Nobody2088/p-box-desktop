@@ -64,6 +64,7 @@ export interface CoreStatus {
 }
 
 export interface NodeItem {
+  countryCode?: string | null
   id: string
   name: string
   type: string
@@ -79,6 +80,7 @@ export interface NodeItem {
   protocolNodeName?: string
   nodeGroup?: string
   /** Last measured download throughput in Mbps (temporary speed test). */
+  downloadFailed?: boolean
   downloadSpeed?: number
   downloadSpeedAt?: string
   downloadDurationMs?: number

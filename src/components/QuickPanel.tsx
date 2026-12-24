@@ -91,7 +91,7 @@ export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
  const labelOf=(n:PanelNode)=>localLabels[n.id]||n.label||n.name
  const selectedLabel=selected?labelOf(selected):''
  const rows=nodes.filter(n=>(!favorites||n.favorite)&&(labelOf(n)+' '+n.name).toLowerCase().includes(query.trim().toLowerCase()))
- const latency=(n:PanelNode)=><button data-delay={n.pending||n.delay==null?"none":n.delay<=0||n.delay>=250?"slow":n.delay>=120?"mid":"fast"} className="qp-delay" disabled={busy||n.pending} title={(on?t('测试延迟'):t('测试 TCP 延迟'))+' · '+n.name} onClick={()=>action('test',n.id)}>
+ const latency=(n:PanelNode)=><button data-delay={n.pending||n.delay==null?"none":n.delay<=0||n.delay>=250?"slow":n.delay>=120?"mid":"fast"} className="qp-delay" disabled={busy||n.pending} title={t('测试延迟')+' · '+n.name} onClick={()=>action('test',n.id)}>
    <Icon name="signal" size={14}/>{n.pending?t('测速中'):n.delay===undefined?t('测速'):n.delay<=0?t('超时'):n.delay+' ms'}</button>
  const info=(n:PanelNode)=><><RegionFlag code={n.code}/><span className="qp-text"><b title={labelOf(n)}>{labelOf(n)}</b><small title={n.name}>{n.name}</small></span></>
  const power=()=>!on&&!nodes.length?action('route','nodes'):action('power',on?'disconnect':'connect')
@@ -126,7 +126,7 @@ export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
     </div>
     <div className="qp-pair qp-bottom">
       <button className="qp-quiet" onClick={()=>action('route','tools')}><Icon name="radar" size={17}/>{t('网络诊断')}</button>
-      <button className="qp-cta" disabled={busy} onClick={()=>nodes.length?action('testAll'):action('route','nodes')}><Icon name={nodes.length?'gauge':'circle-plus'} size={17}/>{!nodes.length?t('添加节点'):data.testing?t('测速中…'):on?t('测试全部延迟'):t('TCP 延迟测试')}</button>
+      <button className="qp-cta" disabled={busy} onClick={()=>nodes.length?action('testAll'):action('route','nodes')}><Icon name={nodes.length?'gauge':'circle-plus'} size={17}/>{!nodes.length?t('添加节点'):data.testing?t('测速中…'):t('测试全部延迟')}</button>
     </div>
    </div>}
    {tab===1&&<div className="qp-page">
@@ -148,7 +148,7 @@ export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
       {latency(n)}{button(lang==='zh'?(n.favorite?'取消收藏':'收藏')+n.name:n.favorite?t('取消收藏 {name}',{name:labelOf(n)}):t('收藏 {name}',{name:labelOf(n)}),'star',()=>action('favorite',n.id),n.favorite?'fav plain':'plain',busy)}
      </div>}</VisibleRows>:<div className="qp-empty">{!nodes.length?t('暂无可用节点，请在主窗口添加'):favorites?t('没有匹配的收藏'):t('找不到相关节点')}</div>}</div>
      <div className="qp-pair qp-bottom"><button className="qp-box" onClick={()=>action('route','nodes')}><Icon name="settings" size={17}/>{t('管理节点')}</button>
-     <button className="qp-cta" disabled={!nodes.length||busy} onClick={()=>action('testAll')}><Icon name="gauge" size={17}/>{data.testing?t('测速中…'):on?t('全部测速'):t('TCP 延迟测试')}</button></div>
+     <button className="qp-cta" disabled={!nodes.length||busy} onClick={()=>action('testAll')}><Icon name="gauge" size={17}/>{data.testing?t('测速中…'):t('全部测速')}</button></div>
    </div>}
    {tab===2&&<div className="qp-page">
      <div className="qp-group"><div className="qp-caption">{t('本机代理')}<span>{on?t('正在运行'):t('未启动')}</span></div>

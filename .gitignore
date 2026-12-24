@@ -31,3 +31,5 @@
 !native/
 !native/**
 electron/*.bin
+
+electron/probe-socks.generated.cjs

@@ -26,7 +26,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   systemProxy: false,
   tun: false,
   autoStart: false,
-  testUrl: 'https://www.gstatic.com/generate_204',
+  testUrl: 'https://www.google.com/generate_204',
 });
 
 /**

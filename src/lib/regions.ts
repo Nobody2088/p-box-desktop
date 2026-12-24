@@ -1,8 +1,18 @@
+import countries from 'flag-icons/country.json'
 import { getLocale } from '../i18n'
 import type { Locale, NodeItem } from './types'
 
-export type RegionCode = 'JP' | 'SG' | 'HK' | 'US' | 'KR' | 'DE' | 'GB' | 'AU' | 'TW' | 'CA' | 'FR' | 'NL' | 'TR' | 'IN' | 'UNKNOWN'
-type KnownRegionCode = Exclude<RegionCode, 'UNKNOWN'>
+export type RegionCode = string
+type KnownRegionCode = 'JP' | 'SG' | 'HK' | 'US' | 'KR' | 'DE' | 'GB' | 'AU' | 'TW' | 'CA' | 'FR' | 'NL' | 'TR' | 'IN'
+const countryCodes = new Set(countries.filter(c => c.iso || c.code === 'xk').map(c => c.code.toUpperCase()))
+const displayNames = {
+  en: new Intl.DisplayNames('en', { type: 'region' }),
+  zh: new Intl.DisplayNames('zh-CN', { type: 'region' }),
+}
+
+function countryOnly(code: RegionCode, lang: Locale): RegionMeta {
+  return { ...unknownRegion(lang), code, country: displayNames[lang].of(code) || code }
+}
 
 export interface RegionMeta {
   code: RegionCode
@@ -117,10 +127,19 @@ const MATCHERS: Array<[KnownRegionCode, RegExp]> = [
 ]
 
 /** Infer an airport/region from a node name. Never invents a location when nothing matches. */
-export function detectRegion(name: string): KnownRegionCode | null {
+export function detectRegion(name: string): RegionCode | null {
   const probe = String(name || '')
+  const emoji = probe.match(/\p{Regional_Indicator}{2}/u)?.[0]
+  if (emoji) {
+    const code = [...emoji].map(c => String.fromCharCode(c.codePointAt(0)! - 0x1f1e6 + 65)).join('')
+    if (countryCodes.has(code)) return code
+  }
+  if (/(?:^|[^A-Z])(?:AE|UAE|ARE|DXB)(?:[^A-Z]|$)|阿联酋|阿拉伯联合酋长国|迪拜|阿布扎比|United Arab Emirates|Dubai|Abu Dhabi/i.test(probe)) return 'AE'
   for (const [code, re] of MATCHERS) {
     if (re.test(probe)) return code
+  }
+  for (const token of probe.split(/[^A-Za-z]+/)) {
+    if (countryCodes.has(token)) return token
   }
   return null
 }
@@ -137,9 +156,10 @@ function resolveLang(lang?: Locale): Locale {
 export function regionMeta(code: RegionCode, lang?: Locale): RegionMeta {
   const l = resolveLang(lang)
   if (code === 'UNKNOWN') return unknownRegion(l)
-  const copy = COPY[l][code]
-  if (!copy) return unknownRegion(l)
-  return { code, country: copy.country, city: copy.city, ...COORDS[code] }
+  if (!countryCodes.has(code)) return unknownRegion(l)
+  if (!Object.hasOwn(COORDS, code)) return countryOnly(code, l)
+  const known = code as KnownRegionCode
+  return { code, ...COPY[l][known], ...COORDS[known] }
 }
 
 export interface NodeLabel {
@@ -174,7 +194,7 @@ function locationFor(name: string, code: RegionCode, lang: Locale): RegionMeta {
 }
 
 function placeFor(code: RegionCode, region: RegionMeta): string {
-  if (code === 'UNKNOWN') return region.country
+  if (!region.city || code === 'UNKNOWN') return region.country
   if (code === 'HK' || region.country === region.city) return region.country
   return `${region.country} · ${region.city}`
 }
@@ -190,10 +210,12 @@ export function buildNodeLabels(nodes: NodeItem[], lang?: Locale): Record<string
   const sorted = [...nodes].sort((a, b) => a.name.localeCompare(b.name, l === 'en' ? 'en' : 'zh-CN'))
   const out: Record<string, NodeLabel> = {}
   for (const node of sorted) {
-    const code = detectRegion(node.name) ?? 'UNKNOWN'
+    const named = detectRegion(node.name)
+    const code = node.countryCode && countryCodes.has(node.countryCode) ? node.countryCode : named ?? 'UNKNOWN'
     const number = (counts.get(code) || 0) + 1
     counts.set(code, number)
-    const region = locationFor(node.name, code, l)
+    // An IP assignment identifies a country only. Do not infer a city from a conflicting name.
+    const region = code !== 'UNKNOWN' && named !== code ? countryOnly(code, l) : locationFor(node.name, code, l)
     const place = placeFor(code, region)
     const label = code === 'UNKNOWN' ? `${node.name}` : `${place} ${String(number).padStart(2, '0')}`
     out[node.id] = { code, region, label, place, number }
@@ -218,7 +240,7 @@ export function labelForProxyName(name: string, lang?: Locale): NodeLabel {
 
 // Unknown labels must never place a synthetic marker.
 export function nodeDestination(label?: NodeLabel | null): RegionMeta | undefined {
-  return label && label.code !== 'UNKNOWN' ? label.region : undefined
+  return label && Number.isFinite(label.region.lon) && Number.isFinite(label.region.lat) ? label.region : undefined
 }
 
 /**

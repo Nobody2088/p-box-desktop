@@ -15,6 +15,8 @@ export interface LatencyInput {
  */
 export function resolveLatency(input: LatencyInput): number | null {
   const { name, proxies, nodes, delays } = input
+  const node = input.node ?? nodes.find((n) => n.name === name)
+  if (node?.lastTest) return node.delay
   if (Object.prototype.hasOwnProperty.call(delays, name)) {
     return delays[name]
   }
@@ -24,7 +26,6 @@ export function resolveLatency(input: LatencyInput): number | null {
     const last = history[history.length - 1]
     if (last && typeof last.delay === 'number') return last.delay
   }
-  const node = input.node ?? nodes.find((n) => n.name === name)
   if (node) {
     if (typeof node.urlDelay === 'number' && node.urlDelay > 0) return node.urlDelay
     if (typeof node.delay === 'number' && node.delay > 0) return node.delay

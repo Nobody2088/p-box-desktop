@@ -27,6 +27,17 @@ import { SwitchControl } from '../components/controls'
 import '../styles/pages-nodes.css'
 import '../styles/i18n-nodes.css'
 
+// VisibleRows mounts only near-screen rows. Never resolve the entire subscription on import.
+function NodeFlag({ node }: { node: NodeItem }) {
+  const { nodeLabels, resolveNodeCountry } = usePbox()
+  useEffect(() => {
+    if (node.countryCode === undefined && node.server.includes('.') && !/^[0-9.]+$/.test(node.server) && !node.server.includes(':')) {
+      void resolveNodeCountry(node.id)
+    }
+  }, [node.countryCode, node.id, node.server, resolveNodeCountry])
+  return <RegionFlag code={nodeLabels[node.id]?.code || 'UNKNOWN'} />
+}
+
 type NodesTab = 'nodes' | 'subscriptions'
 type NodeFilter = 'all' | 'enabled' | 'favorite'
 type NodeGrouping = 'source' | 'none'
@@ -2339,6 +2350,18 @@ export function NodesPage() {
   const [speedResults, setSpeedResults] = useState<Record<string, NodeDownloadSpeedResult>>({})
   const [speedErrors, setSpeedErrors] = useState<Record<string, string>>({})
   const [speedBusyId, setSpeedBusyId] = useState<string | null>(null)
+  const [liveSpeed, setLiveSpeed] = useState<number | null>(null)
+  useEffect(() => {
+    setLiveSpeed(null)
+    if (!speedBusyId) return
+    let stopped = false
+    const timer = window.setInterval(async () => {
+      const progress = await api.nodeSpeedProgress().catch(() => null)
+      if (!stopped && progress?.id === speedBusyId && typeof progress.mbps === 'number')
+        setLiveSpeed(progress.mbps)
+    }, 1000)
+    return () => { stopped = true; window.clearInterval(timer) }
+  }, [speedBusyId])
   const [speedBatch, setSpeedBatch] = useState<{ total: number; done: number } | null>(null)
 
   const subsReqRef = useRef(0)
@@ -2445,8 +2468,8 @@ export function NodesPage() {
   const locked = !!pending || !!busy
   const speedRunning = speedBusyId !== null || speedBatch !== null
   const anyLatencyTesting = testingAll || testing.size > 0
-  const rowLocked = locked || testingAll || refreshing || speedRunning
-  const headerLocked = locked || testingAll || speedRunning
+  const rowLocked = locked || anyLatencyTesting || refreshing || speedRunning
+  const headerLocked = locked || anyLatencyTesting || speedRunning
 
   const enabledCount = useMemo(() => nodes.filter((node) => node.enabled).length, [nodes])
   const favCount = useMemo(() => nodes.filter((node) => prefs.favorites.includes(node.name)).length, [nodes, prefs.favorites])
@@ -2886,9 +2909,7 @@ export function NodesPage() {
         ? t('正在测试全部已启用节点…')
         : speedRunning
           ? t('下载测速进行中，请稍候')
-          : isConnected
-            ? t('测试全部已启用节点的延迟')
-            : t('测试全部已启用节点（未连接时使用 TCP 探测）')
+          : t('测试全部已启用节点的延迟')
 
   const downloadAllTitle = speedBatch
     ? stoppingBatch
@@ -2927,9 +2948,7 @@ export function NodesPage() {
         ? t('正在测速…')
         : testingAll
           ? t('全部测速进行中')
-          : isConnected
-            ? t('测试该节点延迟')
-            : t('测试该节点延迟（未连接时使用 TCP 探测）')
+          : t('测试该节点延迟')
     const useDisabled = rowLocked || isTesting || !node.enabled || active
     const useTitle = !node.enabled
       ? t('节点已停用，启用后可切换')
@@ -2944,7 +2963,7 @@ export function NodesPage() {
               : t('设为下次连接使用的节点（{name}）', { name: label?.label || node.name })
 
     // Resolve the speed cell: in-flight test → local error → local session result →
-    // engine value (same app session) → never tested. An error never falls back to a
+    // persisted engine value → never tested. An error never falls back to a
     // stale engine value.
     const speedLocal = speedResults[node.id]
     const speedError = speedErrors[node.id]
@@ -2970,6 +2989,9 @@ export function NodesPage() {
           url: speedLocal.url,
         })
       }
+    } else if (node.downloadFailed) {
+      speedState = 'error'
+      speedTip = t('下载测速失败')
     } else if (typeof node.downloadSpeed === 'number') {
       speedMbps = normalizeDownloadMbps(node.downloadSpeed)
       if (speedMbps !== null) {
@@ -3042,7 +3064,7 @@ export function NodesPage() {
         </div>
 
         <div className="pb-node-name">
-          <RegionFlag code={label?.code || 'UNKNOWN'} />
+          <NodeFlag node={node} />
           <div className="pb-nodes-id">
             <div className="pb-nodes-title">
               <strong title={node.name}>{label?.label || node.name}</strong>
@@ -3099,7 +3121,7 @@ export function NodesPage() {
             {speedState === 'testing' ? (
               <span className="pb-download-main is-testing">
                 <span className="pb-nodes-spinner" aria-hidden="true" />
-                <span>{t('测速中…')}</span>
+                <span>{formatDownloadSpeed(liveSpeed) ?? t('测速中…')}</span>
               </span>
             ) : speedState === 'error' ? (
               <span className="pb-download-main is-error">{isEn ? t('Test failed') : t('测速失败')}</span>

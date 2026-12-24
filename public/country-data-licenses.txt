@@ -1,0 +1,35 @@
+Country lookup
+
+IP country ranges from @ip-location-db/geo-whois-asn-country 2.3.2026061719
+https://github.com/sapics/ip-location-db/tree/main/geo-whois-asn-country
+Derived from GeoFeed, WHOIS and ASN data. P-BOX converted the IPv4 and IPv6
+numeric CSV tables to a fixed-width binary index for offline lookups.
+
+Copyright holder for the WHOIS and ASN statistics: Number Resource Organization
+(NRO), https://www.nro.net/ . Licensed under CC BY 4.0.
+https://creativecommons.org/licenses/by/4.0/
+
+Flag artwork
+
+flag-icons 7.9.0, https://github.com/lipis/flag-icons
+The MIT License (MIT)
+
+Copyright (c) 2013 Panayiotis Lipiridis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

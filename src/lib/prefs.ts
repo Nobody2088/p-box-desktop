@@ -33,7 +33,7 @@ export function defaultPrefs(): PboxPreferences {
     tun: false,
     favorites: [],
     onboarded: false,
-    delayTestUrl: 'https://www.gstatic.com/generate_204',
+    delayTestUrl: 'https://www.google.com/generate_204',
     lastNode: undefined,
   }
 }

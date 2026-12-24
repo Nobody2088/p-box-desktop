@@ -25,7 +25,7 @@ test('DEFAULT_SETTINGS matches the shared contract', () => {
     systemProxy: false,
     tun: false,
     autoStart: false,
-    testUrl: 'https://www.gstatic.com/generate_204',
+    testUrl: 'https://www.google.com/generate_204',
   });
   assert.ok(Object.isFrozen(DEFAULT_SETTINGS));
 });

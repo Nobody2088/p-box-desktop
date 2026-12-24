@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { OriginControl,useOrigin } from '../components/OriginControl'
 import { useI18n } from '../i18n'
 import { cn, formatDuration } from '../lib/format'
-import { buildNodeLabels, labelForProxyName, localizeCityName } from '../lib/regions'
+import { buildNodeLabels, labelForProxyName, localizeCityName, nodeDestination } from '../lib/regions'
 import { latencyText, resolveLatency } from '../lib/nodeUtils'
 import { usePbox } from '../lib/usePbox'
 import { PBOX_CORE_CHIP } from '../lib/core'
@@ -81,7 +81,7 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
   }
 
   const origin = useOrigin(isConnected)
-  const destination = currentNodeName && currentLabel.code!=='UNKNOWN' && nodes.some(node=>node.name===currentNodeName) ? currentLabel.region : undefined
+  const destination = currentNodeName && nodes.some(node=>node.name===currentNodeName) ? nodeDestination(currentLabel) : undefined
   const originPlace = origin.state.place
     ? { ...origin.state.place, city: localizeCityName(origin.state.place.city, lang) }
     : undefined

@@ -1,15 +1,21 @@
-import { Flag, Icon } from '../art'
+import { Icon } from '../art'
 import { cn } from '../lib/format'
 import type { RegionCode } from '../lib/regions'
 
-const FLAG_CODES = new Set(['JP', 'SG', 'HK', 'US', 'KR', 'DE', 'GB', 'AU'])
+// Bundle local SVG files so flags also work on systems without emoji flags.
+const icons = import.meta.glob<string>('./*.svg', {
+  base: '/node_modules/flag-icons/flags/4x3',
+  eager: true,
+  query: '?url&no-inline',
+  import: 'default',
+})
 
-/** SVG flag for the eight airports drawn by the supplied concepts; globe fallback otherwise. */
 export function RegionFlag({ code, className }: { code: RegionCode; className?: string }) {
-  if (FLAG_CODES.has(code)) {
+  const src = icons[`./${code.toLowerCase()}.svg`]
+  if (src) {
     return (
       <span className={cn('region-flag', className)} aria-hidden="true">
-        <Flag code={code as never} />
+        <img className="flag" src={src} alt="" width={28} height={21} />
       </span>
     )
   }

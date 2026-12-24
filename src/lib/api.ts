@@ -285,6 +285,8 @@ export const api = {
 
   // ── nodes & proxy groups ──────────────────────────────────────────────────
   nodes: () => get<NodeItem[]>('/api/nodes'),
+  nodeCountry: (id: string) =>
+    get<{ server: string; countryCode: string | null }>(`/api/desktop/nodes/${encodeURIComponent(id)}/country`),
   egress: () => get<import('./types').EgressPolicy>('/api/desktop/egress'),
   saveEgress: (v: import('./types').EgressPolicy) => put<import('./types').EgressPolicy>('/api/desktop/egress',v,{timeoutMs:300_000}),
   followEgress: () => post<{selectedNode:string}>('/api/desktop/egress/follow',{}),
@@ -292,6 +294,9 @@ export const api = {
   proxies: () => get<{ proxies: Record<string, ProxyEntry> }>('/api/proxy/proxies'),
   selectProxy: (group: string, name: string) =>
     put<unknown>(`/api/proxy/proxies/${encodeURIComponent(group)}`, { name }),
+  testNodeDelays: (ids: string[], url: string) =>
+    post<Array<{ id: string; delay: number; lastTest: number }>>('/api/desktop/nodes/delays', { ids, url }, { timeoutMs: 180_000 }),
+  nodeSpeedProgress: () => get<{ id?: string; mbps?: number; delay?: number }>('/api/desktop/nodes/speed-progress'),
   probeDelay: (name: string, url: string, timeout = 5000) =>
     get<{ delay?: number }>(
       `/api/proxy/proxies/${encodeURIComponent(name)}/delay?url=${encodeURIComponent(url)}&timeout=${timeout}`,

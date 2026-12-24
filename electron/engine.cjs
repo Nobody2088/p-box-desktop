@@ -24,6 +24,7 @@ const tls = require('node:tls');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const tunAuth=require('./tun-authorization.cjs');
+const {countryForIp, createCountryResolver} = require('./node-country.cjs');
 const { spawn, execFile } = require('node:child_process');
 
 const { parseShareLink, parseSubscriptionBody, normalizeNode, nodeDedupeKey } = require('./config/nodes.cjs');
@@ -55,6 +56,7 @@ const {
 const { buildSingboxConfig } = require('./config/generate.cjs');
 const { NetworkTools } = require('./network-tools.cjs');
 const { SiteCatalog } = require('./site-catalog.cjs');
+const probe = require('./node-probe.cjs');
 const { SpeedTestService } = require('./speedtest.cjs');
 const { RulesetService } = require('./rulesets.cjs');
 
@@ -461,28 +463,6 @@ function findFreePort() {
   });
 }
 
-function tcpLatency(host, port, timeout = 5000) {
-  return new Promise((resolve) => {
-    const started = Date.now();
-    let done = false;
-    const finish = (ms) => {
-      if (done) return;
-      done = true;
-      try {
-        socket.destroy();
-      } catch {
-        /* noop */
-      }
-      resolve(ms);
-    };
-    const socket = net.connect({ host, port: Number(port) });
-    socket.setTimeout(timeout);
-    socket.once('connect', () => finish(Math.max(1, Date.now() - started)));
-    socket.once('timeout', () => finish(0));
-    socket.once('error', () => finish(0));
-  });
-}
-
 const {Lease,adapter}=require('./system-proxy.cjs')
 const egress = require('./config/egress.cjs');
 
@@ -521,6 +501,7 @@ function importIssue(error) {
 
 class StandaloneEngine {
   constructor(opts = {}) {
+    this.countries = createCountryResolver();
     this.appRoot = opts.appRoot || process.cwd();
     this.resourcesDir = opts.resourcesDir || path.join(this.appRoot, 'resources');
     this.userDataDir = opts.userDataDir;
@@ -565,8 +546,8 @@ class StandaloneEngine {
     this.configPath = '';
     this.startTimeMs = 0;
     this.versionCache = {};
-    this.delays = {};
-    this.speeds = {};
+    this._probeAbort = new AbortController();
+    this._probeProgress = null;
     this._speedTesting = false;
     // 站点连通目录（自定义分组/站点/logo）：持久化到 desktop-data/tool-sites.json，
     // 与 NetworkTools 共享同一实例，CRUD 后 getMeta/siteCheck 立即生效。
@@ -763,6 +744,8 @@ class StandaloneEngine {
       }
       if (!node || !node.name || !node.type || !node.server) continue;
       if (!node.id || seenIds.has(node.id)) node.id = `node-${Date.now().toString(36)}-${nodes.length}`;
+      // Only restore measurements belonging to this exact stored record.
+      if (node.id !== rawNode.id || !probe.validMeasurement(node.measurement)) delete node.measurement;
       seenIds.add(node.id);
       nodes.push(node);
     }
@@ -994,20 +977,19 @@ class StandaloneEngine {
       name: n.name,
       type: n.type,
       server: n.server,
+      countryCode: countryForIp(n.server) || this.countries.cached(n.server),
       serverPort: n.serverPort,
       enabled: n.enabled !== false,
       ...(n.subscriptionId ? { subscriptionId: n.subscriptionId } : {}),
       ...(n.source ? { source: n.source } : {}),
       isManual: !n.subscriptionId,
-      delay: this.delays[n.name] || 0,
-      ...(this.speeds[n.name]
-        ? {
-            downloadSpeed: Number(this.speeds[n.name].mbps) || 0,
-            downloadSpeedAt: this.speeds[n.name].testedAt,
-            downloadDurationMs: this.speeds[n.name].durationMs,
-            downloadBytes: this.speeds[n.name].bytes,
-          }
-        : {}),
+      delay: n.measurement?.delay ?? 0,
+      lastTest: n.measurement?.at,
+      downloadFailed: n.measurement?.speed?.failed,
+      downloadSpeed: n.measurement?.speed?.mbps,
+      downloadSpeedAt: n.measurement?.speed?.testedAt,
+      downloadBytes: n.measurement?.speed?.bytes,
+      downloadDurationMs: n.measurement?.speed?.durationMs,
       config: typeof n.config === 'string' ? n.config : JSON.stringify(n.config || {}),
     }));
   }
@@ -1949,41 +1931,76 @@ class StandaloneEngine {
     });
   }
 
-  async _probeDelay(name, url, timeoutMs) {
-    const node = this.state.nodes.find((n) => n.name === name);
-    if (!node) throw new HttpError(404, `找不到节点：${name}`);
-    if (node.enabled === false) throw new HttpError(400, '节点已停用，无法测速');
-    const testUrl = /^https?:\/\//i.test(url || '') ? url : this.settings.testUrl;
-    const timeout = Math.max(1000, Math.min(15_000, Number(timeoutMs) || 5000));
-    let delay = 0, transport='TCP';
-    if (this.running) {
+  async _recordMeasurements(rows) {
+    await this._exclusive(async () => {
+      this._probeAbort.signal.throwIfAborted();
+      const current = new Map(this.state.nodes.map(n => [n.id, n]));
+      const changes = [];
+      for (const { node, delay, speed } of rows) {
+        const target = current.get(node.id);
+        if (!target || nodeDedupeKey(target) !== nodeDedupeKey(node)) continue;
+        changes.push([target, target.measurement]);
+        target.measurement = { ...target.measurement, delay, at: Date.now(), ...(speed ? { speed } : {}) };
+      }
+      if (!changes.length) return;
       try {
-        const res = await this._coreRequest(
-          'GET',
-          `/proxies/${encodeURIComponent(name)}/delay?url=${encodeURIComponent(testUrl)}&timeout=${timeout}`,
-          { timeout: timeout + 5000 },
-        );
-        if (res.status === 200 && res.data && Number(res.data.delay) > 0) {
-          transport='HTTP';delay = Math.round(Number(res.data.delay));
-        }
-      } catch {
-        delay = 0;
+        await this._saveState(true);
+      } catch (error) {
+        for (const [target, before] of changes) target.measurement = before;
+        throw error;
       }
-      if (!delay) {
-        // A dead/blocked node makes the core delay test return an error; fall
-        // back to a TCP connect time so "unreachable" is still meaningful.
-        delay = await tcpLatency(node.server, node.serverPort, Math.min(timeout, 4000));
-      }
-    } else {
-      delay = await tcpLatency(node.server, node.serverPort, Math.min(timeout, 5000));
-    }
-    this.health.sample(node.id,delay,transport);
-    this.delays[name] = delay;
-    return { delay, name };
+      for (const [target] of changes) this.health.sample(target.id, target.measurement.delay, 'HTTP');
+    });
   }
 
-  probeDelay(name, url, timeout) {
-    return this._probeDelay(name, url, timeout);
+  async _testPage(nodes, url, timeout) {
+    const signal = this._probeAbort.signal;
+    let delays;
+    try {
+      delays = await this._withProbeCore(nodes, ports =>
+        Promise.all(ports.map(port => probe.realPing(port, url, signal, timeout))));
+    } catch (error) {
+      signal.throwIfAborted();
+      // A bad outbound must not mark every other node as unreachable.
+      if (nodes.length > 1) {
+        const size = Math.floor(nodes.length / 2);
+        if (size <= 10) {
+          for (let i = 0; i < nodes.length; i += 10)
+            await Promise.all(nodes.slice(i, i + 10).map(n => this._testPage([n], url, timeout)));
+        } else {
+          for (let i = 0; i < nodes.length; i += size)
+            await this._testPage(nodes.slice(i, i + size), url, timeout);
+        }
+        return;
+      }
+      this._engineLog('节点测速核心启动失败：' + error.message);
+      delays = [0];
+    }
+    await this._recordMeasurements(nodes.map((node, i) => ({ node, delay: delays[i] })));
+  }
+
+  async testNodeDelays(ids, url, timeout = 5000) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > 1000) throw new HttpError(400, '请选择 1–1000 个节点');
+    if (url && (typeof url !== 'string' || !/^https?:\/\//i.test(url) || url.length > 1000))
+      throw new HttpError(400, '测速地址不是有效的 URL');
+    const selected = new Set(ids);
+    const nodes = this.state.nodes.filter(n => selected.has(n.id) && n.enabled !== false);
+    if (nodes.length !== selected.size) throw new HttpError(400, '节点不存在或已停用');
+    if (this._speedTesting) throw new HttpError(409, '已有测速正在进行，请稍候');
+    this._speedTesting = true;
+    try {
+      await this._testPage(nodes, url || this.settings.testUrl || probe.PING_URL, Math.min(15000, Math.max(1000, Math.floor(timeout) || 5000)));
+      return this._nodeItems().filter(n => selected.has(n.id)).map(({ id, delay, lastTest }) => ({ id, delay, lastTest }));
+    } finally {
+      this._speedTesting = false;
+    }
+  }
+
+  async probeDelay(name, url, timeout) {
+    const node = this.state.nodes.find(n => n.name === name);
+    if (!node) throw new HttpError(404, '找不到节点');
+    const [row] = await this.testNodeDelays([node.id], url, timeout);
+    return { name, delay: row?.delay || 0 };
   }
 
   async getProxies() {
@@ -2050,7 +2067,6 @@ class StandaloneEngine {
   async _mutateState(mutator) {
     return this._exclusive(async () => {
       const prevState=deepClone(this.state);
-      const prevDelays={...this.delays},prevSpeeds={...this.speeds};
       const wasRunning=this.running;
       let applying=false;
       try {
@@ -2073,7 +2089,7 @@ class StandaloneEngine {
         await this._saveState(true);
         return result;
       }catch(err){
-        this.state=prevState;this.delays=prevDelays;this.speeds=prevSpeeds;
+        this.state=prevState;
         if(applying){
           try{
             if(this.running||this.child)await this._stopCoreLow();
@@ -2280,8 +2296,6 @@ class StandaloneEngine {
         const alt = this.state.nodes.find((n) => n.enabled !== false);
         this.state.settings.selectedNode = alt ? alt.name : '';
       }
-      delete this.delays[existing.name];
-      delete this.speeds[existing.name];
     });
     return { nodes: this._nodeItems() };
   }
@@ -2317,10 +2331,6 @@ class StandaloneEngine {
     let subscriptionDeleted = false;
     await this._mutateState(() => {
       this.state.nodes = this.state.nodes.filter((n) => !targetSet.has(n.id));
-      for (const name of removedNames) {
-        delete this.delays[name];
-        delete this.speeds[name];
-      }
       if (subscriptionId && deleteSubscriptionFlag) {
         this.state.subscriptions = this.state.subscriptions.filter((s) => s.id !== subscriptionId);
         subscriptionDeleted = true;
@@ -2342,72 +2352,59 @@ class StandaloneEngine {
     };
   }
 
-  /**
-   * Download speed test for one node. Spawns a short-lived isolated PBox
-   * sing-box instance configured with only the target node and a random local
-   * mixed inbound, so it works while the main proxy is stopped and never
-   * disturbs the active node / mode / ports. Traffic is forced through the
-   * target node (route.final = proxy) and the temp process is always killed.
-   */
-  async testNodeDownloadSpeed(nodeId, options = {}) {
-    const id = String(nodeId || '').trim();
-    const node = this.state.nodes.find((n) => n.id === id);
-    if (!node) throw new HttpError(404, '节点不存在');
-    if (this._speedTesting) throw new HttpError(409, '已有下载测速正在进行，请稍候');
-    const opts = options && typeof options === 'object' ? options : {};
-    const urlRaw = typeof opts.url === 'string' && opts.url.trim() ? opts.url.trim() : SPEED_TEST_URL;
-    let targetUrl;
-    try {
-      targetUrl = new URL(urlRaw);
-    } catch {
+  async testNodeDownloadSpeed(id, options = {}) {
+    const node = this.state.nodes.find(n => n.id === id);
+    if (!node || node.enabled === false) throw new HttpError(400, '节点不存在或已停用');
+    if (this._speedTesting) throw new HttpError(409, '已有测速正在进行，请稍候');
+    const url = options.url || probe.DOWNLOAD_URL;
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || url.length > 1000)
       throw new HttpError(400, '测速地址不是有效的 URL');
-    }
-    if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
-      throw new HttpError(400, '测速地址仅支持 http:// 或 https://');
-    }
-    if (urlRaw.length > 1000) throw new HttpError(400, '测速地址过长');
-    const timeoutMs = Math.max(5000, Math.min(60000, Number(opts.timeoutMs) || SPEED_TEST_TIMEOUT_MS));
-    const bin = this.coreBin();
-    if (!fs.existsSync(bin)) throw new HttpError(500, `找不到 ${CORE_LABEL} 核心文件：${bin}`);
-
+    const timeout = Math.min(60000, Math.max(10000, Math.floor(Number(options.timeoutMs)) || 10000));
+    const signal = this._probeAbort.signal;
     this._speedTesting = true;
-    let tempDir = null;
-    let child = null;
+    let delay = 0, speed, failure;
     try {
-      const [mixedPort, controllerPort] = await Promise.all([findFreePort(), findFreePort()]);
-      const secret = crypto.randomBytes(18).toString('hex');
-      tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pbox-speed-'));
-      const targetNode = { ...normalizeNode({ ...node, enabled: true }) };
-      const config = buildSingboxConfig({
-        state: { ...this.state, nodes: [targetNode], groups: [], customRules: [] },
-        nodes: [targetNode],
-        groups: [],
-        customRules: [],
-        settings: {
-          ...this.settings,
-          mode: 'global',
-          mixedPort,
-          allowLan: false,
-          tun: false,
-          logLevel: 'error',
-          tunStack: 'gvisor',
-          socksPortEnabled: false,
-          httpPortEnabled: false,
-        },
-        dns: {},
-        mode: 'global',
-        tun: false,
-        secret,
-        controllerPort,
-        rulesetDir: this.singboxRulesDir,
-        dataDir: null,
-      });
-      // Force every destination — including LAN/private targets used by the
-      // loopback smoke test — through the target node, not direct.
-      if (config && config.route) {
-        config.route.rules = (config.route.rules || []).filter((rule) => !(rule && rule.ip_is_private));
-        config.route.final = 'proxy';
+      try {
+        speed = await this._withProbeCore([node], async ([port]) => {
+          delay = await probe.realPing(port, this.settings.testUrl || probe.PING_URL, signal);
+          if (!delay) throw Error('节点延迟测试失败');
+          return probe.download(port, url, timeout, signal, result => {
+            this._probeProgress = { id, mbps: result.mbps, delay };
+          });
+        });
+      } catch (error) {
+        signal.throwIfAborted();
+        failure = error;
       }
+      const testedAt = nowIso();
+      await this._recordMeasurements([{ node, delay, speed: speed ? { ...speed, testedAt } : { failed: true, testedAt } }]);
+      if (failure) throw new HttpError(502, '下载测速失败：' + failure.message);
+      return { nodeId: id, nodeName: node.name, downloadMbps: speed.mbps, downloadBytes: speed.bytes,
+        durationMs: speed.durationMs, testedAt, url, delay };
+    } finally {
+      this._probeProgress = null;
+      this._speedTesting = false;
+    }
+  }
+
+  async _withProbeCore(nodes, measure) {
+    const signal = this._probeAbort.signal;
+    signal.throwIfAborted();
+    const bin = this.coreBin();
+    const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pbox-speed-'));
+    let child;
+    const onCancel = () => child?.kill('SIGTERM');
+    try {
+      const used = new Set();
+      let attempts = 0;
+      while (used.size <= nodes.length) {
+        if (++attempts > nodes.length * 2 + 16) throw Error('无法分配测速端口');
+        signal.throwIfAborted();
+        used.add(await findFreePort());
+      }
+      const [controllerPort, ...ports] = used;
+      const secret = crypto.randomBytes(18).toString('hex');
+      const config = probe.config(nodes, ports, controllerPort, secret);
       const configPath = path.join(tempDir, 'speed-config.json');
       await fsp.writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
       const checked = await runCommand(bin, ['check', '-c', configPath], 15_000);
@@ -2415,12 +2412,17 @@ class StandaloneEngine {
         const detail = stripAnsi(`${checked.stderr}\n${checked.stdout}`).trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' | ');
         throw new Error(`测速配置校验失败${detail ? `：${detail}` : ''}`);
       }
+      signal.throwIfAborted();
+      const env = { ...process.env };
+      delete env.PBOX_TUN_SESSION;
       child = spawn(bin, ['run', '-c', configPath], {
         cwd: tempDir,
-        env: { ...process.env },
-        stdio: ['ignore', 'pipe', 'pipe'],
+        env,
+        stdio: ['ignore', 'ignore', 'pipe'],
         windowsHide: true,
       });
+      signal.addEventListener('abort', onCancel, { once: true });
+      const started = Date.now();
       let exited = false;
       let exitInfo = '';
       let stderrTail = '';
@@ -2457,43 +2459,12 @@ class StandaloneEngine {
         const tail = stripAnsi(stderrTail).trim().split(/\r?\n/).filter(Boolean).slice(-1)[0] || '';
         throw new Error(`临时测速核心启动失败${exitInfo ? `（${exitInfo}）` : ''}${tail ? `：${tail.slice(0, 180)}` : ''}`);
       }
-      await sleep(80);
-      const dl = await downloadThroughHttpProxy(mixedPort, targetUrl.href, {
-        timeoutMs,
-        maxBytes: SPEED_TEST_MAX_BYTES,
-      });
-      if (!(dl.bytes > 0)) throw new Error('未收到有效的下载数据');
-      const durationMs = Math.max(1, Math.round(dl.durationMs));
-      const downloadMbps = Math.round(((dl.bytes * 8) / 1e6 / (durationMs / 1000)) * 100) / 100;
-      if (!Number.isFinite(downloadMbps) || downloadMbps <= 0) throw new Error('下载速度计算结果无效');
-      const testedAt = nowIso();
-      this.speeds[node.name] = {
-        mbps: downloadMbps,
-        bytes: dl.bytes,
-        durationMs,
-        testedAt,
-        url: targetUrl.href,
-      };
-      this._engineLog(
-        `下载测速完成：${node.name} ${downloadMbps.toFixed(2)} Mbps（${(dl.bytes / 1048576).toFixed(2)} MB / ${durationMs} ms）`,
-      );
-      return {
-        nodeId: node.id,
-        nodeName: node.name,
-        downloadMbps,
-        downloadBytes: dl.bytes,
-        durationMs,
-        url: targetUrl.href,
-        testedAt,
-      };
-    } catch (err) {
-      delete this.speeds[node.name];
-      const message = err && err.message ? err.message : String(err);
-      this._engineLog(`下载测速失败：${node.name}：${message}`);
-      if (err instanceof HttpError) throw err;
-      throw new HttpError(502, `下载测速失败：${message}`);
+      await sleep(Math.max(0, 1000 - (Date.now() - started)));
+      signal.throwIfAborted();
+      if (exited) throw Error('临时测速核心提前退出');
+      return await measure(ports);
     } finally {
-      this._speedTesting = false;
+      signal.removeEventListener('abort', onCancel);
       if (child) {
         try {
           child.kill('SIGTERM');
@@ -2675,6 +2646,7 @@ class StandaloneEngine {
         const fresh=this._makeNode(item,{name,source:'subscription',subscriptionId:id});
         if (prior) {
           fresh.id=prior.id;
+          if (prior.measurement) fresh.measurement = prior.measurement;
           fresh.enabled=prior.enabled;
           fresh.createdAt=prior.createdAt;
         }
@@ -2701,13 +2673,8 @@ class StandaloneEngine {
     const sub = this.state.subscriptions.find((s) => s.id === id);
     if (!sub) throw new HttpError(404, '订阅不存在');
     await this._mutateState(() => {
-      const removedNames = new Set(this.state.nodes.filter((n) => n.subscriptionId === id).map((n) => n.name));
       this.state.nodes = this.state.nodes.filter((n) => n.subscriptionId !== id);
       this.state.subscriptions = this.state.subscriptions.filter((s) => s.id !== id);
-      for (const name of removedNames) {
-        delete this.delays[name];
-        delete this.speeds[name];
-      }
       if (!this._enabledNodes().some((n) => n.name === this.state.settings.selectedNode)) {
         const next = this._enabledNodes()[0];
         this.state.settings.selectedNode = next ? next.name : '';
@@ -3794,10 +3761,19 @@ class StandaloneEngine {
     });
 
     add('GET', '/api/nodes', () => this._nodeItems());
+    add('GET', /^\/api\/desktop\/nodes\/(?<id>[^/]+)\/country\/?$/, async ({ params }) => {
+      const id = decodeURIComponent(params.id);
+      const node = this.state.nodes.find(item => item.id === id);
+      if (!node) throw new HttpError(404, '节点不存在');
+      const server = node.server;
+      return {server, countryCode: await this.countries.country(server)};
+    });
     add('GET','/api/desktop/egress',()=>egress.normalize(this.state.egress));
     add('PUT','/api/desktop/egress',({body})=>this.saveEgress(body));
     add('POST','/api/desktop/egress/follow',()=>this._exclusive(()=>this._selectNodeLow('',true)));
     add('PUT', '/api/desktop/select-node', ({ body }) => this.selectNode(String(body?.name || '')));
+    add('POST', '/api/desktop/nodes/delays', ({ body }) => this.testNodeDelays(body?.ids, body?.url));
+    add('GET', '/api/desktop/nodes/speed-progress', () => this._probeProgress || {});
     add('GET', '/api/proxy/proxies', () => this.getProxies());
     add('PUT', /^\/api\/proxy\/proxies\/(?<group>[^/]+)\/?$/, async ({ params, body }) => {
       const group = decodeURIComponent(params.group);
@@ -4164,6 +4140,7 @@ class StandaloneEngine {
   async shutdown() {
     if (this._shuttingDown) return;
     this._shuttingDown = true;
+    this._probeAbort.abort();
     this.child?.tunSession?.cancel();
     await this.health.stop();
     try {
