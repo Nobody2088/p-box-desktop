@@ -1,3 +1,4 @@
+import { HomeAddress } from '../components/NodeAddress'
 import { VisibleRows, moveOption } from '../components/VisibleRows'
 import { useMemo, useState } from 'react'
 import { OriginControl,useOrigin } from '../components/OriginControl'
@@ -98,6 +99,7 @@ export function XinghangHome({ onGo, onHelp, onModeChoice }: XinghangHomeProps) 
             </span>
             <span className="time">{formatDuration(uptime)}</span>
             <OriginControl {...origin} connected={isConnected} destination={destination?.city} />
+            <HomeAddress />
           </div>
           <div className="console">
             <PowerButton iconSize={27} />

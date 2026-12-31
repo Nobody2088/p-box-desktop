@@ -37,7 +37,7 @@ function buildLink(node) {
   const common = {
     sni: tls.server_name, fp: tls.utls?.fingerprint, alpn: tls.alpn?.join(','),
     allowInsecure: tls.insecure ? '1' : undefined, pbk: r.public_key, sid: r.short_id,
-    pqv: r.mldsa65_verify, ech, packetEncoding: c.packet_encoding,
+    pqv: r.mldsa65_verify, ech: ech || (tls.ech?.enabled ? '1' : undefined), ech_query_server_name: tls.ech?.query_server_name, packetEncoding: node.type === 'vless' && c.packet_encoding === '' ? 'none' : c.packet_encoding,
     path: tr.path, host, serviceName: tr.service_name, ed: tr.max_early_data,
     mode: tr.mode, extra: tr.extra && JSON.stringify(tr.extra),
   };
@@ -56,6 +56,11 @@ function buildLink(node) {
   let auth = '';
   const args = { ...common };
   switch (node.type) {
+    case 'mieru':
+      auth = enc(c.username) + ':' + enc(c.password);
+      scheme = 'mierus';
+      Object.assign(args, { port:c.server_port, protocol:c.transport, profile:node.name, multiplexing:c.multiplexing, handshake_mode:c.handshake_mode });
+      break;
     case 'vless':
       auth = enc(c.uuid);
       Object.assign(args, { security, type: tr.type || 'tcp', flow: c.flow, encryption: c.encryption || 'none' });
@@ -97,7 +102,7 @@ function buildLink(node) {
   const query = new URLSearchParams();
   for (const [k,v] of Object.entries(args)) if (v != null && v !== '') query.set(k, v);
   const server = c.server.includes(':') ? '[' + c.server + ']' : c.server;
-  return scheme + '://' + (auth ? auth + '@' : '') + server + ':' + c.server_port +
+  return scheme + '://' + (auth ? auth + '@' : '') + server + (scheme === 'mierus' ? '' : ':' + c.server_port) +
     (query.size ? '?' + query : '') + '#' + enc(node.name);
 }
 

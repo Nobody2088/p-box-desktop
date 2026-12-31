@@ -1,6 +1,9 @@
+import { NodeAddressModal } from '../components/NodeAddress'
+import { NodeDetailText } from '../components/NodeDetailText'
+import { getPrefs, setPrefs } from '../lib/prefs'
 import { VisibleRows } from '../components/VisibleRows'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { isSingBoxSubscription, needsSubscriptionConfirmation, PRESET_HOURS, scheduleDraft, scheduleHours, subscriptionHost, hideSubscriptionUrls } from '../lib/subscriptionSchedule'
+import { subscriptionSources, groupNodesBySource, mieruFrontChoices, isSingBoxSubscription, needsSubscriptionConfirmation, PRESET_HOURS, scheduleDraft, scheduleHours, subscriptionHost, hideSubscriptionUrls } from '../lib/subscriptionSchedule'
 import { runDownloads } from '../lib/nodeTests'
 import { api } from '../lib/api'
 import { cn } from '../lib/format'
@@ -22,7 +25,7 @@ import type {
   SubscriptionView,
 } from '../lib/types'
 import { Icon } from '../art'
-import { ActionButton, Badge, EmptyBlock, MiniStat, PageHeader, Section } from '../components/Page'
+import { ActionButton, Badge, EmptyBlock, PageHeader, Section } from '../components/Page'
 import { EgressPanel } from '../components/EgressPanel'
 import { NodeEditor } from '../components/NodeEditor'
 import { Modal } from '../components/Modal'
@@ -44,15 +47,14 @@ function NodeFlag({ node }: { node: NodeItem }) {
 
 type NodesTab = 'nodes' | 'subscriptions'
 type NodeFilter = 'all' | 'enabled' | 'favorite'
-type NodeGrouping = 'source' | 'none'
 
 type PendingAction =
   | { scope: 'node'; id: string; action: 'toggle' }
-  | { scope: 'subscription'; id: string; action: 'refresh' }
+  | { scope: 'subscription'; id: string; action: 'refresh' | 'toggle' }
 
-/** A first-seen group of the currently filtered node list (manual or one per subscription). */
+/** A source group of nodes (manual, one per subscription, or removed-subscription leftovers). */
 interface NodeSourceGroup {
-  /** Stable DOM id: `manual`, or `sub:<subscriptionId>` (also used for removed subscriptions). */
+  /** Stable DOM id: `manual` or `sub:<subscriptionId>` (also used for removed subscriptions). */
   id: string
   label: string
   nodes: NodeItem[]
@@ -63,8 +65,11 @@ interface NodeSourceGroup {
 
 type ModalState =
   | { type: 'add-node' }
+  | { type: 'node-ip'; id: string }
   | { type: 'edit-node'; node: NodeItem }
   | { type: 'add-subscription'; subscription?: SubscriptionView; initialUrl?: string }
+  | { type: 'disable-subscription'; subscription: SubscriptionView }
+  | { type: 'mieru-front'; subscription: SubscriptionView }
   | { type: 'add-manual-node' }
   | { type: 'delete-node'; node: NodeItem; subscriptionName?: string }
   | { type: 'delete-subscription'; subscription: SubscriptionView }
@@ -79,7 +84,6 @@ const IMPORT_PROTOCOLS = [
 ] as const
 
 const NODE_FILTERS: { value: NodeFilter; label: string }[] = [
-  { value: 'all', label: '全部' },
   { value: 'enabled', label: '已启用' },
   { value: 'favorite', label: '收藏' },
 ]
@@ -171,9 +175,9 @@ function removeIdRecord<T>(record: Record<string, T>, removed: Set<string>): Rec
   return next
 }
 
-/** Engine marks subscription nodes with `subscriptionId`; manual imports have `isManual: true`. */
+/** Engine marks subscription nodes with `subscriptionId`; every other node is manual. */
 function nodeSource(node: NodeItem): '订阅' | '手动' {
-  return node.subscriptionId || node.isManual === false ? '订阅' : '手动'
+  return node.subscriptionId ? '订阅' : '手动'
 }
 
 function formatSubscriptionTime(value?: string): string | null {
@@ -455,6 +459,73 @@ function AddNodeModal({
 
 /* ───────────────────────── add subscription modal ───────────────────────── */
 
+function MieruFrontModal({ subscription, onUpdated, onClose, locked }: {
+  subscription: SubscriptionView
+  onUpdated: (next: SubscriptionView[]) => void
+  onClose: () => void
+  locked: boolean
+}) {
+  const { t } = useI18n('nodes')
+  const { nodes, notify, refreshNodes } = usePbox()
+  const current = subscription.frontNeedsSetup ? '__unresolved__' : subscription.mieruFrontId || ''
+  const [choice, setChoice] = useState(current)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const pending = useRef(false)
+  const { options, hasMieru, invalid } = mieruFrontChoices(nodes, subscription.id, current)
+  const blocked = locked || saving || current === choice || (!!choice && (!hasMieru || !options.some(n => n.id === choice)))
+  const close = () => { if (!pending.current) onClose() }
+  const save = async () => {
+    if (pending.current || blocked) return
+    pending.current = true
+    setSaving(true)
+    setError(null)
+    try {
+      const res = await api.updateSubscription(subscription.id, { mieruFrontId: choice })
+      onUpdated(res.subscriptions)
+      notify('success', t('Mieru 前置设置已保存'))
+      onClose()
+      void refreshNodes().catch(() => undefined)
+    } catch (err) {
+      setChoice(current)
+      setError(hideSubscriptionUrls(errorMessage(err)))
+    } finally {
+      pending.current = false
+      setSaving(false)
+    }
+  }
+  return (
+    <Modal title={t('仅 Mieru 前置')} subtitle={hideSubscriptionUrls(subscription.name)} onClose={close}
+      size="md" className="pb-nodes-modal"
+      footer={<div className="pb-nodes-modal-actions">
+        <button type="button" className="btn ghost" disabled={saving} onClick={close}>{t('取消')}</button>
+        <button type="button" className="btn primary" disabled={blocked} onClick={() => void save()}>
+          {saving ? t('保存中…') : t('确认更改')}
+        </button>
+      </div>}>
+      <div className="pb-nodes-form">
+        <div className="pb-nodes-field">
+          <label className="pb-nodes-field-label" htmlFor="pb-mieru-front">{t('本订阅的 VLESS 前置节点')}</label>
+          <div className="pb-sub-schedule-fields">
+            <select id="pb-mieru-front" value={choice} disabled={saving || (!current && (!hasMieru || !options.length))}
+              onChange={e => { setChoice(e.target.value); setError(null) }}>
+              <option value="">{t('关闭前置')}</option>
+              {invalid && <option disabled value={current}>{t('前置已失效')}</option>}
+              {hasMieru && options.map((n,i) => <option key={n.id} value={n.id}>
+                {i + 1}. {hideSubscriptionUrls(n.displayName || n.name)}
+              </option>)}
+            </select>
+          </div>
+        </div>
+        <div>{t('更改只影响此订阅的 Mieru 连接、延迟和下载测速。使用中的连接可能因重载而短暂中断。')}</div>
+        {invalid && <FormError message={t('前置已失效，请重新选择或关闭。Mieru 不会自动改为直连。')} />}
+        {!hasMieru ? <div>{t('该订阅没有 Mieru 节点')}</div> : !options.length && <div>{t('本订阅没有已启用的 VLESS 节点。')}</div>}
+        <FormError message={error} />
+      </div>
+    </Modal>
+  )
+}
+
 function SubscriptionModal({
   initialUrl,
   subscription,
@@ -673,7 +744,7 @@ function SubscriptionModal({
             )}
           </div>
           <div className="pb-nodes-hint">
-            {autoUpdateHours === 0 ? t('关闭后仍可手动刷新。') : t('应用运行时按此间隔自动拉取订阅，也可随时手动刷新。')}
+            {subscription?.enabled === false ? t('订阅已关闭，重新开启后按此计划更新。') : autoUpdateHours === 0 ? t('关闭后仍可手动刷新。') : t('应用运行时按此间隔自动拉取订阅，也可随时手动刷新。')}
           </div>
         </div>
         <FormError message={autoUpdateHours === null ? t('请输入 1 至 87600 的整数小时数或 1 至 3650 的整数天数。') : error} />
@@ -2214,7 +2285,7 @@ function DeleteBatchNodesModal({
             <Icon name="circle-alert" size={14} />
             <span>
               {t(
-                '其中 {n} 个节点来自订阅，删除后刷新对应订阅时可能重新导入；如需彻底移除整个订阅组，请使用分组上的「删除本组」并同时删除订阅。',
+                '其中 {n} 个节点来自订阅，删除后刷新对应订阅时可能重新导入；如需彻底移除整个订阅组，请使用分组上的「删除本组节点」并同时删除订阅。',
                 { n: subscriptionCount },
               )}
             </span>
@@ -2241,13 +2312,16 @@ function DeleteNodeGroupModal({
   const { t } = useI18n('nodes')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [deleteSubscription, setDeleteSubscription] = useState(true)
+  // Keep the subscription by default: deleting its nodes is reversible by the
+  // next subscription refresh, while deleting the record is irreversible.
+  const [deleteSubscription, setDeleteSubscription] = useState(false)
   const pendingRef = useRef(false)
 
   const count = group.nodes.length
   const ids = useMemo(() => group.nodes.map((node) => node.id), [group.nodes])
   const subscription = group.subscription
   const isSubscriptionGroup = !!subscription
+  const deleteSubscriptionSelected = isSubscriptionGroup && deleteSubscription
   const title = isSubscriptionGroup
     ? t('删除分组「{name}」', { name: group.label })
     : group.isManual
@@ -2328,7 +2402,13 @@ function DeleteNodeGroupModal({
             aria-busy={pending || undefined}
           >
             {pending ? <span className="pb-nodes-spinner" aria-hidden="true" /> : <Icon name="trash-2" size={15} />}
-            <span>{pending ? t('删除中…') : t('删除 {n} 个节点', { n: count })}</span>
+            <span>
+              {pending
+                ? t('删除中…')
+                : deleteSubscriptionSelected
+                  ? t('删除 {n} 个节点并移除订阅', { n: count })
+                  : t('删除 {n} 个节点', { n: count })}
+            </span>
           </button>
         </div>
       }
@@ -2401,7 +2481,7 @@ function DeleteNodeGroupModal({
 
 export function NodesPage() {
   const {
-    nodes,
+    nodes: allNodes,
     nodeLabels,
     proxies,
     delays,
@@ -2425,19 +2505,44 @@ export function NodesPage() {
   const [tab, setTab] = useState<NodesTab>('nodes')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<NodeFilter>('all')
+  const [subscriptions, setSubscriptions] = useState<SubscriptionView[]>([])
+  const { sources, nodes } = useMemo(() => subscriptionSources(allNodes, subscriptions), [allNodes, subscriptions])
   const protocols = useMemo(() => [...new Set(nodes.map(protocolLabel))].sort(), [nodes])
   const [protocol, setProtocol] = useState('')
   useEffect(() => {
     if (protocol && !protocols.includes(protocol)) setProtocol('')
   }, [protocol, protocols])
   const [importReport, setImportReport] = useState<{ added: number; skipped: number; issues: string[] } | null>(null)
-  const [subscriptions, setSubscriptions] = useState<SubscriptionView[]>([])
   const [subsLoading, setSubsLoading] = useState(true)
   const [subsError, setSubsError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [pending, setPending] = useState<PendingAction | null>(null)
   const [modal, setModal] = useState<ModalState>(null)
-  const [groupMode, setGroupMode] = useState<NodeGrouping>('source')
+  const [sourceId, setSourceId] = useState('all')
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
+  const [toggleError, setToggleError] = useState<string | null>(null)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const copiedTimer = useRef<number | null>(null)
+  const sourceBar = useRef<HTMLDivElement>(null)
+  const [sourceNav, setSourceNav] = useState({ overflow: false, canLeft: false, canRight: false })
+  useEffect(() => {
+    return () => {
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current)
+    }
+  }, [])
+  const updateSourceNav = useCallback(() => {
+    const bar = sourceBar.current
+    if (!bar) return
+    const max = Math.max(0, bar.scrollWidth - bar.clientWidth)
+    const next = {
+      overflow: max > 2,
+      canLeft: bar.scrollLeft > 2,
+      canRight: bar.scrollLeft < max - 2,
+    }
+    setSourceNav(prev =>
+      prev.overflow === next.overflow && prev.canLeft === next.canLeft && prev.canRight === next.canRight ? prev : next,
+    )
+  }, [])
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [speedResults, setSpeedResults] = useState<Record<string, NodeDownloadSpeedResult>>({})
   const [speedErrors, setSpeedErrors] = useState<Record<string, string>>({})
@@ -2617,9 +2722,81 @@ export function NodesPage() {
     return { measured, alive }
   }, [delays, nodes, proxies])
 
+  const groups = useMemo<NodeSourceGroup[]>(() => {
+    const byId = new Map(subscriptions.map(sub => [sub.id, sub]))
+    return [...sources].map(([id, members]) => {
+      const isManual = id === 'manual'
+      const sid = id.slice(4)
+      const subscription = id.startsWith('sub:') ? byId.get(sid) : undefined
+      return {
+        id, nodes: members, isManual, subscription,
+        label: isManual ? t('手动') : subscription ? hideSubscriptionUrls(subscription.name) || t('未命名订阅') : t('已移除订阅'),
+        unknownSubscriptionId: id.startsWith("sub:") && !subscription ? sid : undefined,
+      }
+    })
+  }, [sources, subscriptions, t])
+  const groupById = useMemo(() => new Map(groups.map(group => [group.id, group])), [groups])
+  const activeGroup = groupById.get(sourceId)
+  useEffect(() => {
+    if (sourceId === 'all' || activeGroup) return
+    setSourceId('all')
+    setSelectedIds(new Set())
+    setQuery('')
+    setFilter('all')
+    setProtocol('')
+  }, [sourceId, activeGroup])
+  useEffect(() => {
+    if (tab !== 'nodes') return
+    const bar = sourceBar.current
+    const active = bar?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (bar && active) {
+      const diff = active.getBoundingClientRect().left - bar.getBoundingClientRect().left
+      if (diff < 0 || diff + active.offsetWidth > bar.clientWidth) bar.scrollLeft += diff - 12
+    }
+    const frame = window.requestAnimationFrame(updateSourceNav)
+    return () => window.cancelAnimationFrame(frame)
+  }, [sourceId, tab, updateSourceNav])
+  useEffect(() => {
+    const bar = sourceBar.current
+    if (tab !== 'nodes' || !bar) return
+    updateSourceNav()
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateSourceNav) : null
+    observer?.observe(bar)
+    bar.addEventListener('scroll', updateSourceNav, { passive: true })
+    window.addEventListener('resize', updateSourceNav)
+    return () => {
+      observer?.disconnect()
+      bar.removeEventListener('scroll', updateSourceNav)
+      window.removeEventListener('resize', updateSourceNav)
+    }
+  }, [groups, lang, tab, updateSourceNav])
+  const scrollSourceGroups = (direction: -1 | 1) => {
+    const bar = sourceBar.current
+    if (!bar) return
+    bar.scrollLeft += direction * Math.max(140, Math.round(bar.clientWidth * 0.72))
+    window.requestAnimationFrame(updateSourceNav)
+  }
+  const openSource = (id: string) => {
+    setSourceId(id)
+    setSelectedIds(new Set())
+    // Selecting a group tab always reveals its rows, even if it was collapsed
+    // in the combined view.
+    setCollapsedGroups(prev => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
+    if (tab === 'subscriptions' || sourceId !== id) {
+      setTab('nodes')
+      setQuery('')
+      setFilter('all')
+      setProtocol('')
+    }
+  }
   const list = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return [...nodes]
+    return [...(activeGroup?.nodes ?? nodes)]
       .sort(
         (a, b) =>
           (a.displayName ?? a.name).localeCompare(b.displayName ?? b.name, lang === 'en' ? 'en' : 'zh-CN'),
@@ -2629,56 +2806,46 @@ export function NodesPage() {
         if (filter === 'favorite' && !prefs.favorites.includes(node.name)) return false
         if (filter === 'enabled' && !node.enabled) return false
         if (!q) return true
-        const hay = `${nodeLabels[node.id]?.detail || ''} ${node.displayName ?? node.name} ${protocolSearch(node)} ${node.server} ${node.serverPort} ${nodeSource(node)} ${t(nodeSource(node))}`
+        const hay = `${(node.subscriptionId && groupById.get('sub:' + node.subscriptionId)?.label) || ''} ${nodeLabels[node.id]?.detail || ''} ${node.displayName ?? node.name} ${protocolSearch(node)} ${node.server} ${node.serverPort} ${nodeSource(node)} ${t(nodeSource(node))}`
         return hay.toLowerCase().includes(q)
       })
-  }, [filter, lang, nodeLabels, nodes, prefs.favorites, protocol, query, t])
+  }, [activeGroup, groupById, filter, lang, nodeLabels, nodes, prefs.favorites, protocol, query, t])
 
-  const selectedCount = useMemo(() => {
-    let count = 0
-    for (const node of nodes) if (selectedIds.has(node.id)) count += 1
-    return count
-  }, [nodes, selectedIds])
-  const selectedNodes = useMemo(() => nodes.filter((node) => selectedIds.has(node.id)), [nodes, selectedIds])
+  const groupedList = useMemo(() => {
+    const order = groups.map(group => group.id)
+    return groupNodesBySource(list, order).flatMap(entry => {
+      const group = groupById.get(entry.id)
+      return group ? [{ group, nodes: entry.nodes }] : []
+    })
+  }, [groupById, groups, list])
+
+  useEffect(() => {
+    const visible = new Set(list.map(node => node.id))
+    setSelectedIds(prev => pruneIdSet(prev, visible))
+  }, [list])
+  const selectedNodes = useMemo(() => list.filter(node => selectedIds.has(node.id)), [list, selectedIds])
+  const selectedCount = selectedNodes.length
   const enabledListCount = useMemo(
     () => list.reduce((sum, node) => sum + (node.enabled ? 1 : 0), 0),
     [list],
   )
-  const allVisibleSelected = list.length > 0 && list.every((node) => selectedIds.has(node.id))
-  const someVisibleSelected = !allVisibleSelected && list.some((node) => selectedIds.has(node.id))
-
-  const groups = useMemo<NodeSourceGroup[]>(() => {
-    if (groupMode !== 'source') return []
-    const subById = new Map(subscriptions.map((sub) => [sub.id, sub]))
-    const byId = new Map<string, NodeSourceGroup>()
-    const ordered: NodeSourceGroup[] = []
-    // Iterating the (filtered, sorted) list preserves its order inside each group and
-    // makes the group order first-seen. Groups with no visible node are never created.
-    for (const node of list) {
-      const sid = node.subscriptionId
-      const groupId = sid ? `sub:${sid}` : 'manual'
-      let group = byId.get(groupId)
-      if (!group) {
-        if (sid) {
-          const subscription = subById.get(sid)
-          group = {
-            id: groupId,
-            label: subscription ? hideSubscriptionUrls(subscription.name) || t('未命名订阅') : t('已移除订阅'),
-            nodes: [],
-            isManual: false,
-            subscription,
-            unknownSubscriptionId: subscription ? undefined : sid,
-          }
-        } else {
-          group = { id: 'manual', label: t('手动添加'), nodes: [], isManual: true }
-        }
-        byId.set(groupId, group)
-        ordered.push(group)
-      }
-      group.nodes.push(node)
-    }
-    return ordered
-  }, [groupMode, list, subscriptions, t])
+  // Checked rows scope every list-level test, including download and mixed
+  // tests. Disabled selected nodes are listed in the bulk bar, but cannot be
+  // probed; never fall back to the full list when selected rows are present.
+  const selectionScoped = selectedCount > 0
+  const selectedEnabledNodes = useMemo(
+    () => selectedNodes.filter(node => node.enabled),
+    [selectedNodes],
+  )
+  const selectedEnabledCount = selectedEnabledNodes.length
+  const testTargets = useMemo(
+    () => selectionScoped ? selectedEnabledNodes : list.filter(node => node.enabled),
+    [list, selectedEnabledNodes, selectionScoped],
+  )
+  const testTargetCount = testTargets.length
+  const allVisibleSelected = selectedCount > 0 && selectedCount === list.length
+  const someVisibleSelected = selectedCount > 0 && !allVisibleSelected
+  const selectionLabel = allVisibleSelected ? t('取消选择全部可见节点') : t('选择全部可见节点')
 
   const subNodeCount = useMemo(
     () => subscriptions.reduce((sum, sub) => sum + (Number.isFinite(sub.nodeCount) ? Math.max(0, sub.nodeCount) : 0), 0),
@@ -2702,7 +2869,7 @@ export function NodesPage() {
   const nodesDescription =
     nodes.length === 0
       ? ''
-      : `${t('{n} 个节点', { n: nodes.length })} · ${t('{n} 个已启用', { n: enabledCount })} · ${currentText}`
+      : `${t('{n} 个已启用', { n: enabledCount })} · ${t('可用节点')} ${latencyStats.measured ? latencyStats.alive : '—'} · ${currentText}`
   const subsDescription =
     subsLoading && subscriptions.length === 0
       ? t('正在读取本机订阅…')
@@ -2710,7 +2877,7 @@ export function NodesPage() {
         ? t('订阅列表读取失败')
         : subscriptions.length === 0
           ? t('尚未添加订阅；添加地址后，拉取到的节点会自动保存到本机并加入节点列表。')
-          : `${t('{n} 个订阅', { n: subscriptions.length })} · ${t('{n} 个节点来自订阅', { n: subNodeCount })}${subsError ? ` · ${t('列表可能不是最新')}` : ''}`
+          : `${t('{n} 个已启用', { n: enabledSubCount })} · ${t('{n} 个节点来自订阅', { n: subNodeCount })}${subsError ? ` · ${t('列表可能不是最新')}` : ''}`
 
   const refreshPage = async () => {
     if (rowLocked || pendingRef.current || subsLoading) return
@@ -2737,11 +2904,15 @@ export function NodesPage() {
 
   const runTestAll = async () => {
     if (rowLocked || pendingRef.current) return
-    if (enabledCount === 0) {
-      notify('info', t('没有可测速的节点'), t('先启用至少一个节点'))
+    if (testTargetCount === 0) {
+      if (selectionScoped) {
+        notify('info', t('所选节点均未启用'), t('请启用所选节点后再测速'))
+      } else {
+        notify('info', t('没有可测速的节点'), t('先启用至少一个节点'))
+      }
       return
     }
-    await testAll()
+    await testAll(new Set(testTargets.map(node => node.id)))
   }
 
   const testOne = async (node: NodeItem) => {
@@ -2788,7 +2959,42 @@ export function NodesPage() {
     }
   }
 
+  const changeSubscriptionEnabled = async (sub: SubscriptionView, enabled: boolean) => {
+    if (rowLocked || pendingRef.current) return
+    const action: PendingAction = { scope: 'subscription', id: sub.id, action: 'toggle' }
+    pendingRef.current = action
+    setPending(action)
+    setToggleError(null)
+    try {
+      const result = await api.updateSubscription(sub.id, { enabled })
+      applySubscriptions(result.subscriptions)
+      if (!enabled) {
+        const members = nodes.filter(node => node.subscriptionId === sub.id)
+        clearDeletedNodes(members.map(node => node.id))
+        const removed = new Set(members.map(node => node.name))
+        const current = getPrefs()
+        setPrefs({
+          favorites: current.favorites.filter(name => !removed.has(name)),
+          ...(current.lastNode && removed.has(current.lastNode) ? { lastNode: undefined } : {}),
+        })
+      }
+      closeModal()
+      notify(result.frontNeedsSetup ? 'info' : 'success', enabled ? t('订阅已开启') : t('订阅已关闭'),
+        result.frontNeedsSetup ? t('原前置已变化，请重新设置 Mieru 前置后再使用') : hideSubscriptionUrls(sub.name))
+      try { await refreshNodes() }
+      catch (err) { notify('error', t('刷新节点列表失败'), hideSubscriptionUrls(errorMessage(err))) }
+    } catch (err) {
+      const message = hideSubscriptionUrls(errorMessage(err))
+      if (!enabled) setToggleError(message)
+      else notify('error', t('订阅开启失败，已保持关闭'), message)
+    } finally {
+      pendingRef.current = null
+      setPending(null)
+    }
+  }
+
   const refreshSubscriptionRow = async (sub: SubscriptionView) => {
+    if (sub.enabled === false) return
     if (rowLocked || pendingRef.current) return
     const action: PendingAction = { scope: 'subscription', id: sub.id, action: 'refresh' }
     pendingRef.current = action
@@ -2841,13 +3047,34 @@ export function NodesPage() {
       try {
         await navigator.clipboard.writeText(link)
       } catch {
-        notify('error', isEn ? 'Copy failed' : '复制失败', isEn ? 'Check clipboard permissions.' : '无法写入剪贴板，请检查权限')
+        notify('error', t('复制失败'), t('无法写入剪贴板，请检查权限'))
         return
       }
-      notify('success', isEn ? 'Node URL copied' : '已复制节点 URL', isEn ? 'This URL contains credentials. Keep it private.' : '链接包含凭据，请妥善保管')
+      markCopied(`url:${node.id}`)
+      notify('success', t('已复制节点 URL'), t('链接包含凭据，请妥善保管'))
     } catch (err) {
-      notify('error', isEn ? 'Cannot export node URL' : '无法导出节点 URL', errorMessage(err))
+      notify('error', t('无法导出节点 URL'), errorMessage(err))
     }
+  }
+
+  function markCopied(key: string) {
+    setCopiedKey(key)
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current)
+    copiedTimer.current = window.setTimeout(() => {
+      copiedTimer.current = null
+      setCopiedKey(null)
+    }, 1800)
+  }
+
+  async function copyText(key: string, value: string, successTitle: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+    } catch {
+      notify('error', t('复制失败'), t('无法写入剪贴板，请检查权限'))
+      return
+    }
+    markCopied(key)
+    notify('success', successTitle, t('已复制到剪贴板'))
   }
 
   const openAddManualNode = () => {
@@ -2868,62 +3095,56 @@ export function NodesPage() {
     setModal({ type: 'delete-subscription', subscription: sub })
   }
 
-  const setNodesSelected = useCallback(
-    (ids: string[], selected: boolean) => {
-      if (ids.length === 0 || rowLocked) return
-      setSelectedIds((prev) => {
-        let changed = false
-        const next = new Set(prev)
-        for (const id of ids) {
-          if (selected) {
-            if (!next.has(id)) {
-              next.add(id)
-              changed = true
-            }
-          } else if (next.has(id)) {
-            next.delete(id)
-            changed = true
-          }
-        }
-        return changed ? next : prev
-      })
-    },
-    [rowLocked],
-  )
-
-  const clearSelection = useCallback(() => {
+  const setNodeSelected = (id: string, checked: boolean) => {
     if (rowLocked) return
-    setSelectedIds(new Set())
-  }, [rowLocked])
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      if (checked) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  const setNodesSelected = (ids: string[], checked: boolean) => {
+    if (rowLocked) return
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      for (const id of ids) {
+        if (checked) next.add(id)
+        else next.delete(id)
+      }
+      return next
+    })
+  }
+
+  const toggleGroupCollapsed = (id: string) => {
+    setCollapsedGroups(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const toggleVisibleSelection = () => {
+    if (rowLocked || !list.length) return
+    setSelectedIds(allVisibleSelected ? new Set() : new Set(list.map(node => node.id)))
+  }
 
   const openDeleteSelected = () => {
     if (rowLocked || selectedNodes.length === 0) return
     setModal({ type: 'delete-batch', nodes: selectedNodes })
   }
 
-  const openDeleteGroup = (group: NodeSourceGroup) => {
-    if (rowLocked || group.nodes.length === 0) return
-    // "删除本组" targets the whole source group, even while a search/filter hides
-    // some of its members. The header count still reflects the visible rows.
-    const groupNodeIds = new Set(group.nodes.map((node) => node.id))
-    const allGroupNodes = group.isManual
-      ? nodes.filter((node) => !node.subscriptionId)
-      : nodes.filter(
-          (node) =>
-            node.subscriptionId === (group.subscription?.id ?? group.unknownSubscriptionId) ||
-            groupNodeIds.has(node.id),
-        )
-    setModal({
-      type: 'delete-group',
-      group: { ...group, nodes: allGroupNodes.length > 0 ? allGroupNodes : group.nodes },
-    })
-  }
-
   const runDownloadSpeedTest = async (single?: NodeItem, mixed = false) => {
     if (!mountedRef.current || rowLocked || pendingRef.current) return
-    const targets = (single ? [single] : list).filter(node => node.enabled)
+    const targets = single ? [single].filter(node => node.enabled) : testTargets
     if (!targets.length) {
-      notify('info', t('没有可测速的节点'), t('当前列表没有已启用的节点'))
+      if (selectionScoped && !single) {
+        notify('info', t('所选节点均未启用'), t('请启用所选节点后再测速'))
+      } else {
+        notify('info', t('没有可测速的节点'), t('当前列表没有已启用的节点'))
+      }
       return
     }
     const test = beginTests('download')
@@ -2996,29 +3217,56 @@ export function NodesPage() {
 
   const showStopInHeader = anyLatencyTesting || (speedRunning && tab !== 'nodes')
   const testAllTitle =
-    enabledCount === 0
-      ? t('启用至少一个节点后可测速')
+    testTargetCount === 0
+      ? selectionScoped
+        ? t('所选节点均已停用，启用后可测速')
+        : t('启用至少一个节点后可测速')
       : testingAll
-        ? t('正在测试全部已启用节点…')
+        ? selectionScoped
+          ? t('正在测试所选节点…')
+          : t('正在测试全部已启用节点…')
         : speedRunning
           ? t('下载测速进行中，请稍候')
-          : t('测试全部已启用节点的延迟')
+          : selectionScoped
+            ? t('依次测试所选 {n} 个已启用节点，未勾选的节点不参与测速', { n: selectedEnabledCount })
+            : t('测试当前列表中已启用节点的延迟')
 
   const downloadAllTitle = speedRunning
     ? t('停止测速') + ' (Esc)'
-    : enabledListCount === 0
-      ? t('当前列表没有已启用的节点')
+    : testTargetCount === 0
+      ? selectionScoped
+        ? t('所选节点均已停用，启用后可下载测速')
+        : t('当前列表没有已启用的节点')
       : anyLatencyTesting
         ? t('其他测速进行中，请稍候')
         : rowLocked
           ? t('当前操作进行中，请稍候')
-          : t('依次测试当前列表中的 {n} 个已启用节点，离开节点页将停止测速', { n: enabledListCount })
+          : selectionScoped
+            ? t('依次下载测速所选 {n} 个已启用节点，离开节点页将停止测速', { n: selectedEnabledCount })
+            : t('依次测试当前列表中的 {n} 个已启用节点，离开节点页将停止测速', { n: enabledListCount })
+  const mixedTestTitle =
+    testTargetCount === 0
+      ? selectionScoped
+        ? t('所选节点均已停用，启用后可测速')
+        : t('当前列表没有已启用的节点')
+      : selectionScoped
+        ? t('同时测试所选 {n} 个已启用节点（最多 10 个并发）的延迟和下载速度', { n: selectedEnabledCount })
+        : t('同时测试最多 10 个节点的延迟和下载速度')
+  const testAllLabel = selectionScoped
+    ? t('测速所选 ({n})', { n: selectedEnabledCount })
+    : t('列表延迟')
+  const downloadAllLabel = selectionScoped
+    ? t('下载所选 ({n})', { n: selectedEnabledCount })
+    : t('下载测速')
+  const mixedTestLabel = selectionScoped
+    ? t('混合所选 ({n})', { n: selectedEnabledCount })
+    : t('混合测速')
 
   const renderNodeRow = (node: NodeItem) => {
     const label = nodeLabels[node.id]
     const displayName = node.displayName ?? node.name
     const active = node.name === currentNodeName
-    const source = nodeSource(node)
+    const inUse = active && isConnected
     const fav = prefs.favorites.includes(node.name)
     const live = speedBusyIds.has(node.id) ? liveSpeeds[node.id] : undefined
     const delay = live?.delay ?? (speedRunning ? speedResults[node.id]?.delay : undefined) ?? resolveLatency({ node, name: node.name, proxies, nodes, delays })
@@ -3046,7 +3294,9 @@ export function NodesPage() {
     const useTitle = !node.enabled
       ? t('节点已停用，启用后可切换')
       : active
-        ? t('当前正在使用')
+        ? isConnected
+          ? t('当前正在使用')
+          : t('已选为下次连接使用的节点')
         : isTesting
           ? t('测速进行中')
           : testingAll
@@ -3113,6 +3363,10 @@ export function NodesPage() {
               : rowLocked
                 ? t('当前操作进行中，请稍候')
                 : t('下载测速')
+    const serverAddress = `${node.server}:${node.serverPort}`
+    const copiedName = copiedKey === `name:${node.id}`
+    const copiedServer = copiedKey === `server:${node.id}`
+    const copiedUrl = copiedKey === `url:${node.id}`
 
     return (
       <div
@@ -3134,7 +3388,7 @@ export function NodesPage() {
             label={t('选择节点 {name}', { name: displayName })}
             checked={selected}
             disabled={rowLocked}
-            onChange={(checked) => setNodesSelected([node.id], checked)}
+            onChange={(checked) => setNodeSelected(node.id, checked)}
             title={selected ? t('取消选择 {name}', { name: displayName }) : t('选择 {name}', { name: displayName })}
           />
         </div>
@@ -3160,33 +3414,82 @@ export function NodesPage() {
           <NodeFlag node={node} />
           <div className="pb-nodes-id">
             <div className="pb-nodes-title">
-              <strong title={displayName}>
-                <button type="button" className="pb-node-open" onClick={() => setModal({ type: 'edit-node', node })}
-                  aria-label={(isEn ? 'View node ' : '查看节点 ') + displayName}>{displayName}</button>
-              </strong>
-              {active && <Badge tone="accent">{t('当前')}</Badge>}
-              {!node.enabled && <Badge tone="warn">{t('已停用')}</Badge>}
+              <NodeDetailText
+                as="button"
+                className="pb-node-open pb-node-name-text"
+                text={displayName}
+                label={t('节点名称')}
+                ariaLabel={(isEn ? 'View node ' : '查看节点 ') + displayName}
+                onClick={() => setModal({ type: 'edit-node', node })}
+                copyLabel={t('复制')}
+                copiedLabel={t('已复制')}
+                copied={copiedName}
+                onCopy={() => void copyText(`name:${node.id}`, displayName, t('已复制节点名称'))}
+              />
+              <button type="button" className="pb-node-ip" disabled={node.enabled === false}
+                aria-label={(isEn ? 'Check node IPs: ' : '检测节点 IP：') + displayName}
+                title={isEn ? 'Check entry and exit IPs via ipwho.is' : '查看入口 IP 与落地 IP（通过 ipwho.is 检测）'}
+                onClick={() => setModal({type:'node-ip',id:node.id})}><Icon name="globe" size={14}/></button>
+              <button
+                type="button"
+                className={cn('pb-node-copy-mini', copiedName && 'is-copied')}
+                onClick={() => void copyText(`name:${node.id}`, displayName, t('已复制节点名称'))}
+                aria-label={(copiedName ? t('已复制节点名称') : t('复制节点名称')) + ' ' + displayName}
+                title={copiedName ? t('已复制节点名称') : t('复制节点名称')}
+              >
+                <Icon name={copiedName ? 'check' : 'copy'} size={13} />
+              </button>
             </div>
             <div className="pb-nodes-meta">
-              <span className="pb-node-proto-small" title={protocolLabel(node)}>{protocolLabel(node)}</span>
-              <span className={cn('pb-nodes-source', source === '订阅' && 'is-sub')}>{t(source)}</span>
+              <span className="pb-node-proto-tag" title={protocolLabel(node)}>{protocolLabel(node)}</span>
+              {active && (
+                <Badge tone={inUse ? 'accent' : 'neutral'}>
+                  {inUse ? t('当前') : t('已选节点')}
+                </Badge>
+              )}
+              {!node.enabled && <Badge tone="warn">{t('已停用')}</Badge>}
               {node.localOverride && <span className="pb-nodes-source">{isEn ? 'Edited' : '本地编辑'}</span>}
               {label && (
-                <span className="pb-nodes-raw" title={label.detail} data-country-source={label.source}>
+                <NodeDetailText
+                  as="span"
+                  className="pb-nodes-raw"
+                  text={label.detail}
+                  label={t('节点标签')}
+                  copyLabel={t('复制')}
+                  copiedLabel={t('已复制')}
+                >
                   {label.conflict && '⚠ '}{label.detail}
-                </span>
+                </NodeDetailText>
               )}
             </div>
           </div>
         </div>
 
-        <div className="pb-node-proto" title={protocolLabel(node)}>
-          <Badge tone="neutral">{protocolLabel(node)}</Badge>
-        </div>
-
-        <div className="pb-node-server" title={`${node.server}:${node.serverPort}`}>
-          <span>{node.server}</span>
-          <small>:{node.serverPort}</small>
+        <div className="pb-node-server">
+          <div className="pb-node-server-main">
+            <NodeDetailText
+              as="span"
+              className="pb-node-server-host"
+              text={serverAddress}
+              label={t('服务器地址')}
+              copyLabel={t('复制')}
+              copiedLabel={t('已复制')}
+              copied={copiedServer}
+              onCopy={() => void copyText(`server:${node.id}`, serverAddress, t('已复制服务器地址'))}
+            >
+              {node.server}
+            </NodeDetailText>
+            <button
+              type="button"
+              className={cn('pb-node-copy-mini', copiedServer && 'is-copied')}
+              onClick={() => void copyText(`server:${node.id}`, serverAddress, t('已复制服务器地址'))}
+              aria-label={(copiedServer ? t('已复制服务器地址') : t('复制服务器地址')) + ' ' + serverAddress}
+              title={copiedServer ? t('已复制服务器地址') : t('复制服务器地址')}
+            >
+              <Icon name={copiedServer ? 'check' : 'copy'} size={13} />
+            </button>
+          </div>
+          <small className="pb-node-server-port">:{node.serverPort}</small>
         </div>
 
         <div className="pb-node-delay">
@@ -3276,7 +3579,7 @@ export function NodesPage() {
             disabled={useDisabled}
             title={useTitle}
           >
-            {active ? t('使用中') : t('使用')}
+            {inUse ? t('使用中') : active ? t('已选节点') : t('使用')}
           </ActionButton>
           <button type="button" className="pb-nodes-icon-btn pb-node-manage"
             onClick={() => setModal({ type: 'edit-node', node })}
@@ -3284,10 +3587,10 @@ export function NodesPage() {
             title={isEn ? 'View and edit node' : '查看和编辑节点'}>
             <Icon name="edit-3" size={14} />
           </button>
-          <button type="button" className="pb-nodes-icon-btn pb-node-manage"
+          <button type="button" className={cn('pb-nodes-icon-btn pb-node-manage', copiedUrl && 'is-copied')}
             onClick={() => void copyUrl(node)} aria-label={(isEn ? 'Copy node URL ' : '复制节点 URL ') + displayName}
-            title={isEn ? 'Copy node URL (includes credentials)' : '复制节点 URL（含凭据）'}>
-            <Icon name="copy" size={14} />
+            title={copiedUrl ? t('已复制节点 URL') : (isEn ? 'Copy node URL (includes credentials)' : '复制节点 URL（含凭据）')}>
+            <Icon name={copiedUrl ? 'check' : 'copy'} size={14} />
           </button>
           <button
             type="button"
@@ -3312,14 +3615,13 @@ export function NodesPage() {
         eyebrow="NODES"
         icon="globe"
         title={t('节点列表')}
-        description={t('管理本机出口、订阅和延迟测试。')}
         actions={
           <>
-            <button
+            {(tab === 'nodes' || showStopInHeader) && <button
               type="button"
               className="pb-btn pb-btn-ghost no-drag"
               onClick={() => showStopInHeader ? cancelTests() : void runTestAll()}
-              disabled={showStopInHeader ? stoppingTests : rowLocked || enabledCount === 0}
+              disabled={showStopInHeader ? stoppingTests : rowLocked || testTargetCount === 0}
               title={showStopInHeader ? t('停止测速') + ' (Esc)' : testAllTitle}
             >
               {showStopInHeader ? (
@@ -3327,8 +3629,8 @@ export function NodesPage() {
               ) : (
                 <Icon name="gauge" size={15} />
               )}
-              {showStopInHeader ? (stoppingTests ? t('正在停止') : t('停止测速')) : t('全部延迟')}
-            </button>
+              {showStopInHeader ? (stoppingTests ? t('正在停止') : t('停止测速')) : testAllLabel}
+            </button>}
             <ActionButton
               icon="link-2"
               onClick={openAddSubscription}
@@ -3360,50 +3662,6 @@ export function NodesPage() {
       />
 
       <EgressPanel disabled={rowLocked}/>
-      <div className="pb-stat-row">
-        <MiniStat
-          icon="server"
-          label={t('节点总数')}
-          value={nodes.length}
-          hint={t('{n} 个已启用', { n: enabledCount })}
-        />
-        <MiniStat
-          icon="shield-check"
-          label={t('已启用')}
-          value={enabledCount}
-          hint={
-            nodes.length === 0
-              ? t('尚未添加节点')
-              : enabledCount === nodes.length
-                ? t('全部节点已启用')
-                : t('{n} 个已停用', { n: nodes.length - enabledCount })
-          }
-          tone="good"
-        />
-        <MiniStat
-          icon="activity"
-          label={t('可用节点')}
-          value={latencyStats.measured > 0 ? latencyStats.alive : '—'}
-          hint={latencyStats.measured > 0 ? t('{n} 个已测速', { n: latencyStats.measured }) : t('尚未测速')}
-          tone={latencyStats.alive > 0 ? 'good' : undefined}
-        />
-        <MiniStat
-          icon="link-2"
-          label={t('订阅数')}
-          value={subsLoading && subscriptions.length === 0 ? '—' : subscriptions.length}
-          hint={
-            subsLoading && subscriptions.length === 0
-              ? t('正在读取…')
-              : subsError && subscriptions.length === 0
-                ? t('读取失败')
-                : subscriptions.length === 0
-                  ? t('尚未添加订阅')
-                  : `${t('{n} 个启用', { n: enabledSubCount })} · ${t('{n} 个节点', { n: subNodeCount })}`
-          }
-          tone="accent"
-        />
-      </div>
-
       <Section
         className="pb-nodes-card"
         icon="server"
@@ -3423,9 +3681,6 @@ export function NodesPage() {
               >
                 <Icon name="server" size={14} />
                 {t('节点列表')}
-                <span className="pb-nodes-tab-count" aria-hidden="true">
-                  {nodes.length}
-                </span>
               </button>
               <button
                 type="button"
@@ -3486,6 +3741,32 @@ export function NodesPage() {
           className="pb-nodes-panel"
           hidden={tab !== 'nodes'}
         >
+          <div className="pb-source-line">
+            <div className="pb-source-strip">
+              {sourceNav.overflow && (
+                <button type="button" className="pb-source-nav" disabled={!sourceNav.canLeft}
+                  aria-label={t('向左滚动分组')} title={t('向左滚动分组')}
+                  onClick={() => scrollSourceGroups(-1)}>
+                  <Icon name="chevron-left" size={14} />
+                </button>
+              )}
+              <div className="pb-source-bar" ref={sourceBar} role="group" aria-label={t('节点来源')}>
+                {[{ id: 'all', label: t('全部'), nodes, subscription: undefined }, ...groups].map(group => (
+                  <button type="button" key={group.id} data-source={group.id} aria-pressed={sourceId === group.id}
+                    title={group.label} disabled={rowLocked} onClick={() => openSource(group.id)}>
+                    <span>{group.label}</span><b>{group.nodes.length}</b>
+                  </button>
+                ))}
+              </div>
+              {sourceNav.overflow && (
+                <button type="button" className="pb-source-nav" disabled={!sourceNav.canRight}
+                  aria-label={t('向右滚动分组')} title={t('向右滚动分组')}
+                  onClick={() => scrollSourceGroups(1)}>
+                  <Icon name="chevron-right" size={14} />
+                </button>
+              )}
+            </div>
+          </div>
           <div className="pb-nodes-toolbar">
             <div className="pb-search">
               <Icon name="search" size={15} />
@@ -3502,15 +3783,14 @@ export function NodesPage() {
                 </button>
               )}
             </div>
-            <div className="pb-tabs pb-nodes-filters" role="tablist" aria-label={t('节点筛选')}>
+            <div className="pb-tabs pb-nodes-filters" role="group" aria-label={t('节点筛选')}>
               {NODE_FILTERS.map((item) => (
                 <button
                   key={item.value}
                   type="button"
-                  role="tab"
-                  aria-selected={filter === item.value}
+                  aria-pressed={filter === item.value}
                   className={filter === item.value ? 'is-active' : ''}
-                  onClick={() => setFilter(item.value)}
+                  onClick={() => setFilter(filter === item.value ? 'all' : item.value)}
                 >
                   {t(item.label)}
                 </button>
@@ -3528,34 +3808,17 @@ export function NodesPage() {
                 </span>
               </label>
             )}
-            <label className="pb-nodes-groupby" htmlFor="pb-nodes-group" title={t('切换节点列表的分组方式')}>
-              <Icon name="layers" size={14} />
-              <span className="pb-nodes-groupby-label">{t('分组')}</span>
-              <span className="pb-nodes-groupby-control">
-                <select
-                  id="pb-nodes-group"
-                  value={groupMode}
-                  onChange={(event) => setGroupMode(event.target.value === 'none' ? 'none' : 'source')}
-                  disabled={rowLocked}
-                  aria-label={t('节点分组方式')}
-                >
-                  <option value="source">{t('按来源分组')}</option>
-                  <option value="none">{t('不分组')}</option>
-                </select>
-                <Icon name="chevron-down" size={13} className="pb-nodes-groupby-chevron" />
+            {(trimmedQuery || filter !== 'all' || protocol) && (
+              <span className="pb-nodes-count" aria-live="polite">
+                {t('显示 {shown} / {total}', { shown: list.length, total: (activeGroup?.nodes ?? nodes).length })}
               </span>
-            </label>
-            <span className="pb-nodes-count" aria-live="polite">
-              {list.length === nodes.length
-                ? t('共 {n} 个', { n: nodes.length })
-                : t('显示 {shown} / {total}', { shown: list.length, total: nodes.length })}
-            </span>
+            )}
             <button
               type="button"
               id="pb-nodes-download-all"
               className="pb-btn pb-btn-ghost pb-nodes-download-all"
               onClick={() => speedRunning ? cancelTests() : void runDownloadSpeedTest()}
-              disabled={speedRunning ? stoppingTests : rowLocked || enabledListCount === 0}
+              disabled={speedRunning ? stoppingTests : rowLocked || testTargetCount === 0}
               aria-busy={speedRunning || undefined}
               title={downloadAllTitle}
             >
@@ -3565,7 +3828,7 @@ export function NodesPage() {
                 <Icon name="download" size={15} />
               )}
               <span>
-                {speedRunning ? (stoppingTests ? t('正在停止') : t('停止测速')) : t('全部下载测速')}
+                {speedRunning ? (stoppingTests ? t('正在停止') : t('停止测速')) : downloadAllLabel}
                 {speedBatch && ` (${speedBatch.done}/${speedBatch.total})`}
               </span>
             </button>
@@ -3575,46 +3838,22 @@ export function NodesPage() {
                 id="pb-nodes-mixed"
                 className="pb-btn pb-btn-ghost pb-nodes-download-all"
                 onClick={() => void runDownloadSpeedTest(undefined, true)}
-                disabled={rowLocked || enabledListCount === 0}
-                title={t('同时测试最多 10 个节点的延迟和下载速度')}
+                disabled={rowLocked || testTargetCount === 0}
+                title={mixedTestTitle}
               >
-                {t('混合测速')} ×10
+                {mixedTestLabel} ×10
               </button>
             )}
           </div>
 
-          {selectedCount > 0 && (
-            <div className="pb-nodes-bulk" role="region" aria-label={t('已选节点批量操作')}>
-              <span className="pb-nodes-bulk-icon" aria-hidden="true">
-                <Icon name="check" size={13} strokeWidth={2.4} />
-              </span>
-              <span className="pb-nodes-bulk-count" aria-live="polite">
-                {t('已选 {n} 个节点', { n: selectedCount })}
-              </span>
-              <span className="pb-nodes-bulk-hint">{t('可批量删除所选节点，或继续勾选其他节点')}</span>
-              <div className="pb-nodes-bulk-actions">
-                <button
-                  type="button"
-                  className="pb-btn pb-btn-ghost pb-nodes-bulk-clear"
-                  onClick={clearSelection}
-                  disabled={rowLocked}
-                >
-                  {t('取消选择')}
-                </button>
-                <button
-                  type="button"
-                  className="pb-btn pb-btn-danger pb-nodes-bulk-delete"
-                  onClick={openDeleteSelected}
-                  disabled={rowLocked || selectedCount === 0}
-                >
-                  <Icon name="trash-2" size={14} />
-                  <span>{t('删除所选')}</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {nodes.length === 0 ? (
+          {activeGroup && !activeGroup.nodes.length ? (
+            <EmptyBlock icon={activeGroup.isManual ? 'edit-3' : 'link-2'}
+              title={t('本组暂无节点')}
+              description={activeGroup.label}
+              action={activeGroup.subscription
+                ? <ActionButton icon="link-2" onClick={() => setTab('subscriptions')}>{t('订阅管理')}</ActionButton>
+                : <ActionButton icon="plus" onClick={openAddNode}>{t('添加节点')}</ActionButton>} />
+          ) : nodes.length === 0 ? (
             <EmptyBlock
               icon="server"
               title={t('还没有代理节点')}
@@ -3678,106 +3917,129 @@ export function NodesPage() {
               <div className="pb-nodes-head">
                 <div className="pb-nodes-head-check">
                   <NodeSelectionCheckbox
-                    label={t('选择全部节点')}
+                    label={selectionLabel}
                     checked={allVisibleSelected}
                     indeterminate={someVisibleSelected}
                     disabled={rowLocked || list.length === 0}
-                    onChange={(checked) => setNodesSelected(list.map((node) => node.id), checked)}
-                    title={allVisibleSelected ? t('取消选择全部可见节点') : t('选择全部可见节点')}
+                    onChange={toggleVisibleSelection}
+                    title={selectionLabel}
                   />
                 </div>
-                <span />
-                <span>{t('节点')}</span>
-                <span>{t('协议')}</span>
-                <span>{t('服务器')}</span>
-                <span>{t('延迟')}</span>
-                <span>{t('下载')}</span>
-                <span className="pb-nodes-head-center">{t('启用')}</span>
-                <span className="pb-nodes-head-end">{t('操作')}</span>
+                {selectedCount > 0 ? (
+                  <div className="pb-nodes-bulk" role="region" aria-label={t('已选节点批量操作')}>
+                    <span className="pb-nodes-bulk-count" aria-live="polite">
+                      {t('已选 {n} 个节点', { n: selectedCount })}
+                    </span>
+                    <button type="button" className="pb-btn pb-btn-danger pb-nodes-bulk-delete"
+                      onClick={openDeleteSelected} disabled={rowLocked}>
+                      <Icon name="trash-2" size={13} />
+                      <span>{t('删除所选')}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <span />
+                    <span>{t('节点')}</span>
+                    <span>{t('服务器')}</span>
+                    <span>{t('延迟')}</span>
+                    <span>{t('下载')}</span>
+                    <span className="pb-nodes-head-center">{t('启用')}</span>
+                    <span className="pb-nodes-head-end">{t('操作')}</span>
+                    <div className="pb-nodes-select-label">{selectionLabel}</div>
+                  </>
+                )}
               </div>
-              {groupMode === 'source' ? (
-                <div className="pb-node-groups">
-                  {groups.map((group) => {
-                    const groupIds = group.nodes.map((node) => node.id)
-                    const selectedInGroup = group.nodes.reduce(
-                      (sum, node) => sum + (selectedIds.has(node.id) ? 1 : 0),
-                      0,
-                    )
-                    const allGroupSelected = group.nodes.length > 0 && selectedInGroup === group.nodes.length
-                    const someGroupSelected = selectedInGroup > 0 && !allGroupSelected
-                    return (
-                      <section
-                        key={group.id}
-                        className="pb-node-group"
-                        data-group-id={group.id}
-                        aria-label={t('{name} 分组', { name: group.label })}
-                      >
-                        <div className="pb-node-group-head">
-                          <span className="pb-node-group-check">
-                            <NodeSelectionCheckbox
-                              label={t('选择分组 {name}', { name: group.label })}
-                              checked={allGroupSelected}
-                              indeterminate={someGroupSelected}
-                              disabled={rowLocked || group.nodes.length === 0}
-                              onChange={(checked) => setNodesSelected(groupIds, checked)}
-                              title={
-                                allGroupSelected
-                                  ? t('取消选择「{name}」分组', { name: group.label })
-                                  : t('选择「{name}」分组', { name: group.label })
-                              }
-                            />
-                          </span>
-                          <span
-                            className={cn('pb-node-group-icon', group.isManual && 'is-manual')}
-                            aria-hidden="true"
+              <div className="pb-node-groups">
+                {groupedList.map(({ group, nodes: groupNodes }, index) => {
+                  const groupIds = groupNodes.map(node => node.id)
+                  const selectedInGroup = groupNodes.reduce(
+                    (sum, node) => sum + (selectedIds.has(node.id) ? 1 : 0),
+                    0,
+                  )
+                  const allGroupSelected = groupNodes.length > 0 && selectedInGroup === groupNodes.length
+                  const someGroupSelected = selectedInGroup > 0 && !allGroupSelected
+                  const collapsed = collapsedGroups.has(group.id)
+                  const rowsId = `pb-node-group-rows-${index}`
+                  const countLabel = groupNodes.length === group.nodes.length
+                    ? t('{n} 个节点', { n: groupNodes.length })
+                    : t('显示 {shown} / {total}', { shown: groupNodes.length, total: group.nodes.length })
+                  return (
+                    <section
+                      key={group.id}
+                      className={cn('pb-node-group', collapsed && 'is-collapsed')}
+                      data-group-id={group.id}
+                      aria-label={t('{name} 分组', { name: group.label })}
+                    >
+                      <div className="pb-node-group-head">
+                        <span className="pb-node-group-check">
+                          <NodeSelectionCheckbox
+                            label={t('选择分组 {name}', { name: group.label })}
+                            checked={allGroupSelected}
+                            indeterminate={someGroupSelected}
+                            disabled={rowLocked || groupNodes.length === 0}
+                            onChange={(checked) => setNodesSelected(groupIds, checked)}
+                            title={
+                              allGroupSelected
+                                ? t('取消选择「{name}」分组', { name: group.label })
+                                : t('选择「{name}」分组', { name: group.label })
+                            }
+                          />
+                        </span>
+                        <button
+                          type="button"
+                          className="pb-node-group-toggle"
+                          aria-expanded={!collapsed}
+                          aria-controls={rowsId}
+                          aria-label={t(collapsed ? '展开分组 {name}' : '折叠分组 {name}', { name: group.label })}
+                          title={collapsed ? t('展开分组') : t('收起分组')}
+                          onClick={() => toggleGroupCollapsed(group.id)}
+                        >
+                          <Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={14} />
+                        </button>
+                        <span className={cn('pb-node-group-icon', group.isManual && 'is-manual')} aria-hidden="true">
+                          <Icon name={group.isManual ? 'edit-3' : 'link-2'} size={14} />
+                        </span>
+                        <strong className="pb-node-group-label" title={group.label}>
+                          {group.label}
+                        </strong>
+                        {group.subscription && <Badge tone="accent">{t('订阅')}</Badge>}
+                        {!group.isManual && !group.subscription && <Badge tone="warn">{t('来源已移除')}</Badge>}
+                        <span className="pb-node-group-count">{countLabel}</span>
+                        {group.unknownSubscriptionId && (
+                          <code
+                            className="pb-node-group-raw"
+                            title={t('原始订阅 ID：{id}', { id: group.unknownSubscriptionId })}
                           >
-                            <Icon name={group.isManual ? 'edit-3' : 'link-2'} size={14} />
-                          </span>
-                          <strong className="pb-node-group-label" title={group.label}>
-                            {group.label}
-                          </strong>
-                          {group.subscription && <Badge tone="accent">{t('订阅')}</Badge>}
-                          {!group.isManual && !group.subscription && <Badge tone="warn">{t('来源已移除')}</Badge>}
-                          <span className="pb-node-group-count">
-                            {t('{n} 个节点', { n: group.nodes.length })}
-                          </span>
-                          {group.unknownSubscriptionId && (
-                            <code
-                              className="pb-node-group-raw"
-                              title={t('原始订阅 ID：{id}', { id: group.unknownSubscriptionId })}
-                            >
-                              {clipText(group.unknownSubscriptionId, 18)}
-                            </code>
-                          )}
-                          <span className="pb-node-group-grow" />
-                          <button
-                            type="button"
-                            className="pb-btn pb-btn-ghost pb-node-group-delete"
-                            onClick={() => openDeleteGroup(group)}
-                            disabled={rowLocked || group.nodes.length === 0}
-                            aria-label={t('删除分组 {name}', { name: group.label })}
-                            title={t('删除本组节点')}
-                          >
-                            <Icon name="trash-2" size={14} />
-                            <span>{t('删除本组')}</span>
-                          </button>
-                        </div>
+                            {clipText(group.unknownSubscriptionId, 18)}
+                          </code>
+                        )}
+                        <span className="pb-node-group-grow" />
+                        <button
+                          type="button"
+                          className="pb-btn pb-btn-ghost pb-node-group-delete"
+                          disabled={rowLocked || group.nodes.length === 0}
+                          aria-label={t('删除分组 {name}', { name: group.label })}
+                          title={t('删除本组节点')}
+                          onClick={() => setModal({ type: 'delete-group', group })}
+                        >
+                          <Icon name="trash-2" size={14} />
+                          <span>{t('删除本组')}</span>
+                        </button>
+                      </div>
+                      {!collapsed && (
                         <div
+                          id={rowsId}
                           className="pb-node-list pb-nodes-rows"
                           role="list"
                           aria-label={t('{name} 节点列表', { name: group.label })}
                         >
-                          <VisibleRows items={group.nodes} height={62}>{renderNodeRow}</VisibleRows>
+                          <VisibleRows items={groupNodes} height={62}>{renderNodeRow}</VisibleRows>
                         </div>
-                      </section>
-                    )
-                  })}
-                </div>
-              ) : (
-                <div className="pb-node-list pb-nodes-rows" role="list" aria-label={t('节点列表')}>
-                  <VisibleRows items={list} height={62}>{renderNodeRow}</VisibleRows>
-                </div>
-              )}
+                      )}
+                    </section>
+                  )
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -3795,9 +4057,6 @@ export function NodesPage() {
                 <Icon name="info" size={14} />
                 <span>{t('订阅由本机直接拉取并保存；刷新会重新获取远程节点，并同步更新节点列表。')}</span>
               </div>
-              <ActionButton icon="plus" variant="soft" onClick={openAddSubscription} disabled={headerLocked}>
-                {t('添加订阅')}
-              </ActionButton>
             </div>
           )}
 
@@ -3851,8 +4110,14 @@ export function NodesPage() {
           ) : (
             <div className="pb-sub-list" role="list" aria-label={t('订阅列表')}>
               {subscriptions.map((sub) => {
-                const refreshingThis = pending?.scope === 'subscription' && pending.id === sub.id
+                const disabled = sub.enabled === false
+                const working = pending?.scope === 'subscription' && pending.id === sub.id
+                const refreshingThis = working && pending.action === 'refresh'
+                const toggling = working && pending.action === 'toggle'
                 const count = Number.isFinite(sub.nodeCount) ? Math.max(0, sub.nodeCount) : 0
+                const front = mieruFrontChoices(nodes, sub.id, sub.mieruFrontId)
+                const frontLabel = front.invalid || sub.frontNeedsSetup ? t('前置已失效') : front.selected
+                  ? hideSubscriptionUrls(front.selected.displayName || front.selected.name) : t('关闭前置')
                 const hours = sub.autoUpdateHours ?? 6
                 const interval = hours === 0 ? t('自动更新已关闭')
                   : hours > 24 && hours % 24 === 0 ? t('每 {n} 天', { n: hours / 24 }) : t('每 {n} 小时', { n: hours })
@@ -3869,15 +4134,15 @@ export function NodesPage() {
                     </div>
                     <div className="pb-sub-main">
                       <div className="pb-sub-title">
-                        <strong title={name}>{name}</strong>
+                        {disabled ? <strong title={name}>{name}</strong> : (
+                          <button type="button" className="pb-sub-open" onClick={() => openSource('sub:' + sub.id)}
+                            aria-label={t('查看 {name} 的节点', {name})} title={name}>
+                            <strong>{name}</strong><Icon name="chevron-right" size={13} />
+                          </button>
+                        )}
                         <Badge tone="accent">{t('{n} 个节点', { n: count })}</Badge>
-                        <Badge tone={sub.enabled === false ? 'warn' : 'good'} dot>
-                          {sub.enabled === false ? t('已停用') : t('已启用')}
-                        </Badge>
+                        <span className="pb-sub-url">{subscriptionHost(sub.url)}</span>
                       </div>
-                      <span className="pb-sub-url">
-                        {subscriptionHost(sub.url)}
-                      </span>
                       <div className="pb-sub-meta">
                         <button
                           type="button" className="pb-sub-schedule-btn" disabled={rowLocked}
@@ -3888,15 +4153,22 @@ export function NodesPage() {
                           {interval}
                           <Icon name="edit-3" size={11} />
                         </button>
-                        <span>
+                        {!disabled && (front.hasMieru || front.invalid || sub.frontNeedsSetup) && <button type="button" className="pb-sub-schedule-btn pb-sub-mieru" disabled={rowLocked}
+                          title={frontLabel} onClick={() => setModal({ type: 'mieru-front', subscription: sub })}>
+                          {t('仅 Mieru 前置')} · <span>{frontLabel}</span><Icon name="edit-3" size={11} />
+                        </button>}
+                        {disabled ? <span>{t('已暂停更新')}</span> : <span>
                           <Icon name="clock" size={12} />
                           {sub.updatedAt ? t('更新于 {time}', { time: formatSubscriptionTime(sub.updatedAt) || '—' }) : t('尚未同步')}
-                        </span>
+                        </span>}
                         {hours > 0 && sub.enabled !== false && sub.nextUpdateAt && (
                           <span>{t('下次更新 {time}', { time: formatSubscriptionTime(sub.nextUpdateAt) || '—' })}</span>
                         )}
                       </div>
-                      {sub.lastError && (
+                      {!disabled && sub.frontNeedsSetup && (
+                        <div role="alert" className="pb-sub-error">{t('原前置已变化，请重新设置 Mieru 前置后再使用')}</div>
+                      )}
+                      {!disabled && sub.lastError && (
                         <div
                           className="pb-sub-error"
                           role="alert"
@@ -3908,13 +4180,20 @@ export function NodesPage() {
                       )}
                     </div>
                     <div className="pb-sub-actions">
+                      <span className="pb-sub-state">{toggling ? <span className="pb-nodes-spinner" /> : disabled ? t('已停用') : t('已启用')}</span>
+                      <SwitchControl label={t('启用订阅 {name}', {name})} checked={!disabled} disabled={rowLocked}
+                        onChange={() => {
+                          if (disabled) return void changeSubscriptionEnabled(sub, true)
+                          setToggleError(null)
+                          setModal({type: 'disable-subscription', subscription: sub})
+                        }} />
                       <button
                         type="button"
                         className="pb-btn pb-btn-ghost pb-sub-refresh"
                         onClick={() => void refreshSubscriptionRow(sub)}
-                        disabled={rowLocked}
+                        disabled={rowLocked || disabled}
                         aria-busy={refreshingThis || undefined}
-                        title={refreshingThis ? t('正在刷新订阅…') : t('重新拉取订阅并同步节点')}
+                        title={disabled ? t('订阅已关闭，请先开启') : refreshingThis ? t('正在刷新订阅…') : t('重新拉取订阅并同步节点')}
                       >
                         {refreshingThis ? (
                           <span className="pb-nodes-spinner" aria-hidden="true" />
@@ -3942,8 +4221,30 @@ export function NodesPage() {
         </div>
       </Section>
 
+      {modal?.type === 'node-ip' && <NodeAddressModal id={modal.id} onClose={closeModal} />}
       {modal?.type === 'edit-node' && <NodeEditor node={modal.node} locked={rowLocked} onClose={closeModal} onSynced={handleSynced} />}
       {modal?.type === 'add-node' && <AddNodeModal onSubscription={initialUrl => setModal({type: 'add-subscription', initialUrl})} onClose={closeModal} onSynced={handleSynced} />}
+      {modal?.type === 'disable-subscription' && (
+        <Modal title={t('关闭订阅「{name}」？', {name: hideSubscriptionUrls(modal.subscription.name)})}
+          size="md" className="pb-nodes-modal"
+          onClose={() => { if (!pendingRef.current) closeModal() }}
+          footer={<div className="pb-nodes-modal-actions">
+            <button type="button" className="btn ghost" onClick={closeModal} disabled={!!pending}>{t('取消')}</button>
+            <button type="button" className="btn pb-nodes-danger pb-nodes-submit" disabled={rowLocked}
+              onClick={() => void changeSubscriptionEnabled(modal.subscription, false)}>
+              {pending && <span className="pb-nodes-spinner" />}{t('关闭并清理')}
+            </button>
+          </div>}>
+          <div className="pb-nodes-confirm pb-sub-confirm">
+            <strong>{t('将删除本组全部 {n} 个节点，清除手动编辑、收藏、测速记录和组内 Mieru 前置。', {n: modal.subscription.nodeCount})}</strong>
+            <p>{t('保留订阅名称、地址和更新间隔，暂停自动更新。重新开启时会重新拉取节点。')}</p>
+            <p>{t('开启时仅恢复完全匹配的 Mieru 前置，匹配失败须重新设置。')}</p>
+            <p>{t('断开时若已选中本组，将改选其他可用节点。连接中关闭其他组可能短时重载核心。')}</p>
+            <FormError message={toggleError} />
+          </div>
+        </Modal>
+      )}
+      {modal?.type === 'mieru-front' && <MieruFrontModal subscription={modal.subscription} onUpdated={applySubscriptions} onClose={closeModal} locked={rowLocked} />}
       {modal?.type === 'add-subscription' && <SubscriptionModal initialUrl={modal.initialUrl} subscription={modal.subscription} onUpdated={applySubscriptions} onClose={closeModal} onSynced={handleSynced} />}
       {modal?.type === 'add-manual-node' && <ManualAddNodeModal onClose={closeModal} onSynced={handleSynced} />}
       {modal?.type === 'delete-node' && (

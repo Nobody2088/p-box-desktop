@@ -24,11 +24,14 @@ function adapter(platform,run,dir){
   const command=args=>exec('/usr/sbin/networksetup',args)
   const snapshot=require('./proxy-reader.cjs').reader(dir)
   return {
+   readBatch:snapshot,
+   writeBatch:snapshot && require('./proxy-batch.cjs').writer(dir),
+   async refreshBatch(changes){checked(await this.writeBatch(changes),'系统代理恢复尚未生效，请重试')},
    // Snapshot queries are independent. Keep writes serialized: networksetup
    // commits shared SystemConfiguration dictionaries.
    async snapshot(keys){
     if(snapshot)try{
-     const values=await snapshot(keys)
+     const values=await snapshot(keys,true)
      // Confirm configured proxy endpoints via networksetup, which also
      // checks whether System Keychain authentication is required.
      const existing=keys.map((k,i)=>i).filter(i=>values[i].host||values[i].on)
@@ -46,9 +49,10 @@ function adapter(platform,run,dir){
     checked(services.length,'没有可用的网络服务')
     return services.flatMap(service=>kinds.map(kind=>({service,kind})))
    },
-   async read({service,kind},cli=false){
+   async read({service,kind,serviceId},cli=false){
     checked(kinds.includes(kind)&&typeof service==='string','代理快照无效')
     if(snapshot&&!cli){
+     if(serviceId)return (await snapshot([{service,kind,serviceId}]))[0]
      try{return (await snapshot([{service,kind}]))[0]}catch{/* use networksetup */}
     }
     const out=await command(['-get'+kind,service])
@@ -64,9 +68,11 @@ function adapter(platform,run,dir){
     if(kind===kinds[2])return [...new Set([...before,...exclusions])].sort()
     return {on:true,host:'127.0.0.1',port,auth:false}
    },
-   async write({service,kind},value){
+   async write({service,kind},value,previous){
     checked(kinds.includes(kind)&&typeof service==='string','代理快照无效')
     if(kind===kinds[2])return command(['-set'+kind,service,...(value.length?value:['Empty'])])
+    if(previous && previous.host===value.host && previous.port===value.port && previous.auth===value.auth)
+     return command(['-set'+kind+'state',service,value.on?'on':'off'])
     // An empty, disabled endpoint is an OS default. Disable first when
     // restoring it, never enable an empty server as an intermediate step.
     if(!value.on&&!value.host)return command(['-set'+kind+'state',service,'off'])
@@ -124,8 +130,49 @@ class Lease {
   try{await fs.writeFile(tmp,JSON.stringify(rows),{mode:0o600,flag:'wx'});await fs.rename(tmp,this.file)}
   finally{await fs.rm(tmp,{force:true}).catch(()=>{})}
  }
- async restore(rows=undefined){
-  rows=rows||await this.load()
+ // A batch must check expected values immediately before writing and notify
+ // the OS itself. Only explicit unavailability BEFORE writing permits fallback.
+ async commitBatch(changes){
+  if(!this.os.writeBatch || !changes.length)return false
+  const committed=await this.os.writeBatch(changes)
+  if(committed===false)return false
+  checked(committed===true,'系统代理提交状态未知')
+  const actual=await this.os.readBatch(changes.map(c=>c.key))
+  checked(changes.every((c,i)=>equal(actual[i],c.value)),'系统代理设置未生效')
+  return true
+ }
+ async restoreBatch(rows,rollback){
+  if(!rows.length || !this.os.writeBatch)return null
+  // Missing services must not prevent unrelated services being restored.
+  const current=await this.os.readBatch(rows.map(r=>r.key)).catch(()=>null)
+  if(!current)return null // unsupported legacy journal
+  const changes=[],refresh=[]
+  let conflicts=0
+  for(const [i,r] of rows.entries()){
+   const now=current[i]
+   if(equal(now,r.before)){
+    if(r.pendingApply)refresh.push({key:r.key,expected:now,value:now})
+    continue
+   }
+   if(!equal(now,r.applied) && !(r.previous!==undefined && equal(now,r.previous))){conflicts++;continue}
+   changes.push({key:r.key,expected:now,value:r.before})
+  }
+  if(changes.length){
+   // The OS may persist a restore and then fail to apply/notify it. Mark
+   // the affected keys before committing, including across process death.
+   const affected=new Set(changes.map(c=>c.key))
+   if(!rollback)await this.save(rows.map(r=>affected.has(r.key)?{...r,pendingApply:true}:r))
+   if(!await this.commitBatch(changes))return null
+  }else if(refresh.length)await this.os.refreshBatch(refresh)
+  if(!rollback)await this.save([])
+  return conflicts
+ }
+ async restore(rollback=undefined){
+  // When reverting a failed port change, keep the original journal intact
+  // until enable() atomically restores the previous lease.
+  const rows=rollback||await this.load()
+  const result=await this.restoreBatch(rows,rollback)
+  if(result!==null)return result
   const pending=[]
   let conflicts=0
   // On Windows ProxyEnable and ProxyServer form one setting. Never disable a
@@ -136,7 +183,10 @@ class Lease {
    try{
     if(edited&&r.key.kind==='ProxyEnable'){conflicts++;continue}
     const now=await this.os.read(r.key)
-    if(equal(now,r.before))continue
+    if(equal(now,r.before)){
+     if(r.pendingApply)await this.os.refreshBatch([{key:r.key,expected:now,value:now}])
+     continue
+    }
     if(!equal(now,r.applied)&&!(r.previous!==undefined&&equal(now,r.previous))){conflicts++;continue}
     await this.os.write(r.key,r.before,now)
     const current=await this.os.read(r.key)
@@ -144,7 +194,7 @@ class Lease {
    }catch{pending.unshift(r)}
   }
   if(rows.length)await this.os.notify?.()
-  await this.save(pending)
+  if(!rollback)await this.save(pending)
   checked(!pending.length,'系统代理未完全恢复，快照已保留，请重试关闭系统代理')
   return conflicts
  }
@@ -162,18 +212,20 @@ class Lease {
   checked(initial.every(x=>rows.some(r=>equal(r.key,x.key))),'网络服务已变化，请先恢复原代理')
   await this.save(rows)
   try{
-   for(const r of rows){
-    if(equal(r.previous,r.applied))continue
-    checked(equal(await this.os.read(r.key),r.previous),'系统代理被其他应用修改')
-    await this.os.write(r.key,r.applied,r.previous)
-    checked(equal(await this.os.read(r.key),r.applied),'系统代理设置未生效')
+   const changes=rows.filter(r=>!equal(r.previous,r.applied)).map(r=>({key:r.key,expected:r.previous,value:r.applied}))
+   if(!await this.commitBatch(changes)){
+    for(const {key,expected,value} of changes){
+     checked(equal(await this.os.read(key),expected),'系统代理被其他应用修改')
+     await this.os.write(key,value,expected)
+     checked(equal(await this.os.read(key),value),'系统代理设置未生效')
+    }
+    await this.os.notify?.()
    }
-   await this.os.notify?.()
    await this.save(rows.map(({previous,...r})=>r))
   }catch(e){
    const rollback=rows.map(r=>({...r,before:r.previous}))
    try{await this.restore(rollback);await this.save(initial)}
-   catch{await this.save(rows);throw Error('系统代理设置和恢复失败，快照已保留')}
+    catch{throw Error('系统代理设置和恢复失败，快照已保留')}
    throw e
   }
  }

@@ -1,3 +1,4 @@
+import { HomeAddress } from '../components/NodeAddress'
 import { useMemo } from 'react'
 import { formatDuration } from '../lib/format'
 import { latencyText, resolveLatency } from '../lib/nodeUtils'
@@ -99,6 +100,7 @@ export function QingchuanHome({ onGo, onNodePicker, onHelp }: HomeProps) {
                 <Icon name="chevron-right" size={16} />
               </button>
             </div>
+            <HomeAddress />
             <SettingRow icon="cpu" title={t('代理核心')}>
               <span
                 className="pb-core-static"

@@ -181,8 +181,8 @@ function create(root,base){
  }
  function selectCore(){
   const s=state('core')
-  const active=s.active||base.core
-  const file=newer(active,base.core)||s.repair?load('core',active,s.repair):null
+  const active=s.active&&!newer(base.core,s.active)?s.active:base.core
+  const file=newer(active,base.core)||(s.repair&&s.active===active)?load('core',active,s.repair):null
   current.core=active
   paths.core=file
  }

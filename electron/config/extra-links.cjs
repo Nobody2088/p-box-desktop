@@ -53,7 +53,19 @@ function parseExtraLink(text, scheme) {
   const user = decodeURIComponent(u.username);
   const password = decodeURIComponent(u.password);
   const server = (type==='quantumveil'?get('host'):u.hostname).replace(/^\[|\]$/g,'');
-  const port = type==='quantumveil'?get('port'):u.port || (type==='ssh'?22:443);
+  let port = type==='quantumveil'?get('port'):u.port || (type==='ssh'?22:443);
+  if (type==='mieru') {
+    // The native mierus URI puts port/protocol in the query, without :port.
+    // A single sing-box outbound cannot represent a list of port bindings.
+    const ports = q.getAll('port');
+    requireValue(ports.length<=1 && q.getAll('protocol').length<=1, 'Unsupported multiple Mieru bindings');
+    if (ports.length) {
+      requireValue(/^\d{1,5}$/.test(ports[0]) && (!u.port || +u.port===+ports[0]), 'Invalid Mieru port');
+      port = ports[0];
+    }
+    if (get('transport') && get('protocol'))
+      requireValue(get('transport').toUpperCase()===get('protocol').toUpperCase(),'Conflicting Mieru protocol');
+  }
   const cfg = {type,server,server_port:Number(port)};
   requireValue(!u.pathname || u.pathname==='/');
   for (const key of q.keys()) {

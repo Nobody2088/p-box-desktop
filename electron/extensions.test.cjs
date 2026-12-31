@@ -12,7 +12,7 @@ function fixture(t){
 test('authenticated export, reject tampering and unknown files, stage/rollback after interrupted restore',async t=>{
  const {root,e}=fixture(t)
  e.state.coreSecret='do-not-export'
- fs.writeFileSync(path.join(e.dataDir,'services.json'),JSON.stringify({smart:true,cloud:true,network:'restart'}))
+ fs.writeFileSync(path.join(e.dataDir,'services.json'),JSON.stringify({smart:true,cloud:true,cfIds:['a','b'],network:'restart'}))
  fs.writeFileSync(path.join(e.dataDir,'untouched'),'original')
  const legacy=await backup.capture(e,{skin:'a'})
  assert.equal('language' in legacy.prefs,false)
@@ -20,6 +20,9 @@ test('authenticated export, reject tampering and unknown files, stage/rollback a
  const data=await backup.capture(e,{skin:'c',language:'en',autoConnect:true})
  await backup.validate(e,data)
  assert.equal(data.files['services.json'].network,'off')
+ assert.equal(data.files['services.json'].smart,false)
+ assert.equal(data.files['services.json'].cloud,undefined)
+ assert.equal(data.files['services.json'].cfIds,undefined)
  const raw=await backup.seal(data,'test-passphrase')
  assert(!raw.includes('state.json'))
  const recovered=await backup.open(raw,'test-passphrase')
@@ -63,14 +66,18 @@ test('SmartRefresh is opt-in, subscription-limited, deduplicated, gated and igno
  await report('4',{event:'node_switch',from_node:'c'});assert.deepEqual(actions,['one','two'])
  e.running=false;await report('5');assert.equal(actions.length,2)
 })
-test('CF candidate selection uses successful proxy checks only, preserves manual and chained selection',async t=>{
- const {h,e,report}=scenario(t)
- h.cfg=h.clean({...h.cfg,cloud:true,cfIds:['a','b','c','d']})
- const p=e.state.egress
- p.follow=false;await report('a');assert.equal(p.primary,'a')
- p.follow=true;p.frontEnabled=true;await report('b');assert.equal(p.primary,'a')
- p.frontEnabled=false;await report('c');assert.equal(p.primary,'c');assert.deepEqual(p.backups,['a','b'])
- assert.equal(h.view().scores[0].id,'c')
+test('health policy ignores removed Cloudflare fields, defaults missing fields and never reorders failover',async t=>{
+ const {h,e,actions,report}=scenario(t)
+ h.cfg=h.clean({smart:false,cloud:true,cfIds:['a','b','c','d'],network:'off',cooldown:300})
+ assert.deepEqual(h.cfg,{smart:false,network:'off',cooldown:300})
+ await report('a');assert.deepEqual(actions,[])
+ assert.equal(e.state.egress.primary,'a');assert.deepEqual(e.state.egress.backups,['b'])
+ assert.equal(typeof h.prefer,'undefined')
+ h.cfg=h.clean({smart:true,cloud:true,cfIds:['a','b','c','d'],network:'off',cooldown:300})
+ await report('b');assert.deepEqual(actions,['one'])
+ assert.equal(e.state.egress.primary,'a');assert.deepEqual(e.state.egress.backups,['b'])
+ assert.deepEqual(h.clean({smart:false}),{smart:false,network:'off',cooldown:300})
+ assert.throws(()=>h.clean({smart:false,network:'off',cooldown:59}),/冷却/)
 })
 test('network change settles twice, records omit endpoints and never reconnect a stopped core',async t=>{
  const {h,e}=scenario(t)
@@ -155,4 +162,17 @@ test('unsupported imports are isolated and never reveal URLs or replace working 
  assert.ok(mixed.errors[0].includes('证书'))
  await assert.rejects(e.importNodeLinks(bad),err=>!err.message.includes('private')&&err.message.includes('证书'))
  assert.equal(e.state.nodes.length,1)
+})
+
+test('r3 ignores a stale signed slot or r2 repair during boot and hot selection',t=>{
+ const {root}=fixture(t)
+ const u=updates.create(root,{app:'0.0.7',core:'1.14.10+r3'})
+ for(const repair of [undefined,'12345678-1234-1234-1234-123456789abc']){
+  u.write('core',{active:'1.14.10+r2',previous:'1.14.10+r1',repair})
+  u.boot('core')
+  u.selectCore()
+  assert.equal(u.current.core,'1.14.10+r3')
+  assert(!u.paths.core)
+  assert.throws(()=>u.rollback('core'))
+ }
 })

@@ -305,6 +305,20 @@ const dict: Record<string, string> = {
     'Fix the target according to the error above and check again; certificate details will appear here.',
   '输入域名或 IP 并点击「检测证书」，有效期与签发信息会显示在这里。':
     'Enter a domain or IP and click “Check certificate”; validity and issuer details will appear here.',
+
+  // ── direct mode ───────────────────────────────────────────────────────────
+  '当前为直连模式，DNS 泄漏检测需通过代理节点发起；请先切换到规则或全局代理模式。':
+    'The core is in direct mode. DNS leak tests must go through a proxy node; switch to Rule or Global mode first.',
+  '切换到代理模式': 'Switch to proxy mode',
+  '直连模式下不可检测；请先切换到规则或全局代理模式': 'Unavailable in direct mode. Switch to Rule or Global mode first.',
+  '直连模式不可用': 'Unavailable in direct mode',
+  '需切换模式': 'Switch mode',
+  '待切换模式': 'Switch mode first',
+  'DNS 泄漏检测需经当前代理节点发起；当前核心运行在直连模式，检测暂不可用。':
+    'DNS leak tests must go through the current proxy node. The core is running in direct mode, so this test is unavailable.',
+  '直连模式': 'Direct mode',
+  '需切换到代理模式': 'Switch to proxy mode',
+  '直连模式下无法开始检测。': 'DNS leak testing cannot start in direct mode.',
 }
 
 export default dict

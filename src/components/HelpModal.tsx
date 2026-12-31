@@ -45,9 +45,9 @@ export function HelpModal({ onClose }: { onClose: () => void }) {
     const text = keys.flatMap(k => [k, english[k] || '']).join(' ').toLowerCase()
     return terms.every(term => text.includes(term))
   }
-  const results = helpTopics.filter(topic => searching
+  const results = helpTopics.filter(topic => (!topic.mac || platformName(platform) === 'macOS') && (searching
     ? matches([helpSections[topic.section], topic.title, ...topic.lines])
-    : topic.section === section)
+    : topic.section === section))
   const about = searching
     ? matches([helpSections.about, '快捷键 桌面端版本 代理核心 运行平台 当前状态 项目主页', 'version core platform status GitHub P-BOX sing-box keyboard shortcuts Esc Ctrl', ...shortcuts, ...shortcuts.map(key => t(key))])
     : section === 'about'
@@ -101,7 +101,7 @@ export function HelpModal({ onClose }: { onClose: () => void }) {
       <div className="help-grid">
         {results.map((topic, index) => {
           const steps = topic === helpTopics[0]
-          const wide = steps || results.length === 1 || (index === results.length - 1 && results.length % 2 === 1 && results[0] !== helpTopics[0])
+          const wide = steps || results.length === 1 || (index === results.length - 1 && (results.length - Number(results[0] === helpTopics[0])) % 2 === 1)
           return <article key={topic.title} className={`help-card${wide ? ' help-card-wide' : ''}${steps ? ' help-steps' : ''}`}>
             <h4><span className="help-icon"><Icon name={topic.icon} size={16} /></span>{help(topic.title)}</h4>
             {steps

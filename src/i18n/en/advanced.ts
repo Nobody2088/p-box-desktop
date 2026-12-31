@@ -293,8 +293,8 @@ const dict: Record<string, string> = {
     'Debug helps troubleshoot connection and routing issues but produces significantly more logs; keep “Info” for everyday use. Once saved, a running core reloads automatically to apply the new level.',
   '仅在 TUN 模式下生效，决定核心如何接管系统流量。修改并保存后，运行中的核心会自动重载。':
     'Applies only in TUN mode and determines how the core takes over system traffic. Once changed and saved, a running core reloads automatically.',
-  'gVisor 更稳、System 性能更好、Mixed 混合两者；不确定时保持 gVisor。TUN 需要管理员 / root 权限，且需要配合「DNS 设置」中的 DNS 劫持才能完整接管 DNS；当前 TUN {state}。':
-    'gVisor is more stable, System performs better, and Mixed blends both; stay on gVisor when unsure. TUN requires administrator / root privileges and needs DNS hijacking in “DNS settings” to fully take over DNS. TUN is currently {state}.',
+  'gVisor 更稳、System 性能更好、Mixed 混合两者；不确定时保持 gVisor。TUN 需要管理员 / root 权限。开启 TUN 时，核心会自动劫持进入虚拟网卡的 DNS 查询，并使用「DNS 设置」中的配置（关闭自定义 DNS 时使用内置 DNS）；当前 TUN {state}。':
+    'gVisor is more stable, System performs better, and Mixed blends both; stay on gVisor when unsure. TUN requires administrator / root privileges. With TUN on, the core automatically hijacks DNS queries entering the virtual adapter and uses the configuration from “DNS settings” (or its built-in DNS when custom DNS is off). TUN is currently {state}.',
   '本页只管理核心日志级别与 TUN 协议栈。节点在「节点」页管理，分流规则在「分流规则」页，DNS 解析在「DNS 设置」标签；其它代理参数在「设置」页。这些设置都保存在本机引擎中，不会上传到任何服务器。':
     'This page only manages the core log level and TUN stack. Nodes are managed on the Nodes page, routing rules on the Routing rules page, and DNS resolution on the DNS settings tab; other proxy parameters are in Settings. These settings are stored in the local engine and never uploaded to any server.',
   '代理设置尚未保存': 'Proxy settings not saved yet',
@@ -413,13 +413,13 @@ const dict: Record<string, string> = {
   '开启后，代理 DNS 与直连 DNS 会写入核心配置；保存时若代理正在运行，核心会自动重载以应用新配置。':
     'When on, proxy DNS and direct DNS are written to the core config; if the proxy is running when you save, the core reloads automatically to apply the new configuration.',
   '作用范围：': 'Scope:',
-  'P-BOX 魔改 sing-box 的 DNS 用于核心自身的域名解析，以及 TUN 或本机 DNS 监听收到的查询。仅配置系统 HTTP 代理时，普通应用仍由操作系统解析域名；要让它们走这里的 DNS，请开启 TUN，或把应用的 DNS 指向下方的本机 DNS 监听地址。':
-    ' P-BOX modified sing-box DNS handles the core’s own domain resolution plus queries received through TUN or the local DNS listener. With only the system HTTP proxy configured, regular apps still resolve domains through the operating system; to route them through this DNS, enable TUN or point the app’s DNS to the local DNS listen address below.',
+  'P-BOX 魔改 sing-box 的 DNS 用于核心自身的域名解析，以及 TUN 或本机 DNS 监听收到的查询。仅配置系统 HTTP 代理时，无法强制接管不遵守代理的应用或浏览器自带 DoH 的 DNS 查询；要让所有应用都走本机 DNS，请开启 TUN，或把应用的 DNS 指向下方的本机 DNS 监听地址。':
+    'P-BOX modified sing-box DNS handles the core’s own domain resolution plus queries received through TUN or the local DNS listener. With only the system HTTP proxy configured, the app cannot force DNS from apps that bypass the proxy or from browser-built-in DoH. To route all apps through this DNS, enable TUN or point each app’s DNS to the local DNS listen address below.',
   '自定义 DNS 当前已关闭。TUN 仍会劫持 DNS，使用内置 DoH 分流；若代理正在运行，核心会自动重载。':
     'Custom DNS is currently off. TUN still hijacks DNS using the built-in DoH routing; if the proxy is running, the core reloads automatically.',
   '代理 DNS（经代理查询）': 'Proxy DNS (resolved via proxy)',
-  '查询会经当前代理节点发出，适合解析被代理的境外域名，避免本地 DNS 污染。':
-    'Queries go out through the current proxy node, ideal for resolving proxied overseas domains and avoiding local DNS pollution.',
+  '查询会经当前代理节点发出；全局模式统一使用此组 DNS，规则模式用于未命中直连规则的域名，避免本地 DNS 污染。直连模式不使用。':
+    'Queries go out through the current proxy node. Global mode uses this DNS group for everything; rule mode uses it for domains that do not match a direct rule, avoiding local DNS pollution. Direct mode does not use it.',
   '传输协议': 'Transport',
   '代理 DNS 协议': 'Proxy DNS protocol',
   '主服务器': 'Primary server',
@@ -431,18 +431,18 @@ const dict: Record<string, string> = {
     'Recommended: Cloudflare → Google over DoH on 443. Primary and backups share the protocol and port; on failure, backups in the same group are tried in order. DoH / DoT accept hostnames (e.g.',
   '），UDP / TCP 请填写 IP。': '); use IP addresses for UDP / TCP.',
   '直连 DNS（不经代理）': 'Direct DNS (no proxy)',
-  '用于国内域名、私有域名和核心自身的直连解析；查询不经过代理节点，通常选择低延迟的本地公共 DNS。':
-    'Used for China domains, private domains, and the core’s own direct resolution; queries bypass proxy nodes, so a low-latency local public DNS is usually best.',
+  '查询不经过代理节点，通常选择低延迟的本地公共 DNS；直连模式统一使用此组 DNS，规则模式用于国内、私有域名和核心自身解析，全局模式仅用于核心引导解析。':
+    'Queries bypass proxy nodes, so a low-latency local public DNS is usually best. Direct mode uses this DNS group for everything, rule mode uses it for China domains, private domains and core lookups, and global mode only uses it for the core’s bootstrap resolution.',
   '直连 DNS 协议': 'Direct DNS protocol',
   '例如 223.5.5.5': 'e.g. 223.5.5.5',
-  '推荐阿里 DNS → 腾讯 DNSPod，使用 DoH 443。国内、私有域名与节点地址优先直连解析。':
-    'Recommended: Alibaba DNS → Tencent DNSPod over DoH on 443. China domains, private domains, and node addresses resolve directly first.',
+  '推荐阿里 DNS → 腾讯 DNSPod，使用 DoH 443。供直连模式与规则模式使用；节点地址始终直连解析。':
+    'Recommended: Alibaba DNS → Tencent DNSPod over DoH on 443. Used by direct mode and rule mode; node addresses always resolve directly.',
   '解析策略': 'Resolution policy',
   '未命中规则或核心需要默认解析时使用的上游，以及是否允许 IPv6 查询。':
     'The upstream used when no rule matches or the core needs default resolution, plus whether IPv6 queries are allowed.',
   '默认解析上游': 'Default resolver',
-  '未命中规则的域名默认交给哪组 DNS。一般保持「代理 DNS」，让被代理域名经代理链路解析；需要强制本机解析时再改为「直连 DNS」。':
-    'Which DNS group handles domains that match no rule. Usually keep “Proxy DNS” so proxied domains resolve through the proxy path; switch to “Direct DNS” when you need forced local resolution.',
+  '仅规则模式生效：未命中规则的域名默认交给哪组 DNS。全局模式固定走代理 DNS，直连模式固定走直连 DNS。':
+    'Applies only in rule mode: which DNS group handles domains that match no rule. Global mode always uses proxy DNS, and direct mode always uses direct DNS.',
   '代理 DNS': 'Proxy DNS',
   '直连 DNS': 'Direct DNS',
   '默认 DNS 上游': 'Default DNS upstream',
@@ -452,8 +452,8 @@ const dict: Record<string, string> = {
   '允许 AAAA / IPv6 DNS 查询': 'Allow AAAA / IPv6 DNS queries',
   '开启后允许查询并返回 IPv6 地址（AAAA 记录）；若当前网络不支持 IPv6，开启可能导致解析变慢或失败，可按需关闭。':
     'When on, IPv6 address queries and answers (AAAA records) are allowed. If the current network does not support IPv6, enabling this may slow down or break resolution, so turn it off as needed.',
-  '无论此项如何设置，国内与私有域名都会优先走直连 DNS；关闭 IPv6 查询后，AAAA 记录会被忽略，但代理节点本身的 IPv6 连接不受影响。':
-    'Regardless of this setting, China and private domains resolve through direct DNS first. With IPv6 queries off, AAAA records are ignored, but IPv6 connections of proxy nodes themselves are unaffected.',
+  '规则模式下国内与私有域名优先走直连 DNS；全局模式统一走代理 DNS，不再命中直连规则；直连模式固定使用直连 DNS。关闭 IPv6 查询后，AAAA 记录会被忽略，但代理节点本身的 IPv6 连接不受影响。':
+    'In rule mode, China and private domains resolve through direct DNS first. In global mode all DNS goes through proxy DNS and direct-DNS rules no longer apply; in direct mode all DNS uses direct DNS. With IPv6 queries off, AAAA records are ignored, but IPv6 connections of proxy nodes themselves are unaffected.',
   '由核心为域名分配 FakeIP 地址，TUN 反查域名后按规则分流；仅在 TUN 或 DNS 监听场景下有意义。':
     'The core assigns FakeIP addresses to domains, and TUN maps them back to domains before routing by rule. Only meaningful with TUN or the DNS listener.',
   'FakeIP 已开启': 'FakeIP on',
@@ -461,8 +461,8 @@ const dict: Record<string, string> = {
   '启用 FakeIP': 'Enable FakeIP',
   '开启后，A / AAAA 查询会返回 FakeIP 段内的地址，再由核心根据域名还原并按规则路由。可能影响依赖真实 IP 的应用或检测；遇到解析异常时可关闭。':
     'When on, A / AAAA queries return addresses from the FakeIP range, and the core maps them back to domains and routes by rule. This may affect apps or checks that rely on real IPs; turn it off if resolution misbehaves.',
-  'FakeIP 仅在使用 TUN 或 DNS 监听时生效，且会改变 A / AAAA 的返回结果。默认关闭；不建议与依赖真实 IP 的场景同时使用，FakeIP 开启时国内与私有域名仍优先返回真实解析。':
-    'FakeIP only takes effect with TUN or the DNS listener and changes the answers for A / AAAA queries. Off by default; not recommended alongside scenarios that rely on real IPs. While FakeIP is on, China and private domains still return real resolution first.',
+  'FakeIP 仅在使用 TUN 或 DNS 监听时生效，且会改变 A / AAAA 的返回结果。默认关闭；不建议与依赖真实 IP 的场景同时使用。规则模式下国内与私有域名仍优先返回真实解析；全局模式不启用这些直连例外；直连模式始终使用直连 DNS，不启用 FakeIP。':
+    'FakeIP only takes effect with TUN or the DNS listener and changes the answers for A / AAAA queries. Off by default; not recommended alongside scenarios that rely on real IPs. In rule mode, China and private domains still return real resolution first; global mode does not apply those direct-DNS exceptions; direct mode always uses direct DNS and never enables FakeIP.',
   'DNS 监听与劫持': 'DNS listener & hijacking',
   '让本机核心在指定地址监听 DNS，并在 TUN 或显式开启时劫持 DNS 查询，统一交给本配置解析。':
     'Makes the local core listen for DNS on the specified address and, when TUN is on or hijacking is enabled, intercept DNS queries and hand them to this configuration.',
@@ -477,13 +477,11 @@ const dict: Record<string, string> = {
     'Listening on 0.0.0.0 exposes DNS resolution to the LAN. Use it only on trusted networks and check your firewall settings.',
   '端口低于 1024 通常需要管理员 / root 权限；推荐使用 5353，避免启动失败。':
     'Ports below 1024 usually require administrator / root privileges; use 5353 to avoid startup failure.',
-  'TUN 劫持 DNS 查询到本配置': 'Hijack DNS queries via TUN to this configuration',
-  '开启后，核心会劫持发往 53 端口的 DNS 查询并按上方 DNS 配置解析，避免 DNS 泄漏。开启 TUN 时核心始终会将进入虚拟网卡的 DNS 查询交给本机 DNS 模块（无论本开关是否关闭）；本开关主要控制非 TUN 场景下的 DNS 劫持规则。':
-    'When on, the core intercepts DNS queries sent to port 53 and resolves them with the DNS configuration above to prevent DNS leaks. With TUN on, the core always hands DNS queries entering the virtual adapter to the local DNS module, regardless of this switch; this switch mainly controls DNS hijacking rules outside TUN.',
-  '检测到 TUN 模式已开启。关闭 DNS 劫持可能导致 TUN 下的 DNS 查询未按本配置解析，建议开启 DNS 劫持并保存。':
-    'TUN mode is on. With DNS hijacking off, DNS queries under TUN may not use this configuration; enable DNS hijacking and save.',
-  'DNS 监听与劫持都只在「启用自定义 DNS 配置」开启时生效。若关闭总开关，TUN 模式下核心会回退到内置的简化 DNS 配置，不再使用上方各项。':
-    'DNS listening and hijacking only apply when “Enable custom DNS configuration” is on. With the master switch off, the core falls back to the built-in simplified DNS configuration under TUN and none of the options above are used.',
+  'DNS 劫持（TUN 始终自动）': 'DNS hijacking (always automatic with TUN)',
+  '开启后，核心会劫持发往 53 端口的 DNS 查询并按上方 DNS 配置解析，避免 DNS 泄漏。核心还会阻断 DoT/DoQ（853 端口）和常见 DoH 服务，防止应用通过加密 DNS 绕过本机解析。开启 TUN 时核心始终会将进入虚拟网卡的 DNS 查询交给本机 DNS 模块（无论本开关是否关闭）；本开关主要控制非 TUN 场景下的 53 端口劫持规则。':
+    'When on, the core intercepts DNS queries sent to port 53 and resolves them with the DNS configuration above to prevent DNS leaks. The core also blocks DoT/DoQ (port 853) and common DoH services so apps cannot bypass local resolution with encrypted DNS. With TUN on, the core always hands DNS queries entering the virtual adapter to the local DNS module, regardless of this switch; this switch mainly controls port-53 hijacking outside TUN.',
+  'DNS 监听只在「启用自定义 DNS 配置」开启时生效。若关闭总开关，TUN 仍会自动劫持 DNS，但会回退到内置的简化 DNS 配置，不再使用上方各项。':
+    'DNS listening only applies when “Enable custom DNS configuration” is on. With the master switch off, TUN still hijacks DNS automatically, but falls back to the built-in simplified DNS configuration and none of the options above are used.',
   'DNS 缓存': 'DNS cache',
   '控制核心是否缓存解析结果以及缓存条数，减少重复查询、加快常用域名解析。':
     'Controls whether the core caches resolution results and how many entries it keeps, reducing repeat queries and speeding up common domains.',

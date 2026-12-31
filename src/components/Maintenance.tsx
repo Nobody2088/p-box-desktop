@@ -23,7 +23,7 @@ export function Maintenance(){
   finally{wait(false)}
  }
  const [show,toggle]=useState(false)
- return <><Section title={t('连接健康与故障恢复')} icon="activity" className="pb-shell-maintenance" description={t('节点质量历史、故障订阅刷新、Cloudflare 优选、切网处理和中断原因。所有联动默认关闭。')}>
+ return <><Section title={t('连接健康与故障恢复')} icon="activity" className="pb-shell-maintenance" description={t('节点质量历史、故障订阅刷新、切网处理和中断原因。所有联动默认关闭。')}>
   <button className="pb-btn pb-btn-ghost" id="pb-health-open" aria-expanded={show} onClick={()=>toggle(!show)}>{show?t('收起'):t('查看记录与配置策略')}</button>
   {show&&<Suspense fallback={<p>{t('正在打开本机记录…')}</p>}><HealthPanel/></Suspense>}
  </Section><Section title={t('独立更新')} icon="download" className="pb-shell-maintenance" description={isEn?'Optional checks contact both P-BOX GitHub repositories. Updates use separate signing keys.':'开启检查后将访问两个 P-BOX GitHub 仓库，应用和核心分别验签。'}>

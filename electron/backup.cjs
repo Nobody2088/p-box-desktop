@@ -34,7 +34,7 @@ function sanitize(data) {
  s.systemProxy={enabled:false,host:'127.0.0.1',port:s.settings.mixedPort}
  Object.assign(s.settings,{tun:false,systemProxy:false,autoStart:false,allowLan:false})
  delete s.token;delete s.coreSecret
- if(files['services.json']){files['services.json'].cloud=false;files['services.json'].smart=false;files['services.json'].network='off'}
+ if(files['services.json']){files['services.json'].smart=false;files['services.json'].network='off';delete files['services.json'].cloud;delete files['services.json'].cfIds}
  return {schema:1,created:data.created,files,prefs:prefs(data.prefs)}
 }
 async function capture(engine,ui){
@@ -119,7 +119,7 @@ async function activate(root){
   return {ui,commit:()=>fs.unlink(journal),rollback:()=>activate(root)}
  }catch(e){await activate(root);throw e}
 }
-function controller({app,state,dialog}){
+function controller({app,state,dialog,requestExit=()=>app.quit()}){
  let busy=false
  const root=app.getPath('userData')
  return async(action,payload={})=>{
@@ -162,7 +162,7 @@ function controller({app,state,dialog}){
     await fs.writeFile(path.join(engine.dataDir,'restore-ui.json'),JSON.stringify(prefs(payload.prefs)),{mode:0o600})
     await stage(root,data)
    })
-   app.relaunch();app.quit()
+   app.relaunch();requestExit()
    return '重启后生效'
   }finally{busy=false}
  }

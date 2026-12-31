@@ -68,7 +68,7 @@ html[data-panel-material="solid"] .quick-body{--glass:#101421}
 .qp-text b{font-weight:550;font-size:13px;line-height:20px}
 .qp-text small{line-height:18px;font-size:11.5px}
 .qp-overview .qp-text b{font-size:14px}
-.qp .qp-delay{color:#65d7b7;font-weight:500;gap:5px;padding-inline:5px;height:28px;font-size:12px;flex:none}
+.qp .qp-delay{color:#65d7b7;font-weight:500;gap:5px;padding-inline:5px;height:28px;font-size:12px;flex:0 1 auto;max-width:158px;overflow:hidden;text-overflow:ellipsis}
 .qp .qp-delay[data-delay=mid]{color:#e6bc7c}
 .qp .qp-delay[data-delay=slow]{color:#ef94a3}
 .qp .qp-delay[data-delay=none]{color:var(--muted)}

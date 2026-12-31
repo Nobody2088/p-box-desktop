@@ -399,7 +399,7 @@ test('sing-box: dns.enabled=false boots with no custom DNS block or listener', {
   }
 });
 
-test('direct mode DNS ignores proxy unless explicitly retained and fails over within the direct family', {skip:!canRun},async t=>{
+test('direct mode DNS always stays on direct servers and fails over within the direct family', {skip:!canRun},async t=>{
  const dir=makeTempDir('pb-dns-fallback-')
  const mixedPort=await getFreePort(),controllerPort=await getFreePort(),dnsListenPort=await getFreePort()
  const echo=await startEchoDns(DIRECT_ECHO_IP),secret='local-fixture'
@@ -422,9 +422,12 @@ test('direct mode DNS ignores proxy unless explicitly retained and fails over wi
  assert(!cfg.dns.servers.some(s=>s.detour==='proxy'))
  assert(!cfg.route.rules.some(r=>r.port===dnsListenPort))
  assert.throws(()=>buildSingboxConfig({...args,dns:{...args.dns,dnsListenPort:mixedPort}}),/端口冲突/)
- const explicit={...args,dns:{...args.dns,proxyInDirect:true}}
- assert.equal(buildSingboxConfig(explicit).dns.final,'dns-proxy')
- assert.throws(()=>buildSingboxConfig({...explicit,nodes:[]}),/可用的代理节点/)
+ // The old proxyInDirect/final exception is ignored: direct mode always uses direct DNS.
+ const explicit={...args,dns:{...args.dns,proxyInDirect:true,final:'proxy'}}
+ const explicitCfg=buildSingboxConfig(explicit)
+ assert.equal(explicitCfg.dns.final,'dns-direct')
+ assert(!explicitCfg.dns.servers.some(s=>s.detour==='proxy'))
+ assert.doesNotThrow(()=>buildSingboxConfig({...explicit,nodes:[]}))
  const middle=dgram.createSocket('udp4')
  let second=0
  middle.on('message',(message,info)=>{second++;const b=Buffer.from(message);b.writeUInt16BE(0x8185,2);middle.send(b,info.port,info.address)})

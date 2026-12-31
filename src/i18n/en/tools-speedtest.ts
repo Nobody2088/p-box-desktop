@@ -225,6 +225,10 @@ const dict: Record<string, string> = {
   '启动测速失败，请稍后重试。': 'Failed to start the speed test. Please try again later.',
   '删除测速记录失败，请稍后重试。': 'Failed to delete the speed test record. Please try again later.',
   '清空历史记录失败，请稍后重试。': 'Failed to clear history. Please try again later.',
+  '核心运行在直连模式：绕过当前节点，直接使用本机网络测速。':
+    'The core is in direct mode: bypasses the current node and tests directly from this device.',
+  '核心运行在直连模式；请先切换到规则或全局代理模式，再经当前节点测速。':
+    'The core is in direct mode. Switch to Rule or Global mode before testing through the current node.',
 }
 
 export default dict

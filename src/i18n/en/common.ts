@@ -37,6 +37,9 @@ const dict: Record<string, string> = {
   '规则模式': 'Rule mode', '全局模式': 'Global mode', '直连模式': 'Direct mode', 'TUN 模式': 'TUN mode',
   '运行中': 'Running', '已停止': 'Stopped', '就绪': 'Ready', '未就绪': 'Not ready', '准备就绪': 'Ready',
   '已复制内容': 'Copied', '已复制到剪贴板': 'Copied to clipboard', '剪贴板不可用': 'Clipboard unavailable',
+  '已复制节点名称': 'Node name copied', '已复制服务器地址': 'Server address copied', '已复制节点 URL': 'Node URL copied',
+  '链接包含凭据，请妥善保管': 'This URL contains credentials. Keep it private.',
+  '无法导出节点 URL': 'Cannot export node URL', '无法写入剪贴板，请检查权限': 'Could not write to the clipboard. Check clipboard permissions.',
   // language switch
   '界面语言': 'Interface language', '外观与界面': 'Appearance & interface',
   '语言': 'Language', '中文': '中文', 'English': 'English',

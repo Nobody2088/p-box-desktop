@@ -555,7 +555,7 @@ export function ProxySettingsTab({ onOpenSettings }: { onOpenSettings?: () => vo
           <div className="pb-adv-note">
             <Icon name="shield" size={14} />
             <span>
-              {t('gVisor 更稳、System 性能更好、Mixed 混合两者；不确定时保持 gVisor。TUN 需要管理员 / root 权限，且需要配合「DNS 设置」中的 DNS 劫持才能完整接管 DNS；当前 TUN {state}。', {
+              {t('gVisor 更稳、System 性能更好、Mixed 混合两者；不确定时保持 gVisor。TUN 需要管理员 / root 权限。开启 TUN 时，核心会自动劫持进入虚拟网卡的 DNS 查询，并使用「DNS 设置」中的配置（关闭自定义 DNS 时使用内置 DNS）；当前 TUN {state}。', {
                 state: tunOn ? t('已开启') : t('未开启'),
               })}
             </span>

@@ -44,16 +44,22 @@ function reader(dir){
    child.stdin.write('?')
   })}
  }
- return async keys=>{
+ return async (keys,captureIds=false)=>{
   current??=open()
   const snapshot=await current.request()
-  return keys.map(({service,kind})=>{
+  const values=keys.map(({service,kind,serviceId})=>{
    if(!Object.hasOwn(snapshot,service)||!Object.hasOwn(snapshot[service],kind))throw Error('Service no longer available')
+   if(serviceId && snapshot[service].serviceId!==serviceId)throw Error('Network service changed')
    const value=snapshot[service][kind]
    if(kind==='proxybypassdomains'&&Array.isArray(value)&&value.every(v=>typeof v==='string'))return value.slice().sort()
    if(['webproxy','securewebproxy'].includes(kind)&&typeof value?.host==='string'&&typeof value?.auth==='boolean'&&Number.isInteger(value?.port)&&typeof value?.on==='boolean')return value
    throw Error('Unsupported proxy configuration')
   })
+  if(captureIds)for(const key of keys){
+   const id=snapshot[key.service].serviceId
+   if(typeof id==='string' && id)key.serviceId=id
+  }
+  return values
  }
 }
 module.exports={reader}

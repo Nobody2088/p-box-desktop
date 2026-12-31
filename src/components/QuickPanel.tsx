@@ -5,6 +5,7 @@ import {RegionFlag} from './RegionFlag'
 import {LanguageToggle} from './LanguageToggle'
 import {useI18n} from '../i18n'
 import {formatCompactSpeed,formatDuration,formatBytes,isDisconnectAction} from '../lib/format'
+import {delayFailureShortText,delayFailureText} from '../lib/nodeUtils'
 import type {PanelNode,PanelState} from '../lib/quick'
 import '../styles/quick.css'
 import '../styles/i18n-overview.css'
@@ -82,8 +83,13 @@ export function QuickPanel({bridge}:{bridge:NonNullable<Window['quickPanel']>}){
  const labelOf=(n:PanelNode)=>n.displayName??n.name
  const displayTag=(tag:string)=>nodes.find(n=>n.name===tag)?.displayName??tag
  const rows=nodes.filter(n=>(!favorites||n.favorite)&&(labelOf(n)+' '+n.code+' '+(n.detail||'')).toLowerCase().includes(query.trim().toLowerCase()))
- const latency=(n:PanelNode)=><button data-delay={n.pending||n.delay==null?"none":n.delay<=0||n.delay>=250?"slow":n.delay>=120?"mid":"fast"} className="qp-delay" disabled={busy||n.pending} title={t('测试延迟')+' · '+labelOf(n)} onClick={()=>action('test',n.id)}>
-   <Icon name="signal" size={14}/>{n.pending?t('测速中'):n.delay===undefined?t('测速'):n.delay<=0?t('超时'):n.delay+' ms'}</button>
+ const latency=(n:PanelNode)=>{
+   const failed=n.delay!==undefined&&n.delay<=0
+   const failure=failed?delayFailureText(n.delayFailure):''
+   const shortFailure=failed?delayFailureShortText(n.delayFailure):''
+   return <button data-delay={n.pending||n.delay==null?"none":failed||n.delay>=250?"slow":n.delay>=120?"mid":"fast"} className="qp-delay" disabled={busy||n.pending} title={failed?failure+' · '+labelOf(n):t('测试延迟')+' · '+labelOf(n)} onClick={()=>action('test',n.id)}>
+    <Icon name="signal" size={14}/>{n.pending?t('测速中'):n.delay===undefined?t('测速'):failed?shortFailure:n.delay+' ms'}</button>
+ }
  const info=(n:PanelNode)=><><RegionFlag code={n.code}/><span className="qp-text"><b title={labelOf(n)}>{labelOf(n)}</b>{n.detail&&<small title={n.detail}>{n.detail}</small>}</span></>
  const power=()=>!on&&!nodes.length?action('route','nodes'):action('power',on?'disconnect':'connect')
  return <div className={'qp'+(data?.still?' still':'')}>

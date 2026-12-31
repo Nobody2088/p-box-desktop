@@ -8,6 +8,7 @@ import { QingchuanTitlebar } from './components/Chrome'
 import { NodePickerModal } from './components/NodePickerModal'
 import { HelpModal } from './components/HelpModal'
 import { ChoiceModal } from './components/ChoiceModal'
+import { Modal } from './components/Modal'
 import { QingchuanHome } from './views/QingchuanHome'
 import { XinghangHome } from './views/XinghangHome'
 import { ShengboHome } from './views/ShengboHome'
@@ -60,12 +61,16 @@ export default function App() {
   const [nodePickerOpen, setNodePickerOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [choice, setChoice] = useState<ChoiceKind>(null)
+  const [settingsDirty, setSettingsDirty] = useState(false)
+  const [leaveTo, setLeaveTo] = useState<RouteId | null>(null)
 
-  const go = useCallback((next: RouteId) => {
+  const applyGo = useCallback((next: RouteId) => {
     setRoute(next)
     setNodePickerOpen(false)
     setHelpOpen(false)
     setChoice(null)
+    setLeaveTo(null)
+    if (next !== 'settings') setSettingsDirty(false)
     try {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/${next}`)
     } catch {
@@ -76,13 +81,40 @@ export default function App() {
     }, 0)
   }, [])
 
+  const go = useCallback((next: RouteId) => {
+    if (next === route) {
+      setNodePickerOpen(false)
+      setHelpOpen(false)
+      setChoice(null)
+      return
+    }
+    if (route === 'settings' && settingsDirty) {
+      setLeaveTo(next)
+      return
+    }
+    applyGo(next)
+  }, [applyGo, route, settingsDirty])
+
   useQuickBridge(go)
 
   useEffect(() => {
-    const onHash = () => setRoute(readRouteFromLocation())
+    const onHash = () => {
+      const next = readRouteFromLocation()
+      if (next === route) return
+      if (route === 'settings' && settingsDirty) {
+        try {
+          window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/${route}`)
+        } catch {
+          /* ignore */
+        }
+        setLeaveTo(next)
+        return
+      }
+      applyGo(next)
+    }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [])
+  }, [applyGo, route, settingsDirty])
 
   // Theme the whole document so toasts, portals and native areas inherit the skin.
   useEffect(() => {
@@ -148,7 +180,7 @@ export default function App() {
       case 'tools':
         return <NetworkToolsPage />
       case 'settings':
-        return <SettingsPage onHelp={openHelp} />
+        return <SettingsPage onHelp={openHelp} onDirtyChange={setSettingsDirty} />
       case 'advanced':
         return <AdvancedPage onOpenSettings={() => go('settings')} />
       default:
@@ -229,6 +261,30 @@ export default function App() {
             { value: 'direct', label: t('直连模式'), description: t('所有流量直接连接，不经过代理'), icon: 'zap' },
           ]}
         />
+      )}
+
+      {leaveTo && (
+        <Modal
+          title={t('离开设置页？')}
+          subtitle={t('有尚未应用的修改。')}
+          onClose={() => setLeaveTo(null)}
+          size="sm"
+          footer={
+            <div className="help-actions">
+              <button type="button" className="btn ghost pb-btn-danger" onClick={() => applyGo(leaveTo)}>
+                {t('放弃修改并离开')}
+              </button>
+              <button type="button" className="btn primary" onClick={() => setLeaveTo(null)}>
+                {t('继续编辑')}
+              </button>
+            </div>
+          }
+        >
+          <div className="pb-confirm-body">
+            <p>{t('混合端口、本地 HTTP / SOCKS5 端口或默认延迟测试地址的修改尚未保存。')}</p>
+            <p>{t('离开后这些修改会丢失；继续留在设置页并点击对应的应用或保存按钮即可保留。')}</p>
+          </div>
+        </Modal>
       )}
     </>
   )

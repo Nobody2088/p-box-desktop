@@ -75,6 +75,30 @@ test('restart, rename, refresh by stable id, explicit failures, same name replac
   assert.equal(engine._nodeItems()[0].lastTest, undefined)
 })
 
+test('latency and download measurements are written to disk and survive a fresh engine load', async t => {
+  const engine = setup(t)
+  engine._normalizeState({ nodes: [node('A', 12345)] })
+  const testedAt = new Date().toISOString()
+  await engine._recordMeasurements([{
+    node: engine.state.nodes[0],
+    delay: 73,
+    speed: { mbps: 42.5, bytes: 5000000, durationMs: 1500, testedAt },
+  }])
+  const onDisk = JSON.parse(fs.readFileSync(engine.stateFile, 'utf8'))
+  assert.equal(onDisk.nodes[0].measurement.delay, 73)
+  assert.equal(onDisk.nodes[0].measurement.speed.mbps, 42.5)
+  assert.equal(onDisk.nodes[0].measurement.speed.testedAt, testedAt)
+
+  const fresh = new StandaloneEngine({ userDataDir: engine.userDataDir, appRoot: path.resolve(__dirname, '..') })
+  t.after(async () => { await fresh.health.stop() })
+  fresh._normalizeState(onDisk)
+  const result = fresh._nodeItems()[0]
+  assert.equal(result.delay, 73)
+  assert.equal(result.lastTest, onDisk.nodes[0].measurement.at)
+  assert.equal(result.downloadSpeed, 42.5)
+  assert.equal(result.downloadSpeedAt, testedAt)
+})
+
 test('real core isolates each batch member, reuses the ping socket, no TCP fallback, retry and download gating', async t => {
   const engine = setup(t)
   if (!fs.existsSync(engine.coreBin())) return t.skip('run npm run resources for the host platform')
@@ -271,12 +295,15 @@ test('edits in flight never stamp delay or mixed download results on a new endpo
 test('only anonymous per-outbound failure categories survive chunking, save and successful retest', async t=>{
   const e=setup(t), raw=new (require('node:stream').PassThrough)()
   const failures=[]
-  probe.probeLog(raw,failures,4)
+  probe.probeLog(raw,failures,6)
   raw.write('ERROR using outbound/vless[out-0]: REALITY verifi')
   raw.write('cation failed sensitive-content\nERROR outbound/trojan[out-1]: tls: handshake failure\n')
   raw.write('ERROR outbound/vless[out-2]: i/o timeout\nERROR outbound/socks[out-3]: connection refused\n')
+  failures[4]='connection'
+  raw.write('ERROR outbound/mieru[out-4]: dial mieru: lookup sample.invalid: empty result\n')
+  raw.write('ERROR outbound/mieru[out-5]: dial tcp [2001:db8::1]:9000: no route to host\n')
   raw.end('ERROR outbound/vless[out-17]: REALITY verification failed\n')
-  assert.deepEqual(failures,['reality','tls','timeout','connection'])
+  assert.deepEqual(failures,['reality','tls','timeout','connection','dns','ipv6'])
   const items=failures.map((_,i)=>node('n'+i,48100+i))
   e._normalizeState({nodes:items})
   await e._recordMeasurements(items.map((node,i)=>({node,delay:0,failure:failures[i]})))

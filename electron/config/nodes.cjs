@@ -207,20 +207,38 @@ function splitValues(value) {
     .filter(Boolean);
 }
 
+function transportServerName(network, host) {
+  if (!['tcp', 'raw', 'none', 'ws', 'websocket', 'httpupgrade', 'xhttp', 'splithttp'].includes(String(network || 'tcp').toLowerCase())) return;
+  const first = String([].concat(host || '')[0] || '').split(',')[0].trim();
+  if (isIP(first)) return first;
+  return first.match(/^(?:\[([\da-f:]+)\]|([^\s:/?#@]+))(?::\d+)?$/i)?.slice(1).find(Boolean);
+}
+
 function cleanWsPathAndEarlyData(path, opts = {}) {
   let p = String(path || '/').trim() || '/';
   let maxEarly = opts.maxEarlyData;
   let headerName = opts.headerName;
-  const match = p.match(/[?&]ed=(\d+)/);
-  if (match) {
-    if (!maxEarly) maxEarly = Number(match[1]);
-    p = p.replace(/[?&]ed=\d+/, '');
-    p = p.replace(/\?&/, '?').replace(/[?&]$/, '');
-    if (!p) p = '/';
-    if (!headerName) headerName = 'Sec-WebSocket-Protocol';
+  // Preserve the other query fields byte-for-byte, including escaped path signatures.
+  const query = p.indexOf('?');
+  if (query >= 0) {
+    const fields = p.slice(query + 1).split('&');
+    const kept = fields.filter(field => {
+      if (!/^ed=\d+$/.test(field)) return true;
+      if (!maxEarly) maxEarly = Number(field.slice(3));
+      return false;
+    });
+    if (kept.length !== fields.length) p = (p.slice(0, query) || '/') + (kept.length ? '?' + kept.join('&') : '');
+    const eh = kept.find(field => /^eh=.+/.test(field));
+    if (eh && !headerName) {
+      try { headerName = decodeURIComponent(eh.slice(3)); }
+      catch { throw fail('Invalid WebSocket early data header'); }
+    }
   }
+  if (!maxEarly) maxEarly = opts.edParam;
   const out = { path: p };
   if (maxEarly && Number(maxEarly) > 0) {
+    if (!Number.isInteger(Number(maxEarly)) || Number(maxEarly) > 2147483647) throw fail('Invalid WebSocket early data size');
+    if (headerName && !/^[!#$%&'*+.^_|~\x60a-zA-Z0-9-]+$/.test(headerName)) throw fail('Invalid WebSocket early data header');
     out.maxEarlyData = Number(maxEarly);
     out.headerName = headerName || 'Sec-WebSocket-Protocol';
   }
@@ -228,11 +246,7 @@ function cleanWsPathAndEarlyData(path, opts = {}) {
 }
 
 function buildWsTransport({ path, host, headers, maxEarlyData, headerName, edParam } = {}) {
-  const cleaned = cleanWsPathAndEarlyData(path || '/', { maxEarlyData, headerName });
-  if (edParam && !cleaned.maxEarlyData && Number(edParam) > 0) {
-    cleaned.maxEarlyData = Number(edParam);
-    cleaned.headerName = headerName || 'Sec-WebSocket-Protocol';
-  }
+  const cleaned = cleanWsPathAndEarlyData(path || '/', { maxEarlyData, headerName, edParam });
   const tr = { type: 'ws', path: cleaned.path };
   if (host) tr.headers = { Host: String(host) };
   if (headers && typeof headers === 'object') tr.headers = { ...tr.headers, ...cloneJson(headers) };
@@ -280,7 +294,16 @@ function securityOptions(q, cfg) {
     if (q.get(key)) throw fail('Unsupported verification or transport parameter: ' + key);
   }
   const ech = q.get('ech');
+  const query = q.get('ech_query_server_name');
+  if (query !== null && ech !== '1') throw fail('ECH query requires dynamic ECH');
   if (!ech) return;
+  if (ech === '1' && ['vless','trojan'].includes(cfg.type)) {
+    if (!cfg.tls?.enabled || cfg.tls.reality || cfg.tls.insecure) throw fail('Invalid dynamic ECH TLS settings');
+    if (query !== null && (!query || query.length > 253 || require('node:net').isIP(query) ||
+        !query.split('.').every(x => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(x)))) throw fail('Invalid ECH query name');
+    cfg.tls.ech = { enabled: true, ...(query ? { query_server_name: query } : {}) };
+    return;
+  }
   if (!cfg.tls?.enabled || cfg.tls.reality || cfg.tls.utls || ech.includes('://')) throw fail('Unsupported ECH combination or custom resolver');
   const value = ech.replace(/ /g, '+');
   const bytes = Buffer.from(value,'base64');
@@ -348,7 +371,7 @@ function buildTransportFromQuery(params, { allowHeaderType = true } = {}) {
     return undefined;
   }
   if (t === 'ws' || t === 'websocket') {
-    return buildWsTransport({ path, host: host || undefined, edParam: ed });
+    return buildWsTransport({ path, host: host || undefined, edParam: ed, headerName: params.get('eh') });
   }
   if (t === 'grpc') {
     return checkedTransportExtras({ type: 'grpc', service_name: serviceName || path || '' }, params);
@@ -623,12 +646,25 @@ function toSingboxOutbound(rawInput, nodeType, server, port, name) {
     out[targetKey] = cloneJson(value);
   }
 
+  // VLESS distinguishes absent (XUDP by default) from an explicit empty
+  // packet encoding (no framing). The URI and Clash spelling is "none".
+  if (sbType === 'vless' && out.flow) out.flow = vlessFlow(out.flow);
+  if (sbType === 'vless' && /^none$/i.test(out.packet_encoding)) out.packet_encoding = '';
   if (sbType === 'vmess') {
     if (!out.security) out.security = 'auto';
     if (out.alter_id === undefined) out.alter_id = 0;
     else out.alter_id = Number(out.alter_id) || 0;
   }
   if (isHy2) {
+    if (out.server_ports?.length) {
+      out.server_ports = hysteria2Ports(out.server_ports);
+      const range = String(out.hop_interval || '').match(/^(\d+)-(\d+)$/);
+      if (range) {
+        if (+range[1] < 5 || +range[2] < +range[1]) throw fail('Invalid Hysteria2 hop interval');
+        out.hop_interval = range[1] + 's';
+        out.hop_interval_max = range[2] + 's';
+      }
+    }
     if (raw.obfs && typeof raw.obfs === 'object') {
       out.obfs = cloneJson(raw.obfs);
     } else if (typeof raw.obfs === 'string' && raw.obfs.trim() && raw.obfs.trim().toLowerCase() !== 'none') {
@@ -755,6 +791,13 @@ function toSingboxOutbound(rawInput, nodeType, server, port, name) {
     tls.alpn = ['h3'];
   }
 
+  if (tls?.enabled) {
+    if (!tls.server_name && !tls.disable_sni && transport) {
+      const host = transport.headers?.Host || transport.headers?.host || transport.host;
+      const sn = transportServerName(transport.type, host);
+      if (sn) tls.server_name = sn;
+    }
+  }
   if (tls) out.tls = tls;
   if (transport) out.transport = transport;
 
@@ -803,6 +846,10 @@ function realityVerification(source, fallback) {
   return fallback ? realityVerification(fallback) : {};
 }
 
+function vlessFlow(flow) {
+  return flow === 'xtls-rprx-vision-udp443' ? 'xtls-rprx-vision' : flow;
+}
+
 function parseVless(link) {
   const u = parseUrl(link, 'vless');
   const server = hostFromUrl(u);
@@ -823,13 +870,15 @@ function parseVless(link) {
 
   const cfg = { type: 'vless', server, server_port: serverPort, uuid };
   const flow = q.get('flow');
-  if (flow) cfg.flow = flow.trim();
+  if (flow) cfg.flow = vlessFlow(flow.trim());
   const encryption = q.get('encryption');
   if (encryption && encryption.trim().toLowerCase() !== 'none') cfg.encryption = encryption.trim();
-  const packetEncoding = q.get('packetEncoding') || q.get('packet_encoding');
-  if (packetEncoding) cfg.packet_encoding = packetEncoding.trim();
+  const packetEncoding = q.get('packetEncoding') ?? q.get('packet_encoding');
+  if (packetEncoding !== null) cfg.packet_encoding = /^none$/i.test(packetEncoding.trim()) ? '' : packetEncoding.trim();
 
-  const sni = firstDefined(q.get('sni'), q.get('peer'), q.get('serverName'));
+  const sni = firstDefined(q.get('sni'), q.get('peer'), q.get('serverName')) ||
+    transportServerName(q.get('type') || q.get('network'), q.get('host'));
+  if (sni?.includes('\\')) throw fail('Invalid VLESS server name');
   const fp = firstDefined(q.get('fp'), q.get('fingerprint'));
   const alpn = paramAlpn(q);
   const insecure = paramBool(q, ['allowInsecure', 'allow_insecure', 'insecure', 'skip-cert-verify']);
@@ -922,7 +971,7 @@ function parseVmess(link) {
     const tlsOn =
       tlsField === true ||
       (typeof tlsField === 'string' && ['tls', 'reality', 'xtls'].includes(tlsField.toLowerCase()));
-    const sni = firstDefined(json.sni, json.servername, json.serverName);
+    const sni = firstDefined(json.sni, json.servername, json.serverName) || transportServerName(json.net || json.network, json.host);
     const fp = firstDefined(json.fp, json.fingerprint);
     const alpn = Array.isArray(json.alpn)
       ? json.alpn.map(String).filter(Boolean)
@@ -937,17 +986,17 @@ function parseVmess(link) {
       if (insecure) tls.insecure = true;
       if (alpn && alpn.length) tls.alpn = alpn;
       if (fp) tls.utls = { enabled: true, fingerprint: String(fp) };
-      if (tlsField === 'reality' || (json.reality && json.reality.public_key)) {
+      if (String(tlsField).toLowerCase() === 'reality' || (json.reality && json.reality.public_key)) {
         const pk = firstDefined(json.pbk, json.reality && json.reality.public_key);
-        if (pk) {
-          tls.reality = {
-            enabled: true,
-            public_key: String(pk),
-            short_id: String(firstDefined(json.sid, json.reality && json.reality.short_id, '') || ''),
-            ...realityVerification(json.reality, json),
-          };
-          if (!tls.utls) tls.utls = { enabled: true, fingerprint: 'chrome' };
-        }
+        if (!pk) throw fail('VMess REALITY link is missing pbk (public key)');
+        if (tls.insecure) tls.insecure = false;
+        tls.reality = {
+          enabled: true,
+          public_key: String(pk),
+          short_id: String(firstDefined(json.sid, json.reality && json.reality.short_id, '') || ''),
+          ...realityVerification(json.reality, json),
+        };
+        if (!tls.utls) tls.utls = { enabled: true, fingerprint: 'chrome' };
       }
       cfg.tls = tls;
     }
@@ -961,7 +1010,7 @@ function parseVmess(link) {
       if (headerType && headerType !== 'none' && headerType !== 'http') throw fail('Unsupported VMess raw header');
       if (headerType === 'http') throw fail('VMess TCP + HTTP header transport is not supported by sing-box');
     } else if (netType === 'ws' || netType === 'websocket') {
-      transport = buildWsTransport({ path, host: host || undefined, edParam: json.ed });
+      transport = buildWsTransport({ path, host: host || undefined, edParam: json.ed, headerName: json.eh });
     } else if (netType === 'grpc') {
       transport = {
         type: 'grpc',
@@ -1020,7 +1069,8 @@ function parseVmess(link) {
     const security = String(q.get('security') || '').trim().toLowerCase();
     const isReality = security === 'reality';
     const isTls = ['tls', 'xtls', 'auto'].includes(security);
-    const sni = firstDefined(q.get('sni'), q.get('peer'), q.get('serverName'));
+    const sni = firstDefined(q.get('sni'), q.get('peer'), q.get('serverName')) ||
+      transportServerName(q.get('type') || q.get('network'), q.get('host'));
     const fp = firstDefined(q.get('fp'), q.get('fingerprint'));
     const alpn = paramAlpn(q);
     const insecure = paramBool(q, ['allowInsecure', 'allow_insecure', 'insecure', 'skip-cert-verify']);
@@ -1073,7 +1123,8 @@ function parseTrojan(link) {
   if (!password) throw fail('Trojan link is missing the password');
 
   const security = String(q.get('security') || 'tls').trim().toLowerCase();
-  const sni = firstDefined(q.get('sni'), q.get('peer'), q.get('serverName'));
+  const sni = firstDefined(q.get('sni'), q.get('peer'), q.get('serverName')) ||
+    transportServerName(q.get('type') || q.get('network'), q.get('host'));
   const fp = firstDefined(q.get('fp'), q.get('fingerprint'));
   const alpn = paramAlpn(q);
   const insecure = paramBool(q, ['allowInsecure', 'allow_insecure', 'insecure', 'skip-cert-verify']);
@@ -1209,6 +1260,16 @@ function parseSs(link) {
   };
 }
 
+function hysteria2Ports(ports) {
+  return [].concat(ports).flatMap(value => String(value).split(',')).map(item => {
+    const match = item.trim().match(/^(\d+)(?:[-:](\d+))?$/);
+    if (!match) throw fail('Invalid Hysteria2 port range');
+    const first = Number(match[1]), last = Number(match[2] || first);
+    if (first < 1 || last > 65535 || last < first) throw fail('Invalid Hysteria2 port range');
+    return first + ':' + last;
+  });
+}
+
 function parseHysteria2(link) {
   let ports;
   link = link.replace(/^(hy2|hysteria2):\/\/((?:[^/?#@]*@)?(?:\[[^\]]+\]|[^/?#:@]+)):([0-9,:-]+)(?=[/?#]|$)/i,
@@ -1243,13 +1304,7 @@ function parseHysteria2(link) {
   const cfg = { type: 'hysteria2', server, server_port: serverPort, password, tls };
   const portList = q.get('mport') || ports;
   if (portList) {
-    cfg.server_ports=portList.split(',').map(item=>{
-      const match=item.match(/^(\d+)(?:[-:](\d+))?$/);
-      if (!match) throw fail('Invalid Hysteria2 port range');
-      const first=Number(match[1]),last=Number(match[2]||first);
-      if (first<1||last>65535||last<first) throw fail('Invalid Hysteria2 port range');
-      return first+':'+last;
-    });
+    cfg.server_ports = hysteria2Ports(portList);
   }
   const obfs = q.get('obfs');
   if (obfs && obfs.trim() && obfs.trim().toLowerCase() !== 'none') {
@@ -1334,6 +1389,25 @@ function parseTuic(link) {
   };
 }
 
+// Some chat clients Markdown-escape the scheme colon and dots in the SNI.
+// Keep credentials, encoded transport options and the fragment byte-for-byte.
+function normalizeShareText(value) {
+  const text = String(value || '').trim();
+  if (!/^vless\\?:\/\//i.test(text)) return text;
+  const split = text.indexOf('#');
+  const body = (split < 0 ? text : text.slice(0, split)).replace(/^vless\\:/i, 'vless:');
+  const q = body.indexOf('?');
+  const clean = q < 0 ? body : body.slice(0, q + 1) + body.slice(q + 1).split('&').map(pair => {
+    if (!pair.startsWith('sni=') || !pair.includes('\\')) return pair;
+    const host = pair.slice(4).replace(/\\\./g, '.');
+    if (host.length > 253 || !host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)))
+      throw fail('Invalid escaped VLESS server name');
+    return 'sni=' + host;
+  }).join('&');
+  if (clean.includes('\\')) throw fail('Invalid VLESS escape');
+  return clean + (split < 0 ? '' : text.slice(split));
+}
+
 /**
  * Parse a single proxy share link into a canonical, sing-box-ready node.
  *
@@ -1347,7 +1421,7 @@ function parseTuic(link) {
  */
 function parseShareLink(link) {
   if (typeof link !== 'string') throw fail('Share link must be a string');
-  const text = link.replace(/^\uFEFF/, '').trim();
+  const text = normalizeShareText(link);
   if (!text) throw fail('Share link is empty');
   const match = text.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
   if (!match) throw fail('Not a share link (missing scheme://)', 'UNSUPPORTED_SCHEME');
@@ -1536,7 +1610,8 @@ function parseSubscriptionBody(text, opts = {}) {
     const textLink = String(link || '').trim();
     if (!textLink) return;
     try {
-      addNode(parseShareLink(textLink), textLink);
+      const canonical = normalizeShareText(textLink);
+      addNode(parseShareLink(canonical), canonical);
     } catch (err) {
       skipped += 1;
       if (err.code==='UNSUPPORTED_SCHEME') return addError('Unsupported link scheme');
@@ -1561,7 +1636,7 @@ function parseSubscriptionBody(text, opts = {}) {
   if (!rawText) return { nodes, skipped, duplicates, errors: ['Empty subscription body'] };
   // A list of independently encoded lines must not be decoded as one stream.
   for (let depth = 0; depth < 3; depth++) {
-    if (rawText.includes('\n') && rawText.split(/\r?\n/).filter(Boolean).every(line => /^[\w+.-]+:\/\//.test(tryBase64Text(line) || ''))) break;
+    if (rawText.includes('\n') && rawText.split(/\r?\n/).filter(Boolean).every(line => /^(?:[\w+.-]+|vless\\):\/\//i.test(tryBase64Text(line) || ''))) break;
     const decoded = tryBase64Text(rawText);
     if (!decoded) break;
     rawText = decoded.trim();
@@ -1606,14 +1681,14 @@ function parseSubscriptionBody(text, opts = {}) {
     if (line.startsWith('#') || line.startsWith('//')) continue;
 
     const tokens = line.split(/\s+/).filter(Boolean);
-    const linkTokens = tokens.filter((tok) => /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(tok));
+    const linkTokens = tokens.filter((tok) => /^(?:[a-zA-Z][a-zA-Z0-9+.-]*|vless\\):\/\//i.test(tok));
     if (linkTokens.length === 0) {
       // A single line may itself be a base64-encoded share link.
       if (tokens.length === 1) {
         const decoded = tryBase64Text(tokens[0]);
         if (decoded) {
           const trimmed = decoded.trim();
-          if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) && !trimmed.includes('\n')) {
+          if (/^(?:[a-zA-Z][a-zA-Z0-9+.-]*|vless\\):\/\//i.test(trimmed) && !trimmed.includes('\n')) {
             addLink(trimmed);
             continue;
           }
@@ -1629,7 +1704,7 @@ function parseSubscriptionBody(text, opts = {}) {
         addError(/^naive/i.test(tok)?'Naive requires Cronet':'WireGuard requires an endpoint');
         continue;
       }
-      if (SUPPORTED_SHARE_SCHEMES.includes(tok.split(':',1)[0].toLowerCase())) {
+      if (/^vless\\:/i.test(tok) || SUPPORTED_SHARE_SCHEMES.includes(tok.split(':',1)[0].toLowerCase())) {
         addLink(tok);
       } else {
         nonLinkTokens += 1;
@@ -1707,6 +1782,8 @@ function normalizeNode(node) {
     rawRow.port,
     rawConfig.server_port,
     rawConfig.port,
+    canonicalNodeType(rawConfig.type || rawRow.type) === 'hysteria2' && rawConfig.server_ports?.length
+      ? hysteria2Ports(rawConfig.server_ports)[0].split(':')[0] : undefined,
   );
   const serverPort = Number(portRaw);
   if (!Number.isInteger(serverPort) || serverPort < 1 || serverPort > 65535) {
@@ -1775,7 +1852,17 @@ function normalizeNode(node) {
 // Match the web serializer at the outbound boundary, including records
 // already saved by earlier builds. Never re-import a stale URL over edits.
 function runtimeOutbound(node) {
-  const c = node.config;
+  let c = node.config;
+  // Keep the editor's stored choices intact. Authentication always wins at runtime.
+  const tls = c.tls;
+  if (tls?.insecure && (tls.reality?.enabled || tls.certificate?.length || tls.certificate_public_key_sha256?.length)) {
+    c = { ...c, tls: { ...tls, insecure: false } };
+  }
+  if (c.type === 'hysteria2' && c.server_ports?.length) {
+    // Keep the display port in storage. Only the range list goes on the wire.
+    const { server_port, ...out } = c;
+    return { hop_interval: '30s', ...out };
+  }
   if (c.type !== 'vless' || c.transport?.type !== 'xhttp' || !node.shareUrl || node.localOverride) return c;
   const transport = { ...c.transport };
   if (!transport.host && c.tls?.server_name) transport.host = c.tls.server_name;
@@ -1799,6 +1886,7 @@ function runtimeOutbound(node) {
 module.exports = {
   runtimeOutbound,
   parseShareLink,
+  normalizeShareText,
   parseSubscriptionBody,
   normalizeNode,
   // exported helpers (also useful for tests / engine code)

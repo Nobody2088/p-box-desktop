@@ -78,6 +78,19 @@ test('networksetup disabled endpoints and unchanged service names match after re
  current.host='proxy.invalid'
  a.notEqual(await fingerprint(e,true),await fingerprint(e,false))
 })
+test('native proxy resume matches restored empty endpoints and rejects replacement services',async()=>{
+ const {fingerprint}=require('./update-service.cjs')
+ const key={service:'Wi-Fi',kind:'webproxy',serviceId:'original'}
+ const before={on:false,host:'',port:0,auth:false},applied={on:true,host:'127.0.0.1',port:7890,auth:false}
+ let id=key.serviceId
+ const os={entries:()=>[{service:key.service,kind:key.kind}],read:()=>before,
+  snapshot:async keys=>{keys[0].serviceId=id;return [before]}}
+ const engine={_lease:{load:()=>[{key,before,applied}],os}}
+ const baseline=await fingerprint(engine,true)
+ a.equal(baseline,await fingerprint(engine,false))
+ id='replacement'
+ a.notEqual(baseline,await fingerprint(engine,false))
+})
 test('non-standard full install paths fail before download',()=>{
  a.throws(()=>require('./whole-update.cjs').location({isPackaged:false}),/installer/)
 })

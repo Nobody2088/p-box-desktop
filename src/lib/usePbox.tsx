@@ -122,7 +122,7 @@ interface PboxContextValue {
   followEgress: () => Promise<void>
   selectNode: (name: string, confirmed?:boolean) => Promise<void>
   testNode: (name: string, onFailure?: (reason?: NodeItem['delayFailure']) => void) => Promise<number | null>
-  testAll: () => Promise<void>
+  testAll: (visibleIds?: ReadonlySet<string>) => Promise<void>
   toggleSystemProxy: () => Promise<void>
   toggleTun: () => Promise<void>
   toggleFavorite: (name: string) => void
@@ -342,8 +342,16 @@ export function PboxProvider({ children }: { children: ReactNode }) {
       if (rt) setRuntimeState(rt)
       setRuntimeVersion((v) => v + 1)
       await refreshAllInner()
-      notifySource('success', { title: '本机引擎已重启', message: '认证与代理状态已重新同步' })
-      addActivity('info', '本机引擎已重启')
+      const after = await api.proxyStatus().catch(() => null)
+      if (after?.running) {
+        notifySource('success', { title: '本机引擎已重启', message: '认证与代理状态已重新同步' })
+        addActivity('info', '本机引擎已重启')
+      } else {
+        // restartCore() only restarts a core that was already running. Do not
+        // claim a proxy restart when the user was disconnected.
+        notifySource('info', { title: '本机引擎已重载', message: '代理核心当前未运行；连接后会重新启动核心' })
+        addActivity('info', '本机引擎已重载（代理核心未运行）')
+      }
     } catch (err) {
       await syncStatus()
       notifySource('error', { title: '重启引擎失败', message: errText(err) })
@@ -687,10 +695,17 @@ export function PboxProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!testKind) return
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') cancelTests()
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      // Escape during a node test belongs to the test: cancel it without
+      // letting the global route shortcut also jump back to the overview.
+      // A modal dialog owns Escape while it is open.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      cancelTests()
     }
-    window.addEventListener('keydown', escape)
-    return () => window.removeEventListener('keydown', escape)
+    window.addEventListener('keydown', escape, true)
+    return () => window.removeEventListener('keydown', escape, true)
   }, [cancelTests, testKind])
 
   const probeRows = useCallback(async (rows: NodeItem[], test: NodeTest, url: string) => {
@@ -723,14 +738,14 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     }
   }, [nodes, probeRows, beginTests, finishTests, refreshNodes])
 
-  const testAll = useCallback(async () => {
+  const testAll = useCallback(async (visibleIds?: ReadonlySet<string>) => {
     const test = beginTests('delay')
     if (!test) return
     const { signal } = test.controller
     const url = prefsRef.current.delayTestUrl
     setTestingAll(true)
     try {
-      const targets = nodes.filter(n => n.enabled !== false)
+      const targets = nodes.filter(n => n.enabled !== false && (!visibleIds || visibleIds.has(n.id)))
       if (!targets.length) {
         notifySource('info', { title: '还没有可测速的节点', message: '先在「节点」中添加分享链接或订阅，并启用至少一个节点' })
         return

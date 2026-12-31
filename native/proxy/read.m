@@ -18,6 +18,7 @@ static NSDictionary *snapshot(void) {
   if(!protocol){continue;}
   NSDictionary *values=(__bridge NSDictionary *)SCNetworkProtocolGetConfiguration(protocol);
   NSMutableDictionary *row=[NSMutableDictionary dictionary];
+  row[@"serviceId"]=(__bridge NSString *)SCNetworkServiceGetServiceID(service);
   for(NSString *kind in @[@"HTTP",@"HTTPS"]){
     id host=values[[kind stringByAppendingString:@"Proxy"]]?:@"";
     id port=values[[kind stringByAppendingString:@"Port"]]?:@0;

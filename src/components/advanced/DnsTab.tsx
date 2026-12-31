@@ -377,7 +377,8 @@ function validateForm(form: DnsForm, t: TFunction): FormErrors {
 
 export function DnsTab() {
   const { t } = useI18n('advanced')
-  const { notify, refresh, tunOn } = usePbox()
+  const { notify, refresh, tunOn, status } = usePbox()
+  const ruleMode = (status?.mode || 'rule') === 'rule'
 
   const [loaded, setLoaded] = useState<DnsConfig | null>(null)
   const [draft, setDraft] = useState<DnsForm | null>(null)
@@ -659,7 +660,7 @@ export function DnsTab() {
           <Icon name="info" size={14} />
           <span>
             <strong>{t('作用范围：')}</strong>
-            {t('P-BOX 魔改 sing-box 的 DNS 用于核心自身的域名解析，以及 TUN 或本机 DNS 监听收到的查询。仅配置系统 HTTP 代理时，普通应用仍由操作系统解析域名；要让它们走这里的 DNS，请开启 TUN，或把应用的 DNS 指向下方的本机 DNS 监听地址。')}
+            {t('P-BOX 魔改 sing-box 的 DNS 用于核心自身的域名解析，以及 TUN 或本机 DNS 监听收到的查询。仅配置系统 HTTP 代理时，无法强制接管不遵守代理的应用或浏览器自带 DoH 的 DNS 查询；要让所有应用都走本机 DNS，请开启 TUN，或把应用的 DNS 指向下方的本机 DNS 监听地址。')}
           </span>
         </div>
         {!draft.enabled && (
@@ -673,7 +674,7 @@ export function DnsTab() {
         <Section
           icon="globe"
           title={t('代理 DNS（经代理查询）')}
-          description={t('查询会经当前代理节点发出，适合解析被代理的境外域名，避免本地 DNS 污染。')}
+          description={t('查询会经当前代理节点发出；全局模式统一使用此组 DNS，规则模式用于未命中直连规则的域名，避免本地 DNS 污染。直连模式不使用。')}
         >
           <div className="pb-adv-protocol-row">
             <span className="pb-adv-mini-label">{t('传输协议')}</span>
@@ -775,7 +776,7 @@ export function DnsTab() {
         <Section
           icon="server"
           title={t('直连 DNS（不经代理）')}
-          description={t('用于国内域名、私有域名和核心自身的直连解析；查询不经过代理节点，通常选择低延迟的本地公共 DNS。')}
+          description={t('查询不经过代理节点，通常选择低延迟的本地公共 DNS；直连模式统一使用此组 DNS，规则模式用于国内、私有域名和核心自身解析，全局模式仅用于核心引导解析。')}
         >
           <div className="pb-adv-protocol-row">
             <span className="pb-adv-mini-label">{t('传输协议')}</span>
@@ -867,7 +868,7 @@ export function DnsTab() {
           <div className="pb-adv-note">
             <Icon name="info" size={14} />
             <span>
-              {t('推荐阿里 DNS → 腾讯 DNSPod，使用 DoH 443。国内、私有域名与节点地址优先直连解析。')}
+              {t('推荐阿里 DNS → 腾讯 DNSPod，使用 DoH 443。供直连模式与规则模式使用；节点地址始终直连解析。')}
             </span>
           </div>
         </Section>
@@ -894,7 +895,7 @@ export function DnsTab() {
             <div className="pb-adv-row-text">
               <strong>{t('默认解析上游')}</strong>
               <small>
-                {t('未命中规则的域名默认交给哪组 DNS。一般保持「代理 DNS」，让被代理域名经代理链路解析；需要强制本机解析时再改为「直连 DNS」。')}
+                {t('仅规则模式生效：未命中规则的域名默认交给哪组 DNS。全局模式固定走代理 DNS，直连模式固定走直连 DNS。')}
               </small>
             </div>
             <Segmented
@@ -905,16 +906,8 @@ export function DnsTab() {
               value={draft.final}
               onChange={(value) => update({ final: value })}
               ariaLabel={t('默认 DNS 上游')}
-              disabled={locked}
+              disabled={locked || !ruleMode}
             />
-          </div>
-          <div className="pb-adv-row">
-            <div className="pb-adv-row-text">
-              <strong>{t('直连模式仍使用代理 DNS')}</strong>
-              <small>{t('默认直连模式仅查直连上游。明确开启后，未匹配的查询仍由代理 DNS 处理，需要可用节点。')}</small>
-            </div>
-            <SwitchControl label={t('直连模式仍使用代理 DNS')} checked={draft.final==='proxy'&&draft.proxyInDirect}
-              disabled={locked||draft.final!=='proxy'} onChange={()=>update({proxyInDirect:!draft.proxyInDirect})}/>
           </div>
           <div className="pb-adv-row">
             <div className="pb-adv-row-text">
@@ -933,7 +926,7 @@ export function DnsTab() {
           <div className="pb-adv-note">
             <Icon name="info" size={14} />
             <span>
-              {t('无论此项如何设置，国内与私有域名都会优先走直连 DNS；关闭 IPv6 查询后，AAAA 记录会被忽略，但代理节点本身的 IPv6 连接不受影响。')}
+              {t('规则模式下国内与私有域名优先走直连 DNS；全局模式统一走代理 DNS，不再命中直连规则；直连模式固定使用直连 DNS。关闭 IPv6 查询后，AAAA 记录会被忽略，但代理节点本身的 IPv6 连接不受影响。')}
             </span>
           </div>
         </Section>
@@ -999,7 +992,7 @@ export function DnsTab() {
           <div className="pb-adv-note">
             <Icon name="info" size={14} />
             <span>
-              {t('FakeIP 仅在使用 TUN 或 DNS 监听时生效，且会改变 A / AAAA 的返回结果。默认关闭；不建议与依赖真实 IP 的场景同时使用，FakeIP 开启时国内与私有域名仍优先返回真实解析。')}
+              {t('FakeIP 仅在使用 TUN 或 DNS 监听时生效，且会改变 A / AAAA 的返回结果。默认关闭；不建议与依赖真实 IP 的场景同时使用。规则模式下国内与私有域名仍优先返回真实解析；全局模式不启用这些直连例外；直连模式始终使用直连 DNS，不启用 FakeIP。')}
             </span>
           </div>
         </Section>
@@ -1100,27 +1093,22 @@ export function DnsTab() {
 
           <div className="pb-adv-row">
             <div className="pb-adv-row-text">
-              <strong>{t('TUN 劫持 DNS 查询到本配置')}</strong>
+              <strong>{t('DNS 劫持（TUN 始终自动）')}</strong>
               <small>
-                {t('开启后，核心会劫持发往 53 端口的 DNS 查询并按上方 DNS 配置解析，避免 DNS 泄漏。开启 TUN 时核心始终会将进入虚拟网卡的 DNS 查询交给本机 DNS 模块（无论本开关是否关闭）；本开关主要控制非 TUN 场景下的 DNS 劫持规则。')}
+                {t('开启后，核心会劫持发往 53 端口的 DNS 查询并按上方 DNS 配置解析，避免 DNS 泄漏。核心还会阻断 DoT/DoQ（853 端口）和常见 DoH 服务，防止应用通过加密 DNS 绕过本机解析。开启 TUN 时核心始终会将进入虚拟网卡的 DNS 查询交给本机 DNS 模块（无论本开关是否关闭）；本开关主要控制非 TUN 场景下的 53 端口劫持规则。')}
               </small>
             </div>
             <SwitchControl
               checked={draft.enableDNSHijack}
               onChange={() => update({ enableDNSHijack: !draft.enableDNSHijack })}
-              label={t('TUN 劫持 DNS 查询到本配置')}
+              label={t('DNS 劫持（TUN 始终自动）')}
               disabled={locked}
             />
           </div>
-          {!draft.enableDNSHijack && tunOn && (
-            <AdvBanner tone="warn" className="pb-adv-inline-banner">
-              {t('检测到 TUN 模式已开启。关闭 DNS 劫持可能导致 TUN 下的 DNS 查询未按本配置解析，建议开启 DNS 劫持并保存。')}
-            </AdvBanner>
-          )}
           <div className="pb-adv-note">
             <Icon name="info" size={14} />
             <span>
-              {t('DNS 监听与劫持都只在「启用自定义 DNS 配置」开启时生效。若关闭总开关，TUN 模式下核心会回退到内置的简化 DNS 配置，不再使用上方各项。')}
+              {t('DNS 监听只在「启用自定义 DNS 配置」开启时生效。若关闭总开关，TUN 仍会自动劫持 DNS，但会回退到内置的简化 DNS 配置，不再使用上方各项。')}
             </span>
           </div>
         </Section>

@@ -69,6 +69,10 @@ body.b .pb-tools-page { color-scheme: dark; }
   background: var(--muted);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--muted) 13%, transparent);
 }
+.pb-tools-head-status.is-direct .pb-tools-head-status-dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 15%, transparent);
+}
 .pb-tools-head-status-main {
   display: flex;
   flex-direction: column;

@@ -36,7 +36,13 @@ export function resolveLatency(input: LatencyInput): number | null {
 }
 
 export function delayFailureText(reason?: NodeItem['delayFailure']) {
-  const labels = {reality: 'REALITY 验证失败', tls: 'TLS 握手失败', timeout: '连接超时', connection: '连接失败', config: '测速配置无效', core: '测速核心启动失败'}
+  const labels = {dns: 'DNS 无可用地址', ipv6: 'IPv6 无可用路由', reality: 'REALITY 验证失败', tls: 'TLS 握手失败', timeout: '连接超时', connection: '连接失败', config: '测速配置无效', core: '测速核心启动失败'}
+  return translate('nodes', reason && labels[reason] || '测速失败')
+}
+
+/** Compact labels for the narrow tray quick panel; the full reason stays in the tooltip. */
+export function delayFailureShortText(reason?: NodeItem['delayFailure']) {
+  const labels = {dns: 'DNS 不可用', ipv6: '无 IPv6 路由', reality: 'REALITY 失败', tls: 'TLS 失败', timeout: '连接超时', connection: '连接失败', config: '配置无效', core: '核心启动失败'}
   return translate('nodes', reason && labels[reason] || '测速失败')
 }
 

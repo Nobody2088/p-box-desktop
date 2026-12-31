@@ -4,6 +4,28 @@
  * Source keys are the Chinese UI strings; keep them in sync with NodesPage.tsx.
  */
 const dict: Record<string, string> = {
+  '订阅已关闭，重新开启后按此计划更新。': 'This schedule resumes when you enable the subscription.',
+  '订阅已开启': 'Subscription enabled',
+  '订阅已关闭': 'Subscription disabled',
+  '原前置已变化，请重新设置 Mieru 前置后再使用': 'The previous proxy has changed. Set up the Mieru front proxy again before use.',
+  '刷新节点列表失败': 'Failed to reload the node list',
+  '订阅开启失败，已保持关闭': 'Could not enable the subscription. It remains off.',
+  '测试当前列表中已启用节点的延迟': 'Test latency for enabled nodes in this list',
+  '列表延迟': 'Test latency',
+  '节点来源': 'Node source',
+  '全部': 'All',
+  '本组暂无节点': 'No nodes in this group',
+  '开启后将重新拉取此订阅的节点。': 'Enable this subscription to fetch its nodes again.',
+  '查看 {name} 的节点': 'View nodes in {name}',
+  '已暂停更新': 'Updates paused',
+  '启用订阅 {name}': 'Enable subscription {name}',
+  '订阅已关闭，请先开启': 'Enable this subscription first',
+  '关闭订阅「{name}」？': 'Disable “{name}”?',
+  '关闭并清理': 'Disable and clear',
+  '将删除本组全部 {n} 个节点，清除手动编辑、收藏、测速记录和组内 Mieru 前置。': 'All {n} nodes in this group will be removed, including manual edits, favorites, test history and the Mieru front proxy.',
+  '保留订阅名称、地址和更新间隔，暂停自动更新。重新开启时会重新拉取节点。': 'The name, URL and interval will be kept. Updates will pause. Re-enabling downloads the nodes again.',
+  '开启时仅恢复完全匹配的 Mieru 前置，匹配失败须重新设置。': 'Only an exact match can restore the Mieru front proxy. Otherwise, set it up again.',
+  '断开时若已选中本组，将改选其他可用节点。连接中关闭其他组可能短时重载核心。': 'While disconnected, a selection in this group will switch to another available node. Disabling another group while connected may briefly reload the core.',
   '全部延迟': 'Test all latencies',
   '混合测速': 'Mixed test',
   '同时测试最多 10 个节点的延迟和下载速度': 'Test latency and download speed for up to 10 nodes at a time',
@@ -52,12 +74,20 @@ const dict: Record<string, string> = {
   '支持协议': 'Supported protocols',
 
   '已识别来自 {host} 的 sing-box 订阅，点击「拉取并添加」后才会联网。': 'Sing-box subscription from {host}. No request will be sent until you select Fetch & add.',
+  'DNS 无可用地址': 'No DNS address available',
+  'IPv6 无可用路由': 'No IPv6 route',
   'REALITY 验证失败': 'REALITY verification failed',
   'TLS 握手失败': 'TLS handshake failed',
   '连接超时': 'Timed out',
   '连接失败': 'Connection failed',
   '测速配置无效': 'Invalid test configuration',
   '测速核心启动失败': 'Test core failed to start',
+  'DNS 不可用': 'DNS unavailable',
+  '无 IPv6 路由': 'No IPv6 route',
+  'REALITY 失败': 'REALITY failed',
+  'TLS 失败': 'TLS failed',
+  '配置无效': 'Invalid config',
+  '核心启动失败': 'Test core failed',
   // add subscription
   '新订阅': 'New subscription',
   '订阅已保存，但拉取失败': 'Subscription saved, but fetching failed',
@@ -182,7 +212,7 @@ const dict: Record<string, string> = {
   '确定要删除选中的 {n} 个节点吗？': 'Delete the selected {n} node?|Delete the selected {n} nodes?',
   '将删除的节点': 'Nodes to delete',
   '另有 {n} 个节点未显示': '{n} more node not shown|{n} more nodes not shown',
-  '其中 {n} 个节点来自订阅，删除后刷新对应订阅时可能重新导入；如需彻底移除整个订阅组，请使用分组上的「删除本组」并同时删除订阅。': '{n} of these nodes comes from a subscription and may be re-imported when it refreshes. To remove an entire subscription group permanently, use “Delete group” on the group and also delete its subscription.|{n} of these nodes come from subscriptions and may be re-imported when they refresh. To remove an entire subscription group permanently, use “Delete group” on the group and also delete its subscription.',
+  '其中 {n} 个节点来自订阅，删除后刷新对应订阅时可能重新导入；如需彻底移除整个订阅组，请使用分组上的「删除本组节点」并同时删除订阅。': '{n} of these nodes comes from a subscription and may be re-imported when it refreshes. To remove an entire subscription group permanently, use “Delete this group’s nodes” on the group and also delete its subscription.|{n} of these nodes come from subscriptions and may be re-imported when they refresh. To remove an entire subscription group permanently, use “Delete this group’s nodes” on the group and also delete its subscription.',
 
   // delete group
   '删除分组「{name}」': 'Delete group “{name}”',
@@ -318,6 +348,15 @@ const dict: Record<string, string> = {
   '节点列表': 'Node list',
   '订阅管理': 'Subscriptions',
   '自动更新': 'Automatic updates',
+  '仅 Mieru 前置': 'Mieru upstream',
+  '本订阅的 VLESS 前置节点': 'VLESS upstream in this subscription',
+  '关闭前置': 'Off',
+  '前置已失效': 'Upstream unavailable',
+  '确认更改': 'Confirm change',
+  'Mieru 前置设置已保存': 'Mieru upstream saved',
+  '更改只影响此订阅的 Mieru 连接、延迟和下载测速。使用中的连接可能因重载而短暂中断。': 'This changes only Mieru connections, latency tests and downloads in this subscription. Reloading may briefly interrupt active connections.',
+  '前置已失效，请重新选择或关闭。Mieru 不会自动改为直连。': 'Choose another upstream or turn it off. Mieru will not fall back to a direct connection.',
+  '本订阅没有已启用的 VLESS 节点。': 'No enabled VLESS nodes in this subscription.',
   '自动更新已关闭': 'Auto-update off',
   '订阅更新计划已保存': 'Subscription schedule saved',
   '设置自动更新': 'Schedule updates',
@@ -357,8 +396,6 @@ const dict: Record<string, string> = {
   '停止测速': 'Stop test',
   '已选节点批量操作': 'Bulk actions for selected nodes',
   '已选 {n} 个节点': '{n} node selected|{n} nodes selected',
-  '可批量删除所选节点，或继续勾选其他节点': 'Delete the selected nodes together, or keep selecting more.',
-  '取消选择': 'Clear selection',
   '删除所选': 'Delete selected',
 
   // empty states / table head / groups
@@ -373,7 +410,6 @@ const dict: Record<string, string> = {
   '当前筛选条件下没有节点，清空筛选查看全部节点。': 'No nodes match the current filters. Clear the filters to see all nodes.',
   '查看全部节点': 'View all nodes',
   '清空筛选': 'Clear filters',
-  '选择全部节点': 'Select all nodes',
   '取消选择全部可见节点': 'Deselect all visible nodes',
   '选择全部可见节点': 'Select all visible nodes',
   '下载': 'Download',
@@ -388,6 +424,10 @@ const dict: Record<string, string> = {
   '删除本组节点': 'Delete this group’s nodes',
   '删除本组': 'Delete group',
   '{name} 节点列表': '{name} node list',
+  '折叠分组 {name}': 'Collapse group {name}',
+  '展开分组 {name}': 'Expand group {name}',
+  '收起分组': 'Collapse group',
+  '展开分组': 'Expand group',
 
   // subscriptions panel
   '订阅由本机直接拉取并保存；刷新会重新获取远程节点，并同步更新节点列表。': 'Subscriptions are fetched and stored locally. Refreshing re-fetches remote nodes and updates the node list.',
@@ -403,6 +443,38 @@ const dict: Record<string, string> = {
   '重新拉取订阅并同步节点': 'Re-fetch the subscription and sync its nodes',
   '删除订阅 {name}': 'Delete subscription {name}',
   '尚未同步': 'Not synced yet',
+
+  // Unsaved selection scope, tested-node labels and source-group navigation
+  '删除 {n} 个节点并移除订阅': 'Delete {n} node and remove subscription|Delete {n} nodes and remove subscription',
+  '所选节点均未启用': 'None of the selected nodes are enabled',
+  '请启用所选节点后再测速': 'Enable the selected nodes before testing',
+  '所选节点均已停用，启用后可测速': 'All selected nodes are disabled. Enable them to test.',
+  '正在测试所选节点…': 'Testing selected nodes…',
+  '依次测试所选 {n} 个已启用节点，未勾选的节点不参与测速':
+    'Test the {n} selected enabled node in sequence. Unchecked nodes are excluded.|Test the {n} selected enabled nodes in sequence. Unchecked nodes are excluded.',
+  '所选节点均已停用，启用后可下载测速': 'All selected nodes are disabled. Enable them to run download tests.',
+  '依次下载测速所选 {n} 个已启用节点，离开节点页将停止测速':
+    'Run the download test on the {n} selected enabled node in sequence. Leaving the Nodes page stops the test.|Run the download test on the {n} selected enabled nodes in sequence. Leaving the Nodes page stops the test.',
+  '同时测试所选 {n} 个已启用节点（最多 10 个并发）的延迟和下载速度':
+    'Test latency and download speed for the {n} selected enabled node (up to 10 concurrently) in a mixed test.|Test latency and download speed for the {n} selected enabled nodes (up to 10 concurrently) in a mixed test.',
+  '测速所选 ({n})': 'Test selected ({n})',
+  '下载所选 ({n})': 'Download selected ({n})',
+  '混合所选 ({n})': 'Mixed selected ({n})',
+  '向左滚动分组': 'Scroll groups left',
+  '向右滚动分组': 'Scroll groups right',
+  '已选节点': 'Selected',
+  '已选为下次连接使用的节点': 'Selected for the next connection',
+
+  // node list hover details & copy feedback
+  '复制节点名称': 'Copy node name',
+  '复制服务器地址': 'Copy server address',
+  '已复制节点名称': 'Node name copied',
+  '已复制服务器地址': 'Server address copied',
+  '已复制节点 URL': 'Node URL copied',
+  '无法导出节点 URL': 'Cannot export node URL',
+  '无法写入剪贴板，请检查权限': 'Could not write to the clipboard. Check clipboard permissions.',
+  '链接包含凭据，请妥善保管': 'This URL contains credentials. Keep it private.',
+  '节点标签': 'Node label',
 }
 
 export default dict

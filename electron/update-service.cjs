@@ -3,11 +3,18 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const U=require('./updates.cjs')
 async function fingerprint(e,lease){
  if(!e._lease)return null
- const rows=lease?await e._lease.load():await Promise.all((await e._lease.os.entries()).map(async key=>({key,before:await e._lease.os.read(key)})))
+ let rows
+ if(lease)rows=await e._lease.load()
+ else {
+  const os=e._lease.os,keys=await os.entries()
+  const values=await os.snapshot?.(keys) // Include the same service IDs as the journal.
+  rows=await Promise.all(keys.map(async(key,i)=>({key,before:values?values[i]:await os.read(key)})))
+ }
  if(!rows.length)return null
  return crypto.createHash('sha256').update(JSON.stringify(rows.map(({key,before,applied})=>{
   // networksetup can disable but cannot erase an empty server field.
-  const normalized=lease&&before?.on===false&&!before.host&&applied?.on?{...applied,on:false}:before
+  const normalized=lease&&!key.serviceId&&before?.on===false&&!before.host&&applied?.on?{...applied,on:false}:before
+  if(key.serviceId && typeof before?.on==='boolean')return [key,before.on,before.host,before.port,before.auth]
   return [key,normalized]
  }))).digest('hex')
 }
@@ -47,7 +54,7 @@ async function switchCore(e,u,apply){
   throw error
  }finally{e._transition=undefined}
 }
-function service({app,state,dialog,previous,api=U}){
+function service({app,state,dialog,previous,api=U,requestExit=()=>app.quit()}){
  const root=app.getPath('userData'),dir=path.join(root,'updates-v1')
  const u=api.create(root,{app:app.getVersion(),core:previous.base?.core||'1.14.10+r1'})
  u.adopt(previous)
@@ -101,7 +108,7 @@ function service({app,state,dialog,previous,api=U}){
      if(action==='full')await require('./whole-update.cjs').launch(app,item,nonce,safe)
      else app.relaunch({args:[...(app.isPackaged?[]:[app.getAppPath()]),'--pb-resume='+nonce]})
      done=true
-     app.quit()
+     requestExit()
     }catch(err){
      fs.rmSync(resume,{force:true})
      u.write('app',old)

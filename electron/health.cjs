@@ -3,8 +3,7 @@ const crypto=require('node:crypto')
 const fs=require('node:fs/promises')
 const path=require('node:path')
 const {networkKey}=require('./origin.cjs')
-const defaults={smart:false,cloud:false,cfIds:[],network:'off',cooldown:300}
-const safeNode=(e,id)=>e.state.nodes.find(n=>n.id===id&&n.enabled!==false)
+const defaults={smart:false,network:'off',cooldown:300}
 const eventReasons=['连接超时','连接被重置','连接被拒绝','DNS 查询失败','TLS 握手或证书错误','网络不可达','核心异常退出']
 function reason(line){
  const v=String(line)
@@ -42,12 +41,16 @@ class Health{
   this.watch()
  }
  clean(p){
-  if(!p||typeof p.smart!=='boolean'||typeof p.cloud!=='boolean'||!['off','observe','test','restart'].includes(p.network)||
-   !Number.isInteger(p.cooldown)||p.cooldown<60||p.cooldown>86400||!Array.isArray(p.cfIds)||p.cfIds.length>20||
-   p.cfIds.some(id=>typeof id!=='string'))throw Error('请检查故障策略和 60 至 86400 秒的冷却时间')
-  const cfIds=Array.from(new Set(p.cfIds))
-  if(p.cloud&&(cfIds.length<2||cfIds.some(id=>!safeNode(this.e,id))))throw Error('请明确选择 2 至 20 个已启用的 Cloudflare 节点')
-  return {smart:p.smart,cloud:p.cloud,cfIds,network:p.network,cooldown:p.cooldown}
+  // Legacy services.json may include the removed cloud/cfIds fields and may
+  // predate a field added later. Keep only the supported recovery policy;
+  // unknown fields are ignored rather than rejecting the whole file.
+  if(!p||typeof p!=='object'||Array.isArray(p))throw Error('请检查故障策略和 60 至 86400 秒的冷却时间')
+  const smart=p.smart===undefined?defaults.smart:p.smart
+  const network=p.network===undefined?defaults.network:p.network
+  const cooldown=p.cooldown===undefined?defaults.cooldown:p.cooldown
+  if(typeof smart!=='boolean'||!['off','observe','test','restart'].includes(network)||
+   !Number.isInteger(cooldown)||cooldown<60||cooldown>86400)throw Error('请检查故障策略和 60 至 86400 秒的冷却时间')
+  return {smart,network,cooldown}
  }
  async save(p){
   const next=this.clean(p)
@@ -127,37 +130,12 @@ class Health{
    const res=await e._coreRequest('GET','/proxies/'+encodeURIComponent(route)+'/delay?url='+encodeURIComponent(e.settings.testUrl)+'&timeout=5000',{timeout:7000})
    if(res.status===200&&Number(res.data?.delay)>0)ms=Math.round(res.data.delay)
   }catch{}
+  if(!e.state.nodes.some(n=>n.id===node.id))return 0
   this.sample(node.id,ms,'HTTP')
   return ms
  }
  defer(f){
   this.tasks=(this.tasks||Promise.resolve()).then(f).catch(()=>this.event('恢复操作未完成，原策略保留或请检查核心状态'))
- }
- async prefer(nodes,payload){
-  const e=this.e
-  if(!this.cfg.cloud||!nodes.some(n=>this.cfg.cfIds.includes(n.id)))return false
-  const p=e.state.egress
-  if(!p?.enabled||!p.follow||p.frontEnabled||p.strategy!=='failover'||payload.group_tag!=='proxy-main'){
-   this.event('CF 优选未执行，保留手选、前置或独立分组');return false
-  }
-  if(!this.cool('cloud'))return true
-  const candidates=this.cfg.cfIds.map(id=>safeNode(e,id)).filter(n=>n&&!nodes.some(b=>b.id===n.id))
-  const values=[]
-  for(const n of candidates){
-   if(!this.cfg.cloud||!e.running||e._shuttingDown||p!==e.state.egress||!p.follow)return true
-   const ms=await this.probe(n.name)
-   if(ms)values.push({id:n.id,ms})
-  }
-  const best=values.sort((a,b)=>a.ms-b.ms)[0]
-  if(!best){this.event('CF 候选均未通过代理探测');return false}
-  if(best.id===p.primary){this.event('CF 已使用通过探测的首选节点');return true}
-  await e._mutateState(()=>{
-   if(!this.cfg.cloud||!this.cfg.cfIds.includes(best.id)||!e.running||e._shuttingDown||p!==e.state.egress||!p.follow||p.frontEnabled)throw Error('策略已变更')
-   p.backups=Array.from(new Set([p.primary,...p.backups])).filter(id=>id!==best.id)
-   p.primary=best.id;e.state.egressRevision++
-  })
-  this.revision++;this.event('CF 优选完成，已按实测延迟重排主备')
-  return true
  }
  onEvent(payload){
   if(!this.e.running||this.e._shuttingDown)return
@@ -170,10 +148,9 @@ class Health{
   const nodes=this.e.state.nodes.filter(n=>names.has(n.name))
   if(!nodes.length)return
   this.event(event==='node_switch'?'节点故障切换':'主备组确认全部不可用')
-  if(!this.cfg.smart&&!this.cfg.cloud)return
+  if(!this.cfg.smart)return
   this.defer(async()=>{
    if(!this.e.running||this.e._shuttingDown)return
-   if(await this.prefer(nodes,payload))return
    for(const sid of new Set(nodes.map(n=>n.subscriptionId).filter(Boolean))){
     if(!this.cfg.smart||!this.e.running||this.e._shuttingDown)return
     if(!this.cool('sub:'+sid))continue

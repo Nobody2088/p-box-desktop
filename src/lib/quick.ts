@@ -2,9 +2,9 @@ import {useEffect,useRef,useState} from 'react'
 import {setLanguage} from '../i18n'
 import {usePbox} from './usePbox'
 import type {RegionCode} from './regions'
-import type {RouteId} from './types'
+import type {NodeItem, RouteId} from './types'
 
-export type PanelNode={id:string;name:string;displayName?:string;detail?:string;code:RegionCode;pending:boolean;favorite:boolean;delay?:number}
+export type PanelNode={id:string;name:string;displayName?:string;detail?:string;code:RegionCode;pending:boolean;favorite:boolean;delay?:number;delayFailure?:NodeItem['delayFailure']}
 type Sample={up:number;down:number}
 export interface Snapshot {
   transition?:import('./types').ProxyStatus['transition']
@@ -88,7 +88,8 @@ export function useQuickBridge(go:(route:RouteId)=>void){
    toast:b.toast?{id:b.toast.id,title:b.toast.title,kind:b.toast.kind}:undefined,
    nodes:b.nodes.filter(n=>n.enabled!==false).map(n=>({
     id:n.id,name:n.name,displayName:n.displayName,detail:b.nodeLabels[n.id]?.detail,code:b.nodeLabels[n.id]?.code||'UNKNOWN',
-    favorite:favorites.has(n.name),pending:b.testing.has(n.name),delay:b.delays[n.name]??(n.delay>0?n.delay:undefined)
+    favorite:favorites.has(n.name),pending:b.testing.has(n.name),delay:b.delays[n.name]??(n.delay>0?n.delay:undefined),
+    ...(n.delayFailure?{delayFailure:n.delayFailure}:{}),
    }))
   })
  },[box,visible])

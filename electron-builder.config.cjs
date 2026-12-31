@@ -145,7 +145,23 @@ const skipWinExeEdit = process.env.PBOX_WIN_SKIP_EXE_EDIT === '1';
 
 const FILTER = ['**/*', '!**/.DS_Store', '!**/Thumbs.db', '!**/._*'];
 
+// Public resource downloads remain pinned until the next signed release.
+// Local builds can instead prove the exact staged binary against a signed ZIP.
+let pboxCoreVersion = '1.14.10+r2';
+if (process.env.PBOX_CORE_MANIFEST) {
+  const updates = require('./electron/updates.cjs');
+  const file = path.resolve(process.env.PBOX_CORE_MANIFEST);
+  const manifest = updates.verify('core', JSON.parse(fs.readFileSync(file, 'utf8')), target);
+  const zip = fs.readFileSync(path.join(path.dirname(file), manifest.file));
+  const payload = updates.unpack('core', manifest, zip, target);
+  if (!payload.equals(fs.readFileSync(coreFile))) fatal('本机核心文件与签名清单不符');
+  const version = updates.id(manifest);
+  if (updates.newer(pboxCoreVersion, version)) fatal('核心版本早于发行版');
+  pboxCoreVersion = version;
+}
+
 const config = {
+  extraMetadata: { pboxCoreVersion },
   appId: 'com.pbox.desktop',
   productName: 'P-BOX',
   copyright: `Copyright © ${new Date().getFullYear()} P-BOX`,

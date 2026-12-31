@@ -63,8 +63,11 @@ if (process.platform === 'win32') {
 const state = {
   isDev: IS_DEV,
   isQuitting: false,
+  startupPending: true,
   mainWindow: null,
   trayHandle: null,
+  trayPending: true,
+  backgrounded: false,
   engine: null,
   engineReady: false,
   engineInitPromise: null,
@@ -81,8 +84,11 @@ const state = {
   language: 'zh',
 };
 
-let shutdownStarted = false;
-let shutdownDone = false;
+let trialTimeout;
+const lifecycle = require('./app-lifecycle.cjs').createLifecycle({
+  app, state, platform: process.platform, shutdown,
+  onError: err => logError(`lifecycle error: ${errText(err)}`),
+});
 
 function errText(err) {
   if (!err) return 'unknown error';
@@ -338,6 +344,7 @@ function baseWebPreferences(extra = {}) {
 }
 
 function createMainWindow() {
+  if (state.mainWindow && !state.mainWindow.isDestroyed()) return state.mainWindow;
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   const width = Math.min(1080, Math.max(1, area.width - 40));
   const height = Math.min(700, Math.max(1, area.height - 40));
@@ -380,14 +387,14 @@ function createMainWindow() {
   wc.on('will-attach-webview', (event) => event.preventDefault());
 
   win.once('ready-to-show', () => {
-    if (!win.isDestroyed()) win.show();
+    if (!win.isDestroyed() && !state.backgrounded && !state.isQuitting) win.show();
   });
 
   win.on('close', (event) => {
     if (!state.isQuitting) {
       event.preventDefault();
       try {
-        win.hide();
+        if (!lifecycle.background()) win.hide();
       } catch {
         /* ignore */
       }
@@ -447,6 +454,10 @@ function createMainWindow() {
 
 function showMainWindow() {
   if (state.isQuitting) return;
+  lifecycle.foreground();
+  // activate / second-instance can arrive while onReady is restoring data.
+  // Remember the foreground intent, but let startup own the first renderer.
+  if (state.startupPending) return;
   try {
     if (process.platform === 'darwin' && typeof app.show === 'function') app.show();
   } catch {
@@ -466,7 +477,7 @@ function showMainWindow() {
 function closeMainWindowToTray() {
   const win = state.mainWindow;
   if (!win || win.isDestroyed()) {
-    requestQuit();
+    app.quit();
     return;
   }
   try {
@@ -654,6 +665,9 @@ function createTrayHandle() {
       onShow: () => showMainWindow(),
       onQuick: () => quick.toggle(),
       onRestartEngine: () => {
+        // Nothing to reload while the proxy core is stopped. The tray item is
+        // disabled in that state; keep this guard for stale menus / races.
+        if (!state.engine?.running) return;
         // Route through the same renderer lock as the settings button.
         showMainWindow();
         const wc = state.mainWindow?.webContents;
@@ -661,7 +675,7 @@ function createTrayHandle() {
           wc.send('quick:command', { action: 'restart', id: 0 });
         }
       },
-      onQuit: () => requestQuit(),
+      onQuit: lifecycle.requestExit,
       onLog: (msg) => logWarn(msg),
       language: state.language,
     });
@@ -689,7 +703,7 @@ function buildAppMenu() {
         { role: 'hideOthers', label: T('hideOthers') },
         { role: 'unhide', label: T('unhide') },
         { type: 'separator' },
-        { label: T('quit'), accelerator: 'Command+Q', click: () => requestQuit() },
+        { label: T(lifecycle.canBackground() ? 'background' : 'quit'), accelerator: 'Command+Q', click: () => app.quit() },
       ],
     },
     {
@@ -756,12 +770,9 @@ function buildAppMenu() {
   }
 }
 
-function requestQuit() {
-  state.isQuitting = true;
-  app.quit();
-}
-
 async function shutdown() {
+  clearTimeout(trialTimeout);
+  globalThis.pboxUpdates?.dispose();
   quick?.destroy()
   logInfo('shutdown: stopping local core + servers');
   const engine = state.engine;
@@ -831,7 +842,7 @@ function registerIpc() {
     if (!e.senderFrame || e.senderFrame!==e.sender.mainFrame || !isSameOrigin(e.senderFrame.url,state.rendererOrigin) || !globalThis.pboxUpdates) throw Error('当前环境无法执行更新');
     return globalThis.pboxUpdates.ipc(kind,action,payload);
   });
-  const backup = require('./backup.cjs').controller({app,state,dialog});
+  const backup = require('./backup.cjs').controller({app,state,dialog,requestExit:lifecycle.requestExit});
   handle('pbox:backup', (e,action,payload) => {
     if (!e.senderFrame || e.senderFrame!==e.sender.mainFrame || !isSameOrigin(e.senderFrame.url,state.rendererOrigin)) throw Error('未授权');
     return backup(action,payload);
@@ -893,7 +904,7 @@ function registerIpc() {
   });
 
   handle('pbox:quit', async () => {
-    setTimeout(() => requestQuit(), 60);
+    setTimeout(() => app.quit(), 60);
     return { ok: true };
   });
 
@@ -981,6 +992,8 @@ async function onReady() {
     const restore = await require('./backup.cjs').activate(app.getPath('userData'));
     createEngine();
     createTrayHandle();
+    lifecycle.trayReady();
+    if (process.platform === 'darwin' && !lifecycle.canBackground()) buildAppMenu();
     // Start the local engine/control API before creating the window so the
     // renderer's first bootstrap call resolves immediately. Failures are
     // reported through BootGate (bootstrap) instead of crashing the app.
@@ -992,18 +1005,24 @@ async function onReady() {
       state.resumed = await globalThis.pboxUpdates?.restore();
       if (restore) { await restore.commit(); state.restoredPrefs = restore.ui; }
     } catch (error) {
-      if (globalThis.pboxUpdates?.trials.length) { app.relaunch(); app.quit(); return; }
-      if (process.argv.some(arg=>arg.startsWith('--pb-resume=')) && globalThis.pboxUpdates?.pendingFull?.()) { app.quit(); return; }
+      if (globalThis.pboxUpdates?.trials.length) { app.relaunch(); lifecycle.requestExit(); return; }
+      if (process.argv.some(arg=>arg.startsWith('--pb-resume=')) && globalThis.pboxUpdates?.pendingFull?.()) { lifecycle.requestExit(); return; }
       if (restore) {
         await state.engine.shutdown().catch(()=>{});
         await restore.rollback();
         throw new Error('备份无法启动，已撤销恢复。请重新打开应用。');
       }
     }
+    state.startupPending = false;
+    if (state.isQuitting) return;
     createMainWindow();
     logInfo('P-BOX desktop ready (standalone)');
   } catch (err) {
     state.lastError = errText(err);
+    if (state.trayPending) {
+      lifecycle.trayReady();
+      if (process.platform === 'darwin') buildAppMenu();
+    }
     logError(`fatal startup error: ${state.lastError}`);
     try {
       dialog.showErrorBox(tr(state.language, 'startupErrorTitle'), `${err && err.message ? err.message : err}\n\n${tr(state.language, 'startupLogLabel')}: ${state.paths ? state.paths.mainLog : ''}`);
@@ -1011,7 +1030,8 @@ async function onReady() {
       /* ignore */
     }
     try {
-      if (!state.mainWindow) createMainWindow();
+      state.startupPending = false;
+      if (!state.isQuitting) createMainWindow();
     } catch {
       /* ignore */
     }
@@ -1019,13 +1039,12 @@ async function onReady() {
 }
 
 if (globalThis.pboxUpdates) {
-  globalThis.pboxUpdates = require('./update-service.cjs').service({app,state,dialog,previous:globalThis.pboxUpdates})
+  globalThis.pboxUpdates = require('./update-service.cjs').service({app,state,dialog,previous:globalThis.pboxUpdates,requestExit:lifecycle.requestExit})
   if(globalThis.pboxUpdates.trials.length){
-    const timeout=setTimeout(()=>{
-      if(!state.isQuitting && globalThis.pboxUpdates.trials.length){ app.relaunch(); app.quit() }
+    trialTimeout=setTimeout(()=>{
+      if(!state.isQuitting && globalThis.pboxUpdates.trials.length){ app.relaunch(); lifecycle.requestExit() }
     },60000)
-    timeout.unref()
-    app.once('before-quit',()=>clearTimeout(timeout))
+    trialTimeout.unref()
   }
 }
 const gotSingleInstanceLock = !!globalThis.pboxUpdates || app.requestSingleInstanceLock();
@@ -1039,32 +1058,17 @@ if (!gotSingleInstanceLock) {
     showMainWindow();
   });
   app.on('window-all-closed', () => {
-    if (state.isQuitting) {
-      app.quit();
-      return;
-    }
-    if (!state.trayHandle && process.platform !== 'darwin') requestQuit();
+    if (!state.isQuitting && !state.trayHandle && process.platform !== 'darwin') app.quit();
   });
-  app.on('before-quit', (event) => {
-    state.isQuitting = true;
-    globalThis.pboxUpdates?.dispose();
-    if (shutdownDone || shutdownStarted) return;
-    event.preventDefault();
-    shutdownStarted = true;
-    void (async () => {
-      try {
-        await shutdown();
-      } catch (err) {
-        logError(`shutdown error: ${errText(err)}`);
-      } finally {
-        shutdownDone = true;
-        app.quit();
-      }
-    })();
-  });
+  app.on('before-quit', lifecycle.beforeQuit);
   app
     .whenReady()
-    .then(onReady)
+    .then(() => {
+      // NSWorkspaceWillPowerOffNotification precedes the normal quit event.
+      // Do not cancel the system notification or rely on a second Dock Quit.
+      if (process.platform === 'darwin') require('electron').powerMonitor.once('shutdown', lifecycle.requestExit);
+      return onReady();
+    })
     .catch((err) => {
       logError(`whenReady failed: ${errText(err)}`);
       try {

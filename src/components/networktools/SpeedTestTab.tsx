@@ -1189,13 +1189,20 @@ function HistoryItem({
 
 /* ───────────────────────────── main tab ───────────────────────────── */
 
-export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: boolean }) {
+export function SpeedTestTab({
+  isConnected,
+  directMode = false,
+}: {
+  meta?: ToolsMeta
+  isConnected: boolean
+  directMode?: boolean
+}) {
   const { t } = useI18n('tools-speedtest')
   /* options + setup */
   const [options, setOptions] = useState<ToolsSpeedTestOptions | null>(null)
   const [optionsLoading, setOptionsLoading] = useState(true)
   const [optionsError, setOptionsError] = useState<string | null>(null)
-  const [mode, setMode] = useState<ToolsSpeedTestMode>(() => (isConnected ? 'proxy' : 'direct'))
+  const [mode, setMode] = useState<ToolsSpeedTestMode>(() => (isConnected && !directMode ? 'proxy' : 'direct'))
   const [source, setSource] = useState<ToolsSpeedTestSourceId | null>(null)
   const [threads, setThreads] = useState(0)
   const [duration, setDuration] = useState(0)
@@ -1320,11 +1327,15 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
 
   // Follow connection changes until the user touches mode / starts a test.
   useEffect(() => {
-    if (modeTouchedRef.current) return
     const state = runStateRef.current
     if (state === 'starting' || state === 'running') return
+    if (directMode) {
+      setMode('direct')
+      return
+    }
+    if (modeTouchedRef.current) return
     setMode(isConnected ? 'proxy' : 'direct')
-  }, [isConnected])
+  }, [directMode, isConnected])
 
   // Direct mode can never use Fast.com — auto-fall back to Cloudflare.
   useEffect(() => {
@@ -1666,6 +1677,7 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
 
   const chooseMode = (next: ToolsSpeedTestMode) => {
     if (runStateRef.current === 'starting' || runStateRef.current === 'running' || stopping) return
+    if (directMode && next === 'proxy') return
     modeTouchedRef.current = true
     setMode(next)
     setError(null)
@@ -1948,11 +1960,13 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
   const actionHint =
     runState === 'running' || runState === 'starting'
       ? '测速进行中，请保持网络连接；可随时停止。'
-      : mode === 'proxy'
-        ? isConnected
-          ? '经当前 P-BOX 节点测速，流量会消耗节点配额。'
-          : '代理尚未连接：开始测速时将由引擎返回错误。'
-        : '绕过代理节点，直接使用本机网络测速。'
+      : directMode
+        ? '核心运行在直连模式：绕过当前节点，直接使用本机网络测速。'
+        : mode === 'proxy'
+          ? isConnected
+            ? '经当前 P-BOX 节点测速，流量会消耗节点配额。'
+            : '代理尚未连接：开始测速时将由引擎返回错误。'
+          : '绕过代理节点，直接使用本机网络测速。'
 
   return (
     <div className="pb-tools-tab pb-tools-tab-speedtest pb-tools-speedtest" data-status={runState}>
@@ -1991,8 +2005,8 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                 <i aria-hidden="true" />
                 {phaseBadgeText}
               </span>
-              <Badge tone={isConnected ? 'good' : 'warn'} dot>
-                {isConnected ? t('已连接节点') : t('未连接节点')}
+              <Badge tone={directMode ? 'warn' : isConnected ? 'good' : 'warn'} dot>
+                {directMode ? t('直连模式') : isConnected ? t('已连接节点') : t('未连接节点')}
               </Badge>
             </div>
           </div>
@@ -2350,8 +2364,9 @@ export function SpeedTestTab({ isConnected }: { meta?: ToolsMeta; isConnected: b
                     type="button"
                     className={cn('pb-tools-mode-btn', mode === 'proxy' && 'is-active')}
                     aria-pressed={mode === 'proxy'}
-                    disabled={busy || optionsLoading}
+                    disabled={busy || optionsLoading || directMode}
                     onClick={() => chooseMode('proxy')}
+                    title={directMode ? t('核心运行在直连模式；请先切换到规则或全局代理模式，再经当前节点测速。') : undefined}
                   >
                     <Icon name="route" size={15} />
                     <span>{t('当前代理')}</span>

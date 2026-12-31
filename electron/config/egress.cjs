@@ -40,6 +40,9 @@ function normalize(raw={}){
 function validate(state,groups=getRouteGroups(state)){
  const p=normalize(state.egress)
  const nodes=state.nodes||[]
+ const {resolve,frontFor}=require('./mieru-front.cjs')
+ const fronts=resolve(state)
+ for (const n of nodes) frontFor(fronts,n)
  const requireNode=id=>{
   const n=nodes.find(n=>n.id===id&&n.enabled!==false)
   check(n,'主备或前置引用的节点已停用或不存在，请先调整策略')
@@ -53,12 +56,14 @@ function validate(state,groups=getRouteGroups(state)){
     return 'proxy-main'
    }
    const n=requireNode(id)
+   check(!frontFor(fronts,n),'Mieru 节点已有前置链，不能重复配置')
    check(!n.config?.detour,'前置节点已有 detour，不能叠加')
    return n.name
   })
   for(const n of targets){
    check(!names.includes(n.name),'出口与前置节点重复，可能构成回环')
    if(ids.includes('@main'))check(![p.primary,...(p.enabled?p.backups:[]),...(p.frontEnabled?p.fronts:[])].includes(n.id),'分组出口与主备链路重复')
+   if(ids.length)check(!frontFor(fronts,n),'Mieru 节点已有前置链，不能重复配置')
    if(ids.length)check(!n.config?.detour,'出口已有 detour，不能覆盖现有链路')
   }
   return names

@@ -1,4 +1,16 @@
 export default {
+  '按订阅查看节点与暂停订阅': 'View a group or pause a subscription',
+  '点击节点列表上方的分组或订阅管理中的名称，查看该组节点。切换分组会清空筛选和勾选。未勾选节点时，列表测速测试筛选后已启用的节点；勾选节点后，列表延迟、下载测速与混合测速只测试所选节点。':
+    'Click a source above the node list or a subscription name in Subscriptions. Changing groups clears filters and selections. Without selected nodes, list tests cover visible enabled nodes. With selected nodes, latency, download and mixed tests cover only the selected nodes.',
+  '关闭订阅会清除本组节点、手动编辑、收藏、测速记录和 Mieru 前置，保留名称、地址和更新间隔。只想暂停自动刷新时，请关闭自动更新。': 'Turning a subscription off removes its nodes, edits, favorites, test history and Mieru front proxy. Its name, URL and interval are kept. To pause scheduled updates only, turn off auto updates.',
+  '重新开启时会重新拉取节点。仅完全匹配时恢复原前置，否则请先重新设置 Mieru 前置或明确选择关闭前置。': 'Re-enabling fetches the nodes again. Only an exact match restores the previous front proxy. Otherwise set it up again or explicitly turn it off.',
+  'macOS 上如何隐藏、恢复和退出？': 'How do I hide, restore and quit P-BOX on macOS?',
+  '关闭主窗口、按 ⌘Q 或在程序坞选择「退出」时，P-BOX 会隐藏窗口并在后台继续运行代理与定时更新；隐藏后程序坞图标会收起。':
+    'Closing the main window, pressing ⌘Q, or choosing Quit in the Dock hides P-BOX and keeps the proxy and scheduled updates running in the background. The Dock icon is hidden while P-BOX runs in the background.',
+  '点击屏幕顶部菜单栏的 P-BOX 图标可打开快捷面板，再点「打开主窗口」；右键点击该图标可选择「显示 P-BOX」，应用菜单中也有「显示主窗口」（⌘⇧H）。':
+    'Click the P-BOX icon in the menu bar at the top of the screen to open the quick panel, then choose Open main window. Right-click that icon and choose Show P-BOX, or use Show Main Window (⌘⇧H) in the app menu.',
+  '要停止代理并真正退出，请右键点击菜单栏的 P-BOX 图标，选择「退出 P-BOX」。':
+    'To stop the proxy and quit completely, right-click the P-BOX icon in the menu bar and choose Quit P-BOX.',
   '外观和活动连接': 'Appearance and active connections',
   '在「设置」中切换三套皮肤或调整动态效果。皮肤只影响外观，不会切换节点或代理模式。':
     'Choose one of three skins or adjust motion in Settings. Changing a skin leaves your node and proxy mode unchanged.',
@@ -102,16 +114,16 @@ export default {
     'Links can contain passwords or keys. Paste only into a trusted app. Clear your clipboard and its history afterward, and check cross-device clipboard sync.',
   '延迟测的是什么？':
     'What does latency measure?',
-  '点击单个节点的延迟测试，或用「全部延迟」批量测试。RealPing 经节点访问测试网址两次，取较短的有效耗时，单位为毫秒。':
-    'Test one node or use Test all latencies. RealPing makes two requests through the node to the test URL and reports the shorter valid time in milliseconds.',
+  '点击单个节点的延迟测试，或用「列表延迟」批量测试。RealPing 经节点访问测试网址两次，取较短的有效耗时，单位为毫秒。':
+    'Test one node or use Test latency. RealPing makes two requests through the node to the test URL and reports the shorter valid time in milliseconds.',
   '在「设置 → 本机端口与测速」修改延迟测试地址。如果只有该地址无法访问，可换一个可信且响应较小的网址复测。':
     'Change the test URL in Settings → Local ports & speed test. If only that address is unreachable, retry with a trusted URL that returns a small response.',
   '逐个下载还是混合测速？':
     'Sequential or mixed tests?',
-  '「全部下载测速」逐个测试，延迟检查通过后再下载。「混合测速」最多同时测试 10 个节点，带宽会被共享。比较单个节点时建议逐个测试。':
-    'Download test all checks nodes one at a time and downloads only after a successful latency check. Mixed test shares bandwidth across up to 10 nodes. Use sequential tests to compare individual nodes.',
-  '下载会消耗流量。显示的是采样峰值，受测试源和本机网络影响。用「停止测速」或 Esc 取消当前任务及排队项。':
-    'Downloads use data. The sampled peak depends on the test server and local network. Stop testing or press Esc to cancel active and queued tests.',
+  '「下载测速」逐个测试所选节点；未勾选任何节点时，测试当前列表中已启用的节点，延迟检查通过后再下载。「混合测速」最多同时测试 10 个节点（有勾选时仅测试所选节点），带宽会被共享。比较单个节点时建议逐个测试。':
+    'Download test checks selected nodes one at a time; with no selection it tests enabled nodes in the current list, downloading only after a successful latency check. Mixed test shares bandwidth across up to 10 nodes (selected nodes only when you have a selection). Use sequential tests to compare individual nodes.',
+  '下载会消耗流量。显示的是采样峰值，受测试源和本机网络影响。用「停止测速」或 Esc 会取消当前任务及排队项，但不会离开节点页。':
+    'Downloads use data. The sampled peak depends on the test server and local network. Stop testing or press Esc to cancel active and queued tests without leaving the Nodes page.',
   '为什么刷新后还有上次的结果？':
     'Why do previous results remain?',
   '节点的延迟和下载结果保存在本机，重启或刷新订阅后仍可显示。它们反映上次测试时的网络状况，需要当前结果时请重新测速。':

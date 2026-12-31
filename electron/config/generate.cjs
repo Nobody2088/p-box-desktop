@@ -27,7 +27,8 @@
  *   settings.logLevel - 'debug' | 'info' | 'warn' | 'error' (default 'info')
  *   settings.tunStack - 'gvisor' | 'system' | 'mixed' (default 'gvisor')
  *
- * Ordering (rule mode): base rules (sniff, [DNS hijack], private-IP direct) -> custom
+ * Ordering (rule mode): base rules (sniff, [DNS hijack], private-IP direct,
+ * encrypted-DNS block) -> custom
  * rules -> enabled groups in array order -> fallback (final = proxy).  Custom rules come
  * before presets so a user-defined rule can override a preset.
  */
@@ -64,6 +65,33 @@ const RESERVED_NODE_NAMES = new Set([
   'reject-drop',
   'pass',
   'compatible',
+]);
+
+// Encrypted DNS cannot be rewritten like plain UDP/TCP 53. Reject the standard
+// DoT/DoQ port and well-known DoH endpoints after sniffing so applications fall
+// back to the core's DNS module instead of leaking queries around the proxy.
+const ENCRYPTED_DNS_DOMAINS = Object.freeze([
+  'dns.google',
+  'dns.google.com',
+  'cloudflare-dns.com',
+  'mozilla.cloudflare-dns.com',
+  'dns.quad9.net',
+  'doh.opendns.com',
+  'doh.pub',
+  'dns.alidns.com',
+  'dns.adguard-dns.com',
+  'dns.nextdns.io',
+  'doh.mullvad.net',
+  'dns.mullvad.net',
+  'dns.controld.com',
+  'doh.cleanbrowsing.org',
+  'doh.dns.sb',
+  'doh.tiar.app',
+  'doh.360.cn',
+  'dns.umbrella.com',
+  'doh.verisign.com',
+  'doh.comodo.com',
+  'doh.steadfastdns.co.uk',
 ]);
 
 const CUSTOM_RULE_TYPES = new Set(['domain', 'domain_suffix', 'domain_keyword', 'domain_regex', 'process_name', 'process_path', 'ip_cidr']);
@@ -466,7 +494,7 @@ function orderedDnsFallback(dns){
   if(index){dns.rules=expanded;dns.same_family_fallback=false}
 }
 
-function buildSingboxCustomDns(dns, collector) {
+function buildSingboxCustomDns(dns, collector, mode = 'rule') {
   const config = normalizeDnsConfig(dns);
   const specs = dnsServerSpecs(config);
   const servers = specs.map((spec) => singboxDnsServer(spec));
@@ -492,15 +520,21 @@ function buildSingboxCustomDns(dns, collector) {
     if (!isIpAddress(spec.server)) servers[index].domain_resolver = bootstrapTag;
   });
 
-  const cnTag = collector.ensure('geosite-cn.srs', { optional: true });
-  if (cnTag) rules.push({ rule_set: cnTag, server: 'dns-direct' });
-  // The bundled ruleset directory has no geosite-private.srs; only use one if
-  // a future bundle provides it (never fail boot because it is absent).
-  const privateTag = collector.ensure('geosite-private.srs', { optional: true });
-  if (privateTag) rules.push({ rule_set: privateTag, server: 'dns-direct' });
-  rules.push({ domain_suffix: [...DNS_PRIVATE_DOMAIN_SUFFIXES], server: 'dns-direct' });
+  // Proxy modes decide the DNS path:
+  // - rule: split DNS (domestic/private direct, otherwise configured final);
+  // - global: every query goes to proxy DNS (domestic/private exceptions off);
+  // - direct: every query goes to direct DNS (proxy DNS servers are removed).
+  if (mode === 'rule') {
+    const cnTag = collector.ensure('geosite-cn.srs', { optional: true });
+    if (cnTag) rules.push({ rule_set: cnTag, server: 'dns-direct' });
+    // The bundled ruleset directory has no geosite-private.srs; only use one if
+    // a future bundle provides it (never fail boot because it is absent).
+    const privateTag = collector.ensure('geosite-private.srs', { optional: true });
+    if (privateTag) rules.push({ rule_set: privateTag, server: 'dns-direct' });
+    rules.push({ domain_suffix: [...DNS_PRIVATE_DOMAIN_SUFFIXES], server: 'dns-direct' });
+  }
 
-  if (config.enableFakeIP) {
+  if (config.enableFakeIP && mode !== 'direct') {
     servers.push({
       type: 'fakeip',
       tag: 'dns-fakeip',
@@ -511,10 +545,14 @@ function buildSingboxCustomDns(dns, collector) {
     rules.push({ query_type: ['A', 'AAAA'], server: 'dns-fakeip' });
   }
 
+  let final = config.final === 'direct' ? 'dns-direct' : 'dns-proxy';
+  if (mode === 'global') final = 'dns-proxy';
+  else if (mode === 'direct') final = 'dns-direct';
+
   return {
     servers,
     rules,
-    final: config.final === 'direct' ? 'dns-direct' : 'dns-proxy',
+    final,
     strategy: config.enableIPv6 ? 'prefer_ipv4' : 'ipv4_only',
     disable_cache: config.disableCache,
     cache_capacity: config.cacheCapacity,
@@ -551,12 +589,14 @@ function buildSingboxConfig(args) {
   const ctx = { tagByName, tagById };
 
   // --- outbounds -----------------------------------------------------------
-  const outbounds = normalized.map(({ tag, node }) => ({
-    ...runtimeOutbound(node),
-    tag,
-  }));
-  const directOnly=mode==='direct'&&!(dns.enabled&&dns.proxyInDirect&&dns.final==='proxy');
-  if(!nodeTags.length&&dns.enabled&&dns.proxyInDirect&&dns.final==='proxy')throw Error('代理 DNS 例外需要可用的代理节点');
+  const mieruFront = require('./mieru-front.cjs');
+  const fronts = mieruFront.resolve({...resolved.state,nodes:resolved.nodes});
+  const outbounds = normalized.map(({ tag, node }) => {
+    const front = mieruFront.frontFor(fronts,node);
+    if (front && !tagById.has(front.id)) throw Error('Mieru 前置节点失效，请先调整订阅前置');
+    return {...runtimeOutbound(node),tag,...(front ? {detour:tagById.get(front.id)} : {})};
+  });
+  const directOnly = mode === 'direct';
   const policy = egress.build({ ...resolved.state, nodes: resolved.nodes }, resolved.groups, outbounds,directOnly);
   const main = egress.active(policy.p);
   const manual = resolved.settings.selectedNode;
@@ -691,17 +731,24 @@ function buildSingboxConfig(args) {
   let defaultDomainResolver = null;
   // TUN still intercepts port 53 when custom DNS is disabled.
   if (dns.enabled || tun) {
-    dnsBlock = buildSingboxCustomDns(dns.enabled ? dns : {}, collector);
+    dnsBlock = buildSingboxCustomDns(dns.enabled ? dns : {}, collector, mode);
     if(directOnly){
       dnsBlock.final='dns-direct';
       dnsBlock.servers=dnsBlock.servers.filter(s=>s.detour!=='proxy');
     }
     orderedDnsFallback(dnsBlock);
     defaultDomainResolver = 'dns-direct';
+  } else if (outbounds.some(o => o.tls?.ech?.enabled && !o.tls.ech.config?.length)) {
+    dnsBlock = { servers: [{ type: 'local', tag: 'ech-local' }] };
+    defaultDomainResolver = 'ech-local';
   }
 
   if (mode !== 'direct') {
     rules.push({ ip_is_private: true, outbound: 'direct' });
+    // Keep this after DNS hijacking/private traffic and before custom rules:
+    // encrypted DNS must not bypass the configured resolver via user overrides.
+    rules.push({ port: 853, action: 'reject' });
+    rules.push({ domain: [...ENCRYPTED_DNS_DOMAINS], action: 'reject' });
   }
 
   if (mode === 'rule') {

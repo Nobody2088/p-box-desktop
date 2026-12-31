@@ -6,7 +6,7 @@ const { setTimeout: sleep } = require('node:timers/promises')
 const { SocksProxyAgent, CookieJar } = fs.existsSync(require('node:path').join(__dirname, 'probe-socks.generated.cjs'))
   ? require('./probe-socks.generated.cjs') : { ...require('socks-proxy-agent'), ...require('tough-cookie') }
 
-const { runtimeOutbound } = require('./config/nodes.cjs')
+const { testOutbounds } = require('./config/mieru-front.cjs')
 const PING_URL = 'https://www.google.com/generate_204'
 const DOWNLOAD_URL = 'https://cachefly.cachefly.net/50mb.test'
 
@@ -55,10 +55,14 @@ async function get(agent, url, signal, jar, headers = {}) {
 // Keep only a small public category keyed by this temporary outbound.
 // Never retain or return a log line, URL, peer address or credentials.
 const failureLabels = Object.freeze({
+  dns: 'DNS 无可用地址', ipv6: 'IPv6 无可用路由',
   reality: 'REALITY 验证失败', tls: 'TLS 握手失败', timeout: '连接超时',
   connection: '连接失败', config: '测速配置无效', core: '测速核心启动失败',
 })
 function classifyFailure(message) {
+  if (/lookup[^\n]*(?:empty (?:result|response)|no such host|no address|name or service not known)|ENOTFOUND|ENODATA/i.test(message)) return 'dns'
+  if (/(?:no route to host|network is unreachable|network unreachable)/i.test(message) &&
+      /\[[0-9a-f:]*:[0-9a-f:]+\]:\d+/i.test(message)) return 'ipv6'
   if (/reality verification failed/i.test(message)) return 'reality'
   if (/timeout|timed out|deadline exceeded/i.test(message)) return 'timeout'
   if (/tls:|handshake|x509|certificate|ERR_TLS|ERR_SSL/i.test(message)) return 'tls'
@@ -75,7 +79,7 @@ function probeLog(stream, failures, count) {
       if (!match || Number(match[1]) >= count) continue
       const index = Number(match[1])
       const reason = classifyFailure(line)
-      if (reason && (!failures[index] || reason === 'reality' || (reason === 'tls' && failures[index] !== 'reality'))) failures[index] = reason
+      if (reason && (!failures[index] || (failures[index] === 'connection' && ['dns','ipv6'].includes(reason)) || reason === 'reality' || (reason === 'tls' && failures[index] !== 'reality'))) failures[index] = reason
     }
   })
 }
@@ -229,14 +233,18 @@ async function download(port, url, timeout, cancel, progress) {
 }
 
 function config(nodes, ports, controller, secret) {
+  const outbounds = testOutbounds(nodes)
+  const ech = outbounds.some(o => o.tls?.ech?.enabled && !o.tls.ech.config?.length)
   // Do not inherit the live selector, TUN, DNS listener, custom rules or failover policy.
   return {
     log: { level: 'error' },
     inbounds: ports.map((listen_port, i) => ({
       type: 'mixed', tag: 'in-' + i, listen: '127.0.0.1', listen_port,
     })),
-    outbounds: nodes.map((node, i) => ({ ...runtimeOutbound(node), tag: 'out-' + i })),
+    outbounds,
+    ...(ech ? {dns: {servers:[{type:'local',tag:'ech-local'}]}} : {}),
     route: {
+      ...(ech ? {default_domain_resolver:'ech-local'} : {}),
       auto_detect_interface: true,
       rules: nodes.map((_, i) => ({ inbound: ['in-' + i], outbound: 'out-' + i })),
     },
@@ -252,4 +260,4 @@ function validMeasurement(m) {
       Number.isSafeInteger(s.durationMs) && s.durationMs > 0)))
 }
 
-module.exports = { failureLabels, probeLog, validMeasurement, realPing, download, bandwidth, config, PING_URL, DOWNLOAD_URL }
+module.exports = { agentFor, failureLabels, probeLog, validMeasurement, realPing, download, bandwidth, config, PING_URL, DOWNLOAD_URL }

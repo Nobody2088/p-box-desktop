@@ -130,7 +130,7 @@ export function NodeEditor({ node, locked, onClose, onSynced }: {
           {raw === null && <label><input type="checkbox" checked={reveal} onChange={e => setReveal(e.target.checked)} />
             {isEn ? 'Show credentials' : '显示凭据'}</label>}
           <button type="button" disabled={pending} className="btn ghost" onClick={switchView}>
-            {raw === null ? isEn ? 'Edit JSON (reveals credentials)' : '编辑 JSON（显示凭据）' : isEn ? 'Basic fields' : '返回常用字段'}
+            {raw === null ? isEn ? 'View JSON (reveals credentials)' : '查看 JSON（显示凭据）' : isEn ? 'Edit JSON (reveals credentials)' : '编辑 JSON（显示凭据）'}
           </button>
         </div>
       </> : !error && <span className="pb-nodes-spinner" />}

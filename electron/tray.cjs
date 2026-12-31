@@ -122,7 +122,7 @@ function createTray(opts) {
       { label: T('trayShow'), click: () => onShow() },
       { type: 'separator' },
       { label: statusText, enabled: false },
-      { label: T('trayRestart'), enabled: !transitioning, click: () => onRestartEngine() },
+      { label: T('trayRestart'), enabled: !transitioning && !!current.running, click: () => onRestartEngine() },
       { type: 'separator' },
       { label: T('trayQuit'), click: () => onQuit() },
     ];
@@ -143,10 +143,15 @@ function createTray(opts) {
 
   function update(next = {}) {
     if (tray.isDestroyed()) return;
+    // quick:phase always includes `transition` (undefined when a transition
+    // finishes), while main's running-only updates omit the key. Treat an
+    // explicit undefined as "cleared" so a finished reconnect does not leave
+    // the reload item stuck in the disabled transitioning state.
+    const hasTransition = Object.prototype.hasOwnProperty.call(next, 'transition');
     current = {
       running: next.running !== undefined ? !!next.running : current.running,
       error: next.error !== undefined ? next.error : current.error,
-      transition: next.transition !== undefined ? (next.transition || '') : current.transition,
+      transition: hasTransition ? (next.transition || '') : current.transition,
       blocked: next.blocked !== undefined ? !!next.blocked : current.blocked,
     };
     transitioning = !!current.transition || !!current.blocked;
@@ -168,6 +173,7 @@ function createTray(opts) {
 
   return {
     tray,
+    canQuit: () => !tray.isDestroyed() && !!contextMenu,
     update,
     setLanguage,
     destroy() {

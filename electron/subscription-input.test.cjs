@@ -148,3 +148,61 @@ test('no retries for HTTP errors or control-only profiles and no local file acce
   }
   assert.equal(parseSubscriptionBody('ss://'+b64('aes-128-gcm:example')+'@test.invalid:443?plugin=v2ray-plugin%3Bcert%3Dprivate').nodes.length,0);
 });
+
+test('auto profile: VLESS explicit no framing, Mieru query binding and capability flag', {skip:!fs.existsSync(bin)},async t=>{
+  const {shareNode} = require('./config/node-share.cjs');
+  const {runtimeOutbound}=require('./config/nodes.cjs');
+  const key = Buffer.alloc(32,7).toString('base64url');
+  const visions = Array.from({length:3},(_,i)=>
+    'vless://'+uuid+'@v'+i+'.invalid:8443?flow=xtls-rprx-vision&fp=chrome&packetEncoding=none&pbk='+key+
+    '&security=reality&sni=test.invalid&type=tcp'+(i?'&sid=0000000000000001':'')+'#V'+i);
+  const mierus = Array.from({length:5},(_,i)=>
+    'mierus://alice:demo%2Bpass@m'+i+'.invalid?port='+(23001+i)+'&protocol=TCP&profile=M'+i);
+  const clash = JSON.stringify({proxies:[
+    ...visions.map((_,i)=>({type:'vless',uuid,server:'v'+i+'.invalid',port:8443,name:'V'+i,network:'tcp',
+      tls:true,servername:'test.invalid','skip-cert-verify':false,'client-fingerprint':'chrome',flow:'xtls-rprx-vision',
+      'reality-opts':{'public-key':key,'short-id':i?'0000000000000001':'','support-x25519mlkem768':true}})),
+    ...mierus.map((_,i)=>({type:'mieru',server:'m'+i+'.invalid',port:23001+i,name:'M'+i,
+      username:'alice',password:'demo+pass',transport:'TCP'})),
+  ]});
+  const text=b64([...visions,...mierus].join('\n'));
+  const {nodes}=await validated(text,bin);
+  const yaml=await validated(clash,bin);
+  assert.equal(nodes.length,8);
+  assert.equal(yaml.nodes.length,8);
+  for (const [i,n] of nodes.entries()) {
+    const c=runtimeOutbound(normalizeNode(n));
+    if (i<3) {
+      assert.equal(c.packet_encoding,'');
+      assert.equal(yaml.nodes[i].config.tls.reality.public_key,key);
+      assert.equal(yaml.nodes[i].config.tls.insecure,false);
+      assert.equal(yaml.nodes[i].config.tls.reality['support-x25519mlkem768'],undefined);
+    } else assert.deepEqual(c,yaml.nodes[i].config);
+    const exported=shareNode({...normalizeNode(n),shareUrl:undefined});
+    assert.ok(exported);
+    assert.deepEqual(normalizeNode(parseShareLink(exported)).config,c);
+  }
+  const e=fixture(t);
+  provider(t,()=>text);
+  const {subscription}=await e.addSubscription({name:'demo',url});
+  await e.selectNode('M0');
+  const id=e._selectedNode().id;
+  const selected=e._selectedNode();
+  selected.config.server_port=selected.serverPort=443;
+  await e._saveState(true);
+  await e._loadState();
+  assert.equal(e._selectedNode().serverPort,23001);
+  await e.refreshSubscription(subscription.id);
+  assert.equal(e._selectedNode().id,id);
+  assert.equal(e.state.nodes.length,8);
+  assert.equal(e.state.nodes[0].config.packet_encoding,'');
+  assert.equal(e._selectedNode().config.server_port,23001);
+  const edited={...selected,localOverride:{},config:{...selected.config,server_port:443},serverPort:443};
+  e._normalizeState({nodes:[edited]});
+  assert.equal(e.state.nodes[0].config.server_port,443);
+});
+
+test('Mieru does not silently choose another port for unsupported or conflicting bindings',()=>{
+  for (const rest of ['?port=0','?port=65536','?port=12-14','?port=80&port=81',':443?port=8443','?protocol=UDP&transport=TCP'])
+    assert.throws(()=>parseShareLink('mierus://a:p@test.invalid'+rest));
+});

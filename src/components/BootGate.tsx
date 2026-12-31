@@ -80,7 +80,7 @@ export function BootGate({ children }: { children: ReactNode }) {
           </button>
           {window.pbox?.quit && (
             <button type="button" className="btn ghost" onClick={() => void window.pbox?.quit()}>
-              {t('退出 P-BOX')}
+              {t(/mac/i.test(navigator.platform) ? '关闭窗口' : '退出 P-BOX')}
             </button>
           )}
         </div>

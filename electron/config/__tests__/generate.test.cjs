@@ -193,19 +193,22 @@ test('buildSingboxConfig: rule mode outbounds, selector, direct', (t) => {
   assert.deepEqual(cfg.outbounds[5], { type: 'direct', tag: 'direct' });
 });
 
-test('buildSingboxConfig: rule order = sniff, private-direct, custom, presets, fallback', (t) => {
+test('buildSingboxConfig: rule order = sniff, private-direct, encrypted-DNS block, custom, presets, fallback', (t) => {
   const cfg = buildSingboxConfig(baseArgs(t));
   const rules = cfg.route.rules;
   assert.deepEqual(rules[0], { action: 'sniff', inbound: ['mixed-in'], timeout: '1s' });
   assert.deepEqual(rules[1], { ip_is_private: true, outbound: 'direct' });
-  assert.deepEqual(rules[2], { domain: ['exact.example.com'], outbound: 'direct' });
-  assert.deepEqual(rules[3], {
+  assert.deepEqual(rules[2], { port: 853, action: 'reject' });
+  assert.equal(rules[3].action, 'reject');
+  assert.ok(rules[3].domain.includes('dns.google') && rules[3].domain.includes('cloudflare-dns.com'));
+  assert.deepEqual(rules[4], { domain: ['exact.example.com'], outbound: 'direct' });
+  assert.deepEqual(rules[5], {
     domain_suffix: ['corp.example.com', 'inner.example.org'],
     outbound: 'Node-B',
   });
-  assert.deepEqual(rules[4], { domain_keyword: ['tracker'], action: 'reject' });
-  assert.deepEqual(rules[5], { ip_cidr: ['10.0.0.0/8', '2001:db8::/32'], outbound: 'proxy' });
-  assert.equal(rules.length, 2 + 4 + 29, 'base 2 + 4 valid custom + 29 preset rule-sets');
+  assert.deepEqual(rules[6], { domain_keyword: ['tracker'], action: 'reject' });
+  assert.deepEqual(rules[7], { ip_cidr: ['10.0.0.0/8', '2001:db8::/32'], outbound: 'proxy' });
+  assert.equal(rules.length, 4 + 4 + 29, 'base 4 + 4 valid custom + 29 preset rule-sets');
   assert.equal(
     rules.some((r) => r.domain && r.domain.includes('disabled.example.com')),
     false,
@@ -224,7 +227,7 @@ test('buildSingboxConfig: rule order = sniff, private-direct, custom, presets, f
   assert.ok(cnIndex > rules.findIndex((r) => r.rule_set === 'geosite-apple'));
   assert.ok(cnIndex > rules.findIndex((r) => r.rule_set === 'geosite-google'));
   // contact ads is first preset rule
-  assert.equal(rules.findIndex((r) => r.rule_set === 'geosite-category-ads-all'), 6);
+  assert.equal(rules.findIndex((r) => r.rule_set === 'geosite-category-ads-all'), 8);
 });
 
 test('buildSingboxConfig: rule_set definitions only cover referenced sets and are local binary', (t) => {
@@ -289,10 +292,14 @@ test('buildSingboxConfig: overrides decide targets, disabled groups emit no rule
 
 test('buildSingboxConfig: global and direct modes ignore groups + custom rules', (t) => {
   const global = buildSingboxConfig(baseArgs(t, { mode: 'global' }));
-  assert.deepEqual(global.route.rules, [
+  assert.deepEqual(global.route.rules.slice(0, 2), [
     { action: 'sniff', inbound: ['mixed-in'], timeout: '1s' },
     { ip_is_private: true, outbound: 'direct' },
   ]);
+  assert.deepEqual(global.route.rules[2], { port: 853, action: 'reject' });
+  assert.equal(global.route.rules[3].action, 'reject');
+  assert.ok(global.route.rules[3].domain.includes('dns.google'));
+  assert.equal(global.route.rules.length, 4);
   assert.equal(global.route.final, 'proxy');
   assert.equal(global.route.rule_set, undefined);
   assert.equal(global.experimental.clash_api.default_mode, 'rule');
@@ -334,8 +341,11 @@ test('buildSingboxConfig: TUN adds inbound, DNS, hijack rules, resolver and DNS 
     { protocol: 'dns', action: 'hijack-dns' },
     { port: 53, action: 'hijack-dns' },
     { ip_is_private: true, outbound: 'direct' },
-    { domain: ['exact.example.com'], outbound: 'direct' },
+    { port: 853, action: 'reject' },
   ]);
+  assert.equal(cfg.route.rules[5].action, 'reject');
+  assert.ok(cfg.route.rules[5].domain.includes('dns.google'));
+  assert.deepEqual(cfg.route.rules[6], { domain: ['exact.example.com'], outbound: 'direct' });
   assert.equal(cfg.route.default_domain_resolver, 'dns-direct');
   assert.ok(cfg.dns);
   assert.deepEqual(cfg.dns.servers.map(s=>s.server),['1.1.1.1','8.8.8.8','223.5.5.5','1.12.12.12']);
@@ -400,6 +410,33 @@ test('buildSingboxConfig: default DNS block, resolver and hijack rules without T
   for (const server of cfg.dns.servers) {
     if (server.tag.startsWith('dns-direct')) assert.equal('detour' in server, false);
   }
+});
+
+test('buildSingboxConfig: DNS path follows the proxy mode (rule split, global proxy, direct direct)', (t) => {
+  const rule = buildSingboxConfig(baseArgs(t, { mode: 'rule', dns: {} }));
+  assert.equal(rule.dns.final, 'dns-proxy');
+  assert.ok(rule.dns.rules.some((r) => r.rule_set === 'geosite-cn'));
+  assert.ok(rule.dns.rules.some((r) => Array.isArray(r.domain_suffix)));
+  assert.ok(rule.dns.servers.some((s) => s.tag === 'dns-proxy' && s.detour === 'proxy'));
+
+  // Global mode ignores final=direct and the domestic/private direct exceptions.
+  const global = buildSingboxConfig(baseArgs(t, { mode: 'global', dns: { final: 'direct' } }));
+  assert.equal(global.dns.final, 'dns-proxy');
+  assert.equal(global.dns.rules.some((r) => r.rule_set === 'geosite-cn'), false);
+  assert.equal(global.dns.rules.some((r) => Array.isArray(r.domain_suffix)), false);
+  assert.ok(global.dns.servers.some((s) => s.tag === 'dns-proxy' && s.detour === 'proxy'));
+  // Direct servers remain for node/bootstrap resolution only.
+  assert.ok(global.dns.servers.some((s) => s.tag === 'dns-direct' && !s.detour));
+
+  // Direct mode ignores proxyInDirect/final and removes every proxy DNS server.
+  const direct = buildSingboxConfig(baseArgs(t, { mode: 'direct', dns: { final: 'proxy', proxyInDirect: true } }));
+  assert.equal(direct.dns.final, 'dns-direct');
+  assert.equal(direct.dns.servers.some((s) => s.detour === 'proxy'), false);
+  assert.ok(direct.dns.servers.some((s) => s.tag === 'dns-direct'));
+
+  const directFake = buildSingboxConfig(baseArgs(t, { mode: 'direct', dns: { enableFakeIP: true } }));
+  assert.equal(directFake.dns.servers.some((s) => s.tag === 'dns-fakeip'), false);
+  assert.equal(directFake.dns.rules.some((r) => r.server === 'dns-fakeip'), false);
 });
 
 test('buildSingboxConfig: DNS protocols, backups, final, IPv6 and hostname bootstrap mapping', (t) => {
@@ -862,6 +899,7 @@ test('real sing-box validates generated rule/global/direct and TUN configs', { s
     groups: getRouteGroups({}),
     customRules,
     settings: { ...DEFAULT_SETTINGS, mixedPort: 17890 },
+    dns: {},
     secret: 'validation-secret',
     controllerPort: 19090,
     rulesetDir: RULESET_DIR,
@@ -1065,3 +1103,22 @@ test('real sing-box validates dedicated HTTP/SOCKS inbound config', { skip: !can
   fs.writeFileSync(file, JSON.stringify(buildSingboxConfig(args), null, 2));
   runSingboxCheck(file);
 });
+
+test('CF Worker dynamic ECH survives URI import, share and DNS-off runtime and probe',t=>{
+  const probe = require('../../node-probe.cjs')
+  const {shareNode}=require('../node-share.cjs')
+  for (const kind of ['vless','trojan']) {
+    const url=kind+'://'+UUID_A+'@192.0.2.5:443?type=ws&security=tls&fp=chrome&sni=demo.example&host=demo.example&path=%2Fws%3Fed%3D2048&ech=1&ech_query_server_name=ech.example#test'
+    const node={...parseShareLink(url),enabled:true,id:'test'}
+    assert.deepEqual(node.config.tls.ech,{enabled:true,query_server_name:'ech.example'})
+    assert.deepEqual(parseShareLink(shareNode(node)).config.tls.ech,node.config.tls.ech)
+    const cfg=buildSingboxConfig(baseArgs(t,{nodes:[node],mode:'global',dns:{enabled:false}}))
+    const p=probe.config([node],[30234],30304,'sample')
+    for(const config of [cfg,p]){
+      assert.ok(config.route.default_domain_resolver)
+      assert.equal(config.outbounds.find(o=>o.type===kind).tls.ech.query_server_name,'ech.example')
+    }
+    assert.throws(()=>parseShareLink(url.replace('ech.example','https://example.invalid')))
+    assert.throws(()=>parseShareLink(url.replace('ech=1','ech=abc')))
+  }
+})

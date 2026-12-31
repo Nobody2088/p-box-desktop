@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { formatBytes } from '../lib/format'
 import { usePbox } from '../lib/usePbox'
-import type { TrafficRecord, TrafficSummary } from '../lib/types'
+import type { TrafficNodeUsageResponse, TrafficRecord, TrafficSummary } from '../lib/types'
 import { Icon } from '../art'
 import { ActionButton, Badge, EmptyBlock, MiniStat, PageHeader, Section } from '../components/Page'
 import { Speed } from '../components/Speed'
@@ -47,6 +47,18 @@ function toBytes(value: unknown): number {
 
 function formatRate(bytesPerSecond: number): string {
   return `${formatBytes(bytesPerSecond)}/s`
+}
+
+function byteShare(part: number, total: number): number {
+  if (!(part > 0) || !(total > 0)) return 0
+  return Math.min(100, (part / total) * 100)
+}
+
+function formatShare(part: number, total: number): string {
+  const pct = byteShare(part, total)
+  if (!pct) return '0%'
+  if (pct >= 100) return '100%'
+  return `${pct.toFixed(pct >= 10 ? 1 : 2)}%`
 }
 
 /** YYYY-MM-DD → padded MM/DD; falls back to the raw date for unexpected shapes. */
@@ -106,13 +118,15 @@ function readSummary(summary: TrafficSummary | null | undefined): { down: number
  * bundled local PBox engine; there are no Web-console / remote-backend links.
  */
 export function TrafficPage({ onOpenLogs }: { onOpenLogs?: () => void }) {
-  const { traffic, status, runtime, isConnected, notify, refresh } = usePbox()
+  const { traffic, status, runtime, isConnected, refresh, nodes, currentNode, nodeLabels, notify } = usePbox()
   const { t } = useI18n('traffic')
 
   const [range, setRange] = useState<Range>('7d')
   const [points, setPoints] = useState<DailyPoint[]>([])
   const [rangeSummary, setRangeSummary] = useState<TrafficSummary | null>(null)
   const [weekSummary, setWeekSummary] = useState<TrafficSummary | null>(null)
+  const [nodeUsage, setNodeUsage] = useState<TrafficNodeUsageResponse | null>(null)
+  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
@@ -137,15 +151,17 @@ export function TrafficPage({ onOpenLogs }: { onOpenLogs?: () => void }) {
       setLoading(true)
       setError(null)
       try {
-        const [hist, rangeSum, weekSum] = await Promise.all([
+        const [hist, rangeSum, weekSum, nodeUsageRes] = await Promise.all([
           api.trafficHistory(nextRange),
           api.trafficSummary(nextRange),
           nextRange === '7d' ? Promise.resolve(null) : api.trafficSummary('7d').catch(() => null),
+          api.trafficNodes(nextRange),
         ])
         if (seq !== loadSeq.current) return
         const nextSummary = rangeSum && typeof rangeSum.summary === 'object' ? rangeSum.summary : null
         setPoints(normalizePoints(hist?.records))
         setRangeSummary(nextSummary)
+        setNodeUsage(nodeUsageRes && Array.isArray(nodeUsageRes.items) ? nodeUsageRes : null)
         if (nextRange === '7d') {
           setWeekSummary(nextSummary)
         } else if (weekSum && typeof weekSum.summary === 'object') {
@@ -156,6 +172,7 @@ export function TrafficPage({ onOpenLogs }: { onOpenLogs?: () => void }) {
         const message = err instanceof Error ? err.message : String(err)
         const text = message || '读取本机流量记录失败'
         setError(text)
+        setNodeUsage(null)
         notify('error', translate('traffic', '流量历史加载失败'), translate('traffic', text))
       } finally {
         if (seq === loadSeq.current) setLoading(false)
@@ -220,6 +237,36 @@ export function TrafficPage({ onOpenLogs }: { onOpenLogs?: () => void }) {
   )
   const hasLiveSamples = liveSamples.some((sample) => sample.up > 0 || sample.down > 0)
 
+  const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
+  const usageItems = nodeUsage && Array.isArray(nodeUsage.items) ? nodeUsage.items : []
+  const usageTotal = nodeUsage ? toBytes(nodeUsage.totalUpload) + toBytes(nodeUsage.totalDownload) : 0
+  let usageNodeTotal = 0
+  let usageDirectTotal = 0
+  let usageUnattributedTotal = 0
+  let usageNodeCount = 0
+  for (const item of usageItems) {
+    const total = toBytes(item.total) || toBytes(item.upload) + toBytes(item.download)
+    if (item.kind === 'node') {
+      usageNodeTotal += total
+      usageNodeCount += 1
+    } else if (item.kind === 'direct') {
+      usageDirectTotal += total
+    } else if (item.kind === 'unattributed') {
+      usageUnattributedTotal += total
+    }
+  }
+  const currentExitId = isConnected ? currentNode?.id ?? null : null
+  const legacyDays = nodeUsage && Array.isArray(nodeUsage.legacyDays) ? nodeUsage.legacyDays : []
+
+  const toggleExpanded = (key: string) => {
+    setExpandedKeys((previous) => {
+      const next = new Set(previous)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
   let historyDescription = t('本机按日流量记录')
   if (loading) {
     historyDescription = t('正在读取本机流量记录…')
@@ -255,7 +302,7 @@ export function TrafficPage({ onOpenLogs }: { onOpenLogs?: () => void }) {
         eyebrow="TRAFFIC"
         icon="activity"
         title={t('流量统计')}
-        description={t('查看本机核心的实时吞吐，以及由本地引擎按日累计的流量历史。数据只保存在这台电脑上。')}
+        description={t('查看本机核心的实时吞吐、按日累计的流量历史，以及按实际出口节点统计的上传、下载和占比。数据只保存在这台电脑上。')}
         actions={
           <>
             <ActionButton
@@ -353,7 +400,10 @@ export function TrafficPage({ onOpenLogs }: { onOpenLogs?: () => void }) {
                   aria-selected={range === item.value}
                   className={range === item.value ? 'is-active' : ''}
                   onClick={() => {
-                    if (range !== item.value) setRange(item.value)
+                    if (range !== item.value) {
+                      setExpandedKeys(new Set())
+                      setRange(item.value)
+                    }
                   }}
                 >
                   {t(item.label)}
@@ -479,6 +529,262 @@ export function TrafficPage({ onOpenLogs }: { onOpenLogs?: () => void }) {
           )}
         </Section>
       </div>
+
+      <Section
+        className="pb-node-usage-card"
+        icon="chart-no-axes-combined"
+        title={t('节点流量明细')}
+        description={t('按实际使用的出口节点汇总所选时间范围的上传与下载；展开可查看每日明细。')}
+      >
+        {loading ? (
+          <div className="pb-node-skeleton" role="status" aria-label={t('正在加载节点流量明细')}>
+            {Array.from({ length: 4 }, (_, index) => (
+              <i key={index} />
+            ))}
+          </div>
+        ) : error ? (
+          <EmptyBlock
+            icon="circle-alert"
+            title={t('节点流量明细加载失败')}
+            description={t(error)}
+            action={
+              <ActionButton icon="refresh-cw" onClick={() => void load(range)}>
+                {t('重试')}
+              </ActionButton>
+            }
+          />
+        ) : !nodeUsage || usageItems.length === 0 ? (
+          <EmptyBlock
+            icon="chart-no-axes-combined"
+            title={t('还没有节点流量明细')}
+            description={t(
+              '从当前版本开始连接并产生流量后，这里会按实际出口节点分别统计上传、下载和合计。旧版本只保存总流量，无法补回节点归属。',
+            )}
+          />
+        ) : (
+          <>
+            {legacyDays.length > 0 && (
+              <div className="pb-node-legacy" role="note">
+                <Icon name="info" size={15} />
+                <div>
+                  <strong>{t('包含旧版汇总记录')}</strong>
+                  <span>
+                    {t('{n} 天包含旧版汇总流量，无法还原到具体节点，已计入“未归属流量”。新产生的流量会按实际出口节点统计。', {
+                      n: legacyDays.length,
+                    })}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div className="pb-node-summary">
+              <div className="pb-node-summary-item">
+                <small>{t('节点流量')}</small>
+                <strong>{formatBytes(usageNodeTotal)}</strong>
+                <span>{t('{n} 个节点', { n: usageNodeCount })}</span>
+              </div>
+              <div className="pb-node-summary-item">
+                <small>{t('直连流量')}</small>
+                <strong>{formatBytes(usageDirectTotal)}</strong>
+                <span>{t('不经代理节点')}</span>
+              </div>
+              <div className="pb-node-summary-item">
+                <small>{t('未归属流量')}</small>
+                <strong>{formatBytes(usageUnattributedTotal)}</strong>
+                <span>{t('旧版总量或采样间隙')}</span>
+              </div>
+              <div className="pb-node-summary-item">
+                <small>{t('已用节点')}</small>
+                <strong>{usageNodeCount}</strong>
+                <span>{t('区间内有流量')}</span>
+              </div>
+            </div>
+
+            <div className="pb-node-table" role="table" aria-label={t('节点流量明细表')}>
+              <div className="pb-node-usage-group" role="rowgroup">
+                <div className="pb-node-usage-row pb-node-usage-row-head" role="row">
+                  <span role="columnheader">{t('出口节点')}</span>
+                  <span role="columnheader">{t('上传')}</span>
+                  <span role="columnheader">{t('下载')}</span>
+                  <span role="columnheader">{t('合计')}</span>
+                  <span role="columnheader">{t('占比')}</span>
+                  <span role="columnheader" aria-hidden="true" />
+                </div>
+              </div>
+              <div className="pb-node-usage-group" role="rowgroup">
+                {usageItems.map((item, index) => {
+                  const node = item.nodeId ? nodeById.get(item.nodeId) : undefined
+                  const displayName =
+                    item.kind === 'direct'
+                      ? t('直连')
+                      : item.kind === 'unattributed'
+                        ? t('未归属流量')
+                        : node
+                          ? nodeLabels[node.id]?.label || node.displayName || node.name || item.name || t('未知节点')
+                          : item.name || t('未知节点')
+                  const isCurrentExit = item.kind === 'node' && !!currentExitId && item.nodeId === currentExitId
+                  const removedNode = item.kind === 'node' && !node
+                  const subtitle =
+                    item.kind === 'direct'
+                      ? t('直连（不经代理节点）')
+                      : item.kind === 'unattributed'
+                        ? t('旧版汇总记录或采样间隙')
+                        : null
+                  const itemUpload = toBytes(item.upload)
+                  const itemDownload = toBytes(item.download)
+                  const itemTotal = toBytes(item.total) || itemUpload + itemDownload
+                  const shareWidth = byteShare(itemTotal, usageTotal)
+                  const expanded = expandedKeys.has(item.key)
+                  const daysId = `pb-node-days-${index}-${item.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`
+                  const itemDays = Array.isArray(item.days)
+                    ? [...item.days].sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? 1 : -1))
+                    : []
+                  const toggleLabel = expanded
+                    ? t('收起 {name} 的按日明细', { name: displayName })
+                    : t('展开 {name} 的按日明细', { name: displayName })
+                  return (
+                    <Fragment key={item.key}>
+                      <div className="pb-node-usage-row" role="row">
+                        <div className="pb-node-usage-name" role="cell">
+                          <div className="pb-node-usage-name-line">
+                            <strong>{displayName}</strong>
+                            {isCurrentExit && (
+                              <Badge tone="good" dot>
+                                {t('当前出口')}
+                              </Badge>
+                            )}
+                            {removedNode && <Badge tone="warn">{t('已移除节点')}</Badge>}
+                          </div>
+                          {subtitle && <small>{subtitle}</small>}
+                        </div>
+                        <div className="pb-node-cell pb-node-num pb-node-up" role="cell">
+                          <span className="pb-node-col-label">{t('上传')}</span>
+                          <strong>{formatBytes(itemUpload)}</strong>
+                        </div>
+                        <div className="pb-node-cell pb-node-num pb-node-down" role="cell">
+                          <span className="pb-node-col-label">{t('下载')}</span>
+                          <strong>{formatBytes(itemDownload)}</strong>
+                        </div>
+                        <div className="pb-node-cell pb-node-num pb-node-total" role="cell">
+                          <span className="pb-node-col-label">{t('合计')}</span>
+                          <strong>{formatBytes(itemTotal)}</strong>
+                        </div>
+                        <div className="pb-node-cell pb-node-share" role="cell">
+                          <span className="pb-node-col-label">{t('占比')}</span>
+                          <div className="pb-node-share-main">
+                            <div className="pb-node-share-track" aria-hidden="true">
+                              <i
+                                className={`is-${item.kind}`}
+                                style={{
+                                  width: `${shareWidth}%`,
+                                  minWidth: shareWidth > 0 ? 2 : 0,
+                                }}
+                              />
+                            </div>
+                            <strong>{formatShare(itemTotal, usageTotal)}</strong>
+                          </div>
+                        </div>
+                        <div className="pb-node-expand-cell" role="cell">
+                          <button
+                            type="button"
+                            className="pb-node-expand"
+                            aria-expanded={expanded}
+                            aria-controls={daysId}
+                            aria-label={toggleLabel}
+                            title={toggleLabel}
+                            onClick={() => toggleExpanded(item.key)}
+                          >
+                            <Icon name="chevron-down" size={16} />
+                          </button>
+                        </div>
+                      </div>
+                      {expanded && (
+                        <div className="pb-node-days" id={daysId} role="row">
+                          <div className="pb-node-days-inner" role="cell">
+                            <div className="pb-node-days-title">
+                              {t('按日明细')} · {displayName}
+                            </div>
+                            <div className="pb-node-day pb-node-day-head" aria-hidden="true">
+                              <span>{t('日期')}</span>
+                              <span>{t('上传')}</span>
+                              <span>{t('下载')}</span>
+                              <span>{t('合计')}</span>
+                            </div>
+                            <div className="pb-node-days-list" role="list">
+                              {itemDays.map((day) => {
+                                const dayUpload = toBytes(day.upload)
+                                const dayDownload = toBytes(day.download)
+                                const dayTotal = toBytes(day.total) || dayUpload + dayDownload
+                                return (
+                                  <div className="pb-node-day" key={day.date} role="listitem">
+                                    <span className="pb-node-day-date">{day.date || '—'}</span>
+                                    <span className="pb-node-day-value">
+                                      <span className="pb-node-day-label">{t('上传')}</span>
+                                      <strong>{formatBytes(dayUpload)}</strong>
+                                    </span>
+                                    <span className="pb-node-day-value">
+                                      <span className="pb-node-day-label">{t('下载')}</span>
+                                      <strong>{formatBytes(dayDownload)}</strong>
+                                    </span>
+                                    <span className="pb-node-day-value">
+                                      <span className="pb-node-day-label">{t('合计')}</span>
+                                      <strong>{formatBytes(dayTotal)}</strong>
+                                    </span>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </Fragment>
+                  )
+                })}
+              </div>
+              <div className="pb-node-usage-group" role="rowgroup">
+                <div className="pb-node-usage-row pb-node-usage-row-total" role="row">
+                  <div className="pb-node-usage-name" role="cell">
+                    <div className="pb-node-usage-name-line">
+                      <strong>{t('合计')}</strong>
+                    </div>
+                  </div>
+                  <div className="pb-node-cell pb-node-num pb-node-up" role="cell">
+                    <span className="pb-node-col-label">{t('上传')}</span>
+                    <strong>{formatBytes(toBytes(nodeUsage.totalUpload))}</strong>
+                  </div>
+                  <div className="pb-node-cell pb-node-num pb-node-down" role="cell">
+                    <span className="pb-node-col-label">{t('下载')}</span>
+                    <strong>{formatBytes(toBytes(nodeUsage.totalDownload))}</strong>
+                  </div>
+                  <div className="pb-node-cell pb-node-num pb-node-total" role="cell">
+                    <span className="pb-node-col-label">{t('合计')}</span>
+                    <strong>{formatBytes(usageTotal)}</strong>
+                  </div>
+                  <div className="pb-node-cell pb-node-share" role="cell">
+                    <span className="pb-node-col-label">{t('占比')}</span>
+                    <div className="pb-node-share-main">
+                      <div className="pb-node-share-track" aria-hidden="true">
+                        <i className="is-total" style={{ width: '100%' }} />
+                      </div>
+                      <strong>{usageTotal > 0 ? '100%' : '0%'}</strong>
+                    </div>
+                  </div>
+                  <div className="pb-node-expand-cell" role="cell" aria-hidden="true" />
+                </div>
+              </div>
+            </div>
+
+            <div className="pb-node-note">
+              <Icon name="info" size={13} />
+              <span>
+                {t(
+                  '统计来自本机核心 /connections 的连接计数增量，按实际出口节点归属；采样间隙和旧版汇总记录计入“未归属流量”。',
+                )}
+              </span>
+            </div>
+          </>
+        )}
+      </Section>
 
       <div className="pb-footnote">
         <Icon name="shield-check" size={14} />

@@ -71,11 +71,12 @@ export interface NodeItem {
   server: string
   serverPort: number
   subscriptionId?: string
+  source?: string
   isManual?: boolean
   enabled: boolean
   delay: number
   lastTest?: number
-  delayFailure?: 'reality' | 'tls' | 'timeout' | 'connection' | 'config' | 'core'
+  delayFailure?: 'dns' | 'ipv6' | 'reality' | 'tls' | 'timeout' | 'connection' | 'config' | 'core'
   displayName?: string
   localOverride?: boolean
   protocolNodeName?: string
@@ -87,6 +88,28 @@ export interface NodeItem {
   downloadDurationMs?: number
   downloadBytes?: number
   urlDelay?: number
+}
+
+export interface NodeAddressGeo {
+  /** Country name returned by the GeoIP service, already in the UI language. */
+  country: string
+  /** ISO 3166-1 alpha-2 code used for localized country labels. */
+  countryCode: string
+  /** City name only; the overview joins it with the country as 国家-城市. */
+  city: string
+}
+
+export interface NodeAddressResult {
+  entryIps: string[]
+  targetIps: string[]
+  candidate: boolean
+  targetCandidate: boolean
+  hops: number
+  exit: string | null
+  error: 'timeout' | 'failed' | null
+  entryGeo: NodeAddressGeo | null
+  targetGeo: NodeAddressGeo | null
+  exitGeo: NodeAddressGeo | null
 }
 
 export interface NodeSpeedProgress {
@@ -211,6 +234,36 @@ export interface TrafficStatsResponse {
   startDate?: string
   endDate?: string
   coreStats?: Record<string, { upload: number; download: number; records: number }>
+}
+
+export interface TrafficNodeUsageDay {
+  date: string
+  upload: number
+  download: number
+  total: number
+}
+
+export interface TrafficNodeUsageItem {
+  key: string
+  nodeId?: string | null
+  name: string
+  kind: 'node' | 'direct' | 'unattributed'
+  upload: number
+  download: number
+  total: number
+  days: TrafficNodeUsageDay[]
+}
+
+export interface TrafficNodeUsageResponse {
+  startDate: string
+  endDate: string
+  coreType?: string
+  totalUpload: number
+  totalDownload: number
+  attributedUpload?: number
+  attributedDownload?: number
+  legacyDays: string[]
+  items: TrafficNodeUsageItem[]
 }
 
 export interface SystemInfo {
@@ -547,6 +600,8 @@ export interface RulesetStatus {
 }
 
 export interface SubscriptionView {
+  mieruFrontId?: string
+  frontNeedsSetup?: boolean
   autoUpdateHours?: number
   nextUpdateAt?: string | null
   id: string

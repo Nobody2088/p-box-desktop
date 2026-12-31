@@ -10,6 +10,7 @@ function schedule(hours, now = Date.now(), failures = 0) {
 }
 
 function restoreSchedule(s, now = Date.now()) {
+  if (s.enabled === false) return { ...schedule(s.autoUpdateHours, now), nextUpdateAt:null }
   // Existing subscriptions get a full initial interval even when last fetched months ago.
   if (!validHours(s.autoUpdateHours)) return schedule(6, now)
   const failures = Number.isInteger(s.updateFailures) && s.updateFailures > 0 ? Math.min(11, s.updateFailures) : 0
@@ -27,11 +28,21 @@ class SubscriptionScheduler {
   }
 
   enqueue(id, run) {
-    if (this.jobs.has(id)) return this.jobs.get(id)
-    const job = this.tail.then(run).finally(() => this.jobs.delete(id))
-    this.jobs.set(id, job)
+    if (this.jobs.has(id)) return this.jobs.get(id).job
+    const controller = new AbortController()
+    const current = () => this.jobs.get(id)?.controller === controller
+    const job = this.tail.then(() => run(current, controller.signal)).finally(() => {
+      if (current()) this.jobs.delete(id)
+    })
+    this.jobs.set(id, {job, controller})
     this.tail = job.catch(() => {})
     return job
+  }
+
+  // A late result must never commit into a later activation of this ID.
+  invalidate(id) {
+    this.jobs.get(id)?.controller.abort()
+    this.jobs.delete(id)
   }
 
   async check(now = Date.now()) {

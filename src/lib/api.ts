@@ -12,6 +12,7 @@ import type {
   SystemInfo,
   SystemProxyState,
   TrafficHistoryResponse,
+  TrafficNodeUsageResponse,
   TrafficStatsResponse,
   TrafficSummaryResponse,
 } from './types'
@@ -325,6 +326,8 @@ export const api = {
     get<TrafficHistoryResponse>(`/api/traffic/history?range=${range}`),
   trafficSummary: (range: '7d' | '30d' | '90d' | '365d' = '7d') =>
     get<TrafficSummaryResponse>(`/api/traffic/summary?range=${range}`),
+  trafficNodes: (range: '7d' | '30d' | '90d' | '365d' = '7d') =>
+    get<TrafficNodeUsageResponse>(`/api/traffic/nodes?range=${range}`),
   trafficStats: () => get<TrafficStatsResponse>('/api/traffic/statistics'),
   trafficLive: () => get<{ up: number; down: number; connected: boolean }>('/api/traffic/live'),
 
@@ -336,6 +339,9 @@ export const api = {
     post<import('./types').NodeMutationResponse>('/api/desktop/nodes', input, { timeoutMs: 60_000 }),
   importNodeLinks: (text: string) =>
     post<import('./types').NodeMutationResponse>('/api/desktop/nodes/import', { text }, { timeoutMs: 60_000 }),
+  nodeAddress: (id: string, current: boolean, signal: AbortSignal, lang = 'zh') =>
+    post<import('./types').NodeAddressResult>(
+      '/api/desktop/nodes/address', {id, current, lang}, {signal, timeoutMs:20000}),
   nodeDetails: (id: string) =>
     post<{ name: string; revision: string; config: Record<string, unknown> }>(`/api/desktop/nodes/${encodeURIComponent(id)}/details`),
   shareNode: (id: string) =>
@@ -355,9 +361,12 @@ export const api = {
   subscriptions: () => get<{ subscriptions: import('./types').SubscriptionView[] }>('/api/desktop/subscriptions'),
   addSubscription: (input: import('./types').SubscriptionInput) =>
     post<import('./types').NodeMutationResponse>('/api/desktop/subscriptions', input, { timeoutMs: 45_000 }),
-  updateSubscription: (id: string, input: { autoUpdateHours: number }) =>
-    put<{ subscriptions: import('./types').SubscriptionView[]; subscription: import('./types').SubscriptionView }>(
-      `/api/desktop/subscriptions/${encodeURIComponent(id)}`, input,
+  updateSubscription: (id: string, input:
+    | { autoUpdateHours: number; mieruFrontId?: never; enabled?: never }
+    | { mieruFrontId: string; autoUpdateHours?: never; enabled?: never }
+    | { enabled: boolean; autoUpdateHours?: never; mieruFrontId?: never }) =>
+    put<{ subscriptions: import('./types').SubscriptionView[]; subscription: import('./types').SubscriptionView; frontNeedsSetup?: boolean }>(
+      `/api/desktop/subscriptions/${encodeURIComponent(id)}`, input, { timeoutMs: 75_000 },
     ),
   refreshSubscription: (id: string) =>
     post<import('./types').NodeMutationResponse>(`/api/desktop/subscriptions/${encodeURIComponent(id)}/refresh`, undefined, { timeoutMs: 45_000 }),

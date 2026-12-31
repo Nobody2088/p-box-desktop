@@ -59,8 +59,19 @@ export function DnsLeakTab({ connected, direct = false }: { connected: boolean; 
 
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
-  const blocked = !connected || direct
-  const guidance = !connected ? t('请先连接节点，再开始 DNS 泄漏检测。') : t('请切换到规则或全局代理模式后再检测。')
+  const available = connected && !direct
+  const blocked = !available
+  const guidance = !connected
+    ? t('请先连接节点，再开始 DNS 泄漏检测。')
+    : direct
+      ? t('当前为直连模式，DNS 泄漏检测需通过代理节点发起；请先切换到规则或全局代理模式。')
+      : t('请切换到规则或全局代理模式后再检测。')
+  const steps = direct
+    ? [
+        { icon: 'route', title: '切换到代理模式', text: '直连模式下不可检测；请先切换到规则或全局代理模式' },
+        ...LEAK_STEPS.slice(1),
+      ]
+    : LEAK_STEPS
   const startTest = async () => {
     if (blocked || request.current) return
     const controller = new AbortController()
@@ -111,7 +122,7 @@ export function DnsLeakTab({ connected, direct = false }: { connected: boolean; 
         ? 'green'
         : phase === 'unknown'
           ? 'amber'
-          : phase === 'idle' && !connected
+          : phase === 'idle' && !available
             ? 'amber'
             : 'cyan'
 
@@ -126,9 +137,11 @@ export function DnsLeakTab({ connected, direct = false }: { connected: boolean; 
             ? t('未发现直连')
             : phase === 'unknown'
               ? t('无法判断')
-              : connected
+              : available
                 ? t('尚未检测')
-                : t('未连接')
+                : direct
+                  ? t('直连模式不可用')
+                  : t('未连接')
 
   const pillTone =
     phase === 'leaked' || phase === 'error'
@@ -147,7 +160,7 @@ export function DnsLeakTab({ connected, direct = false }: { connected: boolean; 
       : phase === 'error'
         ? { word: t('检测失败') }
         : phase === 'idle'
-          ? { word: t('尚未检测') }
+          ? { word: direct ? t('需切换模式') : t('尚未检测') }
           : { num: String(servers.length), unit: t('解析服务器') }
 
   const subline = blocked ? guidance
@@ -157,11 +170,12 @@ export function DnsLeakTab({ connected, direct = false }: { connected: boolean; 
     : t('点击「开始检测」查看实际解析服务器和核心使用的 DNS 上游。')
 
   const stepState = (index: number): 'done' | 'active' | 'idle' => {
-    if (index === 0) return connected || result || loading ? 'done' : 'idle'
+    if (index === 0) return available || result || loading ? 'done' : 'idle'
     if (index === 1) return loading ? 'active' : result ? 'done' : 'idle'
     return result ? 'done' : loading ? 'idle' : 'idle'
   }
   const stepFlag = (index: number): string => {
+    if (index === 0 && direct) return t('待切换模式')
     const state = stepState(index)
     if (state === 'done') return t('已完成')
     if (state === 'active') return t('进行中')
@@ -203,18 +217,20 @@ export function DnsLeakTab({ connected, direct = false }: { connected: boolean; 
         icon="dns"
         kicker="DNS LEAK SHIELD"
         title={t('DNS 泄漏检测')}
-        description={t(
-          '通过当前核心查询 bash.ws 测试域名，结合核心 DNS 路由和解析器记录评估泄漏风险。',
-        )}
+        description={
+          direct
+            ? t('DNS 泄漏检测需经当前代理节点发起；当前核心运行在直连模式，检测暂不可用。')
+            : t('通过当前核心查询 bash.ws 测试域名，结合核心 DNS 路由和解析器记录评估泄漏风险。')
+        }
         tone={stageTone}
         className={cn('pb-dns-stage', `is-${phase}`)}
         badges={
           <>
-            <Badge tone={connected ? 'good' : 'warn'} dot>
-              {connected ? t('已连接节点') : t('尚未连接节点')}
+            <Badge tone={direct ? 'warn' : connected ? 'good' : 'warn'} dot>
+              {direct ? t('直连模式') : connected ? t('已连接节点') : t('尚未连接节点')}
             </Badge>
             <Badge tone="neutral" dot>
-              {t('经当前核心')}
+              {direct ? t('需切换到代理模式') : t('经当前核心')}
             </Badge>
           </>
         }
@@ -257,7 +273,7 @@ export function DnsLeakTab({ connected, direct = false }: { connected: boolean; 
               {loading ? t('检测中…') : t('开始检测')}
             </button>
             <span className="pb-dns-hero-hint">
-              {t('检测过程中请保持当前节点连接。')}
+              {direct ? t('直连模式下无法开始检测。') : t('检测过程中请保持当前节点连接。')}
             </span>
           </div>
           {loading && (
@@ -422,7 +438,7 @@ export function DnsLeakTab({ connected, direct = false }: { connected: boolean; 
         </div>
 
         <ol className="pb-tools-steps" aria-label={t('DNS 泄漏检测步骤')}>
-          {LEAK_STEPS.map((step, index) => {
+          {steps.map((step, index) => {
             const state = stepState(index)
             return (
               <li key={step.title} className={cn('pb-tools-step', `is-${state}`)} data-step-state={state}>

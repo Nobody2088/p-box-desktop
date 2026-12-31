@@ -1,3 +1,4 @@
+import { HomeAddress } from '../components/NodeAddress'
 import { useMemo } from 'react'
 import { formatDuration } from '../lib/format'
 import { usePbox } from '../lib/usePbox'
@@ -52,6 +53,7 @@ export function ShengboHome({ onGo, onNodePicker, onHelp, onModeChoice }: Shengb
           </div>
           <time>{formatDuration(uptime)}</time>
           <PowerButton iconSize={24} showLabel />
+            <HomeAddress />
           <div className="dive-flow">
             {(['down','up'] as const).map(key=>{
               const values=isConnected?traffic.samples.slice(-36).map(s=>s[key]):[]

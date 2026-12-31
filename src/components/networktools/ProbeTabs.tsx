@@ -223,7 +223,15 @@ function IpGlobe({
   )
 }
 
-export function IpLookupTab({ active }: { active: boolean }) {
+export function IpLookupTab({
+  active,
+  connected = false,
+  directMode = false,
+}: {
+  active: boolean
+  connected?: boolean
+  directMode?: boolean
+}) {
   const { t } = useI18n('tools-probes')
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState<IpLoading | null>(null)
@@ -336,14 +344,16 @@ export function IpLookupTab({ active }: { active: boolean }) {
         icon="map-pin"
         kicker="IP INTELLIGENCE"
         title={t('IP 归属情报')}
-        description={t(
-          '读取当前网络出口或任意 IP 的地理归属、运营商与出口属性；当前出口经节点解析，任意 IP 查询始终从本机直连发起。',
-        )}
+        description={
+          directMode
+            ? t('读取本机网络的公网出口与任意 IP 的地理归属、运营商与出口属性；直连模式下当前出口与任意 IP 查询均从本机直连发起。')
+            : t('读取当前网络出口或任意 IP 的地理归属、运营商与出口属性；当前出口经节点解析，任意 IP 查询始终从本机直连发起。')
+        }
         tone={heroTone}
         badges={
           <>
             <StagePill tone={statusTone}>{statusLabel}</StagePill>
-            <StagePill tone="quiet">{t('本机直连')}</StagePill>
+            <StagePill tone="quiet">{connected && !directMode ? t('经当前代理') : t('本机直连')}</StagePill>
             <StagePill tone="quiet">IPv4 · IPv6</StagePill>
           </>
         }
@@ -494,9 +504,9 @@ export function IpLookupTab({ active }: { active: boolean }) {
         </form>
         <div className="pb-ip-query-foot">
           <ToolsNote icon="info" className="pb-ip-query-note">
-            {t(
-              '已连接时「查询当前出口」走当前节点，未连接时为本机公网出口；查询任意 IP 的归属信息始终从本机直连发起。',
-            )}
+            {directMode
+              ? t('核心运行在直连模式：「查询当前出口」直接使用本机公网出口，不经过当前节点；查询任意 IP 的归属信息也从本机直连发起。')
+              : t('已连接时「查询当前出口」走当前节点，未连接时为本机公网出口；查询任意 IP 的归属信息始终从本机直连发起。')}
           </ToolsNote>
           <div className="pb-ip-examples" role="group" aria-label={t('IP 示例')}>
             <span className="pb-ip-examples-label">{t('示例')}</span>

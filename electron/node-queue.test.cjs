@@ -166,3 +166,81 @@ test('protocol filter normalizes aliases and import reports deduplicate safe err
     assert.equal(protocolLabel({type:label.toLowerCase()}),label)
   assert.deepEqual(Array.from(importIssues(['a', '', 'a', 'url: ssh://hidden@server.invalid', 'https://test.invalid/private'])), ['a','url: …','…'])
 })
+
+test('Mieru upstream stays off by default, uses only enabled same-subscription VLESS IDs, and flags stale choices', () => {
+  const { mieruFrontChoices } = renderer('subscriptionSchedule')
+  const nodes = [
+    { id: 'm', type: 'mieru', enabled: true, subscriptionId: 's' },
+    { id: 'v', type: 'VLESS', name: 'duplicate', enabled: true, subscriptionId: 's' },
+    { id: 'disabled', type: 'vless', name: 'duplicate', enabled: false, subscriptionId: 's' },
+    { id: 'other', type: 'vless', name: 'duplicate', enabled: true, subscriptionId: 't' },
+    { id: 'manual', type: 'vless', enabled: true },
+  ]
+  const off = mieruFrontChoices(nodes, 's')
+  assert.equal(off.invalid, false)
+  assert.equal(off.selected, undefined)
+  assert.deepEqual(off.options.map(n => n.id), ['v'])
+  assert.equal(mieruFrontChoices(nodes, 's', 'v').selected.id, 'v')
+  for (const id of ['disabled', 'other', 'gone', 'manual', 'm']) {
+    assert.equal(mieruFrontChoices(nodes, 's', id).invalid, true)
+  }
+  assert.equal(mieruFrontChoices(nodes.slice(1), 's', 'v').invalid, true)
+})
+
+test('disabled groups and their stale rows stay out of All, counts and selectable sources', () => {
+  const { subscriptionSources } = renderer('subscriptionSchedule')
+  const nodes = [{ id:'1' }, { id:'2', subscriptionId:'a' }, { id:'3', subscriptionId:'b' }, { id:'4', subscriptionId:'old' }]
+  const subscriptions = [{id:'a',name:'Same'}, {id:'b',name:'Same',enabled:false}, {id:'c',enabled:false}, {id:'empty',enabled:true}]
+  const off = subscriptionSources(nodes, subscriptions)
+  assert.deepEqual(off.nodes.map(n=>n.id), ['1','2','4'])
+  assert.deepEqual(Array.from(off.sources, ([k,v]) => [k, Array.from(v, node => node.id)]),
+    [['manual',['1']], ['sub:a',['2']], ['sub:empty',[]], ['sub:old',['4']]])
+  subscriptions[1].enabled=true
+  const on = subscriptionSources(nodes, subscriptions)
+  assert.deepEqual(on.nodes.map(n=>n.id), ['1','2','3','4'])
+  assert.equal(on.sources.get('sub:b')[0].id,'3')
+  assert.equal(on.sources.has('sub:c'),false)
+})
+
+test('subscription switches send only enabled and surface the persistent front warning', async () => {
+  const calls = []
+  const { api } = renderer('api', {
+    window: { setTimeout, clearTimeout },
+    fetch: async (path, opts) => {
+      calls.push([path, opts.method, JSON.parse(opts.body)])
+      return { ok: true, text: async () => '{"frontNeedsSetup":true,"subscription":{"frontNeedsSetup":true}}' }
+    },
+  })
+  await api.updateSubscription('a/b', { enabled:false })
+  const result = await api.updateSubscription('a/b', { enabled:true })
+  assert.equal(result.frontNeedsSetup && result.subscription.frontNeedsSetup,true)
+  assert.deepEqual(calls, [false,true].map(enabled=>['/api/desktop/subscriptions/a%2Fb','PUT',{enabled}]))
+})
+
+test('legacy Cloudflare rows fall back to the manual group; grouping preserves filtered order', () => {
+  const { subscriptionSources, groupNodesBySource, nodeSourceId } = renderer('subscriptionSchedule')
+  const nodes = [
+    { id:'a', source:'cloudflare' },
+    { id:'b' },
+    { id:'c', subscriptionId:'udflare' },
+    { id:'d', subscriptionId:'old' },
+    { id:'e', subscriptionId:'udflare' },
+  ]
+  const { sources } = subscriptionSources(nodes, [{id:'udflare', name:'Cloudflare'}])
+  assert.deepEqual(Array.from(sources, ([key, members]) => [key, Array.from(members, node => node.id)]),
+    [['manual',['a','b']], ['sub:udflare',['c','e']], ['sub:old',['d']]])
+  assert.equal(sources.has('cloudflare'), false)
+  assert.equal(nodeSourceId(nodes[0]), 'manual')
+  assert.equal(nodeSourceId(nodes[2]), 'sub:udflare')
+  // Group order follows the source tabs; the filtered list order survives inside each group.
+  const grouped = groupNodesBySource([nodes[4], nodes[0], nodes[2], nodes[3]], ['manual','sub:udflare','sub:old'])
+  assert.deepEqual(Array.from(grouped, group => [group.id, Array.from(group.nodes, node => node.id)]),
+    [['manual',['a']], ['sub:udflare',['e','c']], ['sub:old',['d']]])
+  assert.equal(groupNodesBySource([], ['manual','sub:udflare']).length, 0)
+  assert.deepEqual(
+    Array.from(groupNodesBySource([{id:'x', subscriptionId:'unknown'}], ['manual','sub:udflare']),
+      group => [group.id, Array.from(group.nodes, node => node.id)]),
+    [['sub:unknown',['x']]],
+  )
+  assert.equal(subscriptionSources([],[]).sources.has('cloudflare'),false)
+})

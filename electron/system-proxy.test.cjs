@@ -4,6 +4,12 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os')
 const {adapter,Lease}=require('./system-proxy.cjs')
 const {StandaloneEngine}=require('./engine.cjs')
 const tmp=t=>{const p=fs.mkdtempSync(path.join(os.tmpdir(),'pb-check-'));t.after(()=>fs.rmSync(p,{recursive:true,force:true}));return p}
+test('Mac native proxy patch preserves unrelated fields and reads fragmented input offline',{skip:process.platform!=='darwin'},t=>{
+ const {execFileSync}=require('node:child_process')
+ const file=path.join(tmp(t),'batch-test')
+ execFileSync('/usr/bin/clang',['-fobjc-arc','-framework','Foundation',path.join(__dirname,'../native/proxy/batch_test.m'),'-o',file])
+ execFileSync(file)
+})
 function mock(){
  const before={webproxy:'old-a',securewebproxy:'old-b',proxybypassdomains:'localhost'}
  const state={...before}
@@ -48,6 +54,107 @@ test('partial failures rollback and recovery survives failed restore',async t=>{
  assert.equal((await lease.load()).length,1)
  m.deny('');await new Lease(d,m.driver).restore()
  assert.deepEqual(m.state,m.before)
+})
+
+function batchFixture(t) {
+ const d=tmp(t),m=mock(),lease=new Lease(d,m.driver),batches=[]
+ let individual=0
+ const write=m.driver.write
+ m.driver.write=async(...args)=>{individual++;return write(...args)}
+ m.driver.snapshot=m.driver.readBatch=keys=>Promise.all(keys.map(k=>m.driver.read(k)))
+ m.driver.writeBatch=async changes=>{
+  assert.ok(fs.existsSync(lease.file))
+  for(const {key,expected} of changes)assert.deepEqual(await m.driver.read(key),expected)
+  batches.push(changes.map(c=>c.key.kind))
+  for(const {key,value} of changes)await write(key,value)
+  return true
+ }
+ return {...m,d,lease,batches,individual:()=>individual}
+}
+test('one checked batch per toggle, excluding unchanged values and user edits',async t=>{
+ const m=batchFixture(t)
+ m.state.proxybypassdomains='7890'
+ await m.lease.enable(7890)
+ m.state.webproxy='user-edit'
+ assert.equal(await new Lease(m.d,m.driver).restore(),1)
+ assert.deepEqual(m.batches,[['webproxy','securewebproxy'],['securewebproxy']])
+ assert.equal(m.individual(),0)
+ assert.deepEqual(m.state,{webproxy:'user-edit',securewebproxy:'old-b',proxybypassdomains:'7890'})
+})
+test('failed batch readback rolls back and a failed restore keeps its journal',async t=>{
+ const m=batchFixture(t),apply=m.driver.writeBatch
+ m.driver.writeBatch=async changes=>apply(changes.slice(0,1))
+ await assert.rejects(m.lease.enable(7890),/未生效/)
+ assert.deepEqual(m.state,m.before)
+ m.driver.writeBatch=apply
+ await m.lease.enable(7890)
+ m.driver.writeBatch=async()=>{throw Error('commit failed')}
+ await assert.rejects(m.lease.restore())
+ assert.ok((await m.lease.load()).length)
+ assert.equal(m.individual(),0)
+ m.driver.writeBatch=apply
+ await m.lease.restore()
+ assert.deepEqual(m.state,m.before)
+})
+test('explicitly unavailable batch falls back to checked individual writes',async t=>{
+ const m=batchFixture(t)
+ m.driver.writeBatch=async()=>false
+ await m.lease.enable(7890)
+ await m.lease.restore()
+ assert.equal(m.individual(),6)
+ assert.deepEqual(m.state,m.before)
+})
+test('restore retries notification after a committed write, even after a relaunch',async t=>{
+ const m=batchFixture(t),apply=m.driver.writeBatch
+ await m.lease.enable(7890)
+ m.driver.writeBatch=async changes=>{await apply(changes);throw Error('apply failed')}
+ await assert.rejects(m.lease.restore(),/apply failed/)
+ assert.deepEqual(m.state,m.before)
+ const retry=new Lease(m.d,m.driver)
+ m.driver.refreshBatch=async()=>{throw Error('still pending')}
+ await assert.rejects(retry.restore(),/still pending/)
+ assert.ok((await retry.load()).length)
+ let refreshed=false
+ m.driver.refreshBatch=async changes=>{refreshed=true;assert.equal(changes.length,3)}
+ assert.equal(await retry.restore(),0)
+ assert.ok(refreshed)
+ assert.deepEqual(await retry.load(),[])
+})
+test('failed port-change rollback never journals the intermediate proxy as the original',async t=>{
+ const m=batchFixture(t),apply=m.driver.writeBatch
+ await m.lease.enable(7890)
+ const saved=[]
+ m.driver.writeBatch=async changes=>{
+  saved.push((await m.lease.load()).map(r=>r.before))
+  await apply(changes)
+  throw Error('apply failed')
+ }
+ await assert.rejects(m.lease.enable(7891))
+ assert.deepEqual(saved,[Object.values(m.before),Object.values(m.before)])
+ m.driver.writeBatch=apply
+ await new Lease(m.d,m.driver).restore()
+ assert.deepEqual(m.state,m.before)
+})
+test('Mac CLI fallback only changes state when endpoints already match',async()=>{
+ const calls=[],mac=adapter('darwin',async(_,args)=>{calls.push(args);return {ok:true,stdout:''}})
+ const key={service:'test',kind:'webproxy'},off={on:false,host:'127.0.0.1',port:7890,auth:false},on={...off,on:true}
+ await mac.write(key,on,off)
+ await mac.write(key,off,on)
+ assert.deepEqual(calls,[['-setwebproxystate','test','on'],['-setwebproxystate','test','off']])
+})
+test('WinINet combines compare, set and notification; both changes are read back',async t=>{
+ const calls=[],old={Flags:1,Server:'',Bypass:'',Pac:''}
+ let current=old
+ const os=require('./wininet.cjs').nativeAdapter(async req=>{
+  calls.push(req.Op)
+  if(req.Op==='read')return current
+  if(req.Op==='set'){assert.deepEqual(current,req.Expected);current=req.Value}
+ })
+ const lease=new Lease(tmp(t),os)
+ await lease.enable(7890)
+ await lease.restore()
+ assert.deepEqual(calls,['read','set','read','read','set','read'])
+ assert.deepEqual(current,old)
 })
 test('Mac snapshots HTTP, HTTPS and bypass, including inactive service filtering and auth preflight',async t=>{
  const d=tmp(t)

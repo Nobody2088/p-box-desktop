@@ -66,7 +66,9 @@ function clashTls(p, type, secure) {
   if (p['client-fingerprint']) tls.utls = { enabled: true, fingerprint: scalar(p['client-fingerprint']) };
   if (reality) {
     if (!object(reality)['public-key'] || Object.keys(reality).some(k =>
-      !['public-key','short-id','mldsa65-verify','mldsa65_verify','pqv'].includes(k))) reject();
+      !['public-key','short-id','mldsa65-verify','mldsa65_verify','pqv','support-x25519mlkem768'].includes(k))) reject();
+    // Mihomo capability indicator, not a verification key or a sing-box field.
+    if (Object.hasOwn(reality,'support-x25519mlkem768')) bool(reality['support-x25519mlkem768']);
     if (reality['mldsa65-verify'] && reality.mldsa65_verify && reality['mldsa65-verify'] !== reality.mldsa65_verify) reject();
     tls.reality = { enabled: true, public_key: scalar(reality['public-key']) };
     set(tls.reality, 'short_id', reality['short-id']);

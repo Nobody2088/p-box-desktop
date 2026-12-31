@@ -54,3 +54,66 @@ export function needsSubscriptionConfirmation(value: string): boolean {
     return false
   }
 }
+
+/** Local choices only. Match by ID, never by an ambiguous display name. */
+export function mieruFrontChoices(nodes: import('./types').NodeItem[], subscriptionId: string, current = '') {
+  const members = nodes.filter(n => n.subscriptionId === subscriptionId)
+  const hasMieru = members.some(n => n.type.toLowerCase() === 'mieru')
+  const options = members.filter(n => n.enabled && n.type.toLowerCase() === 'vless' && n.id)
+  const selected = options.find(n => n.id === current)
+  return { options, selected, hasMieru, invalid: !!current && (!selected || !hasMieru) }
+}
+
+/** A disabled record stays in management only, even while old rows are still in flight. */
+export function subscriptionSources(nodes: import('./types').NodeItem[], subscriptions: import('./types').SubscriptionView[]) {
+  const sources = new Map<string, typeof nodes>([['manual', []]])
+  const disabled = new Set<string>()
+  for (const sub of subscriptions) {
+    if (sub.enabled === false) disabled.add(sub.id)
+    else sources.set('sub:' + sub.id, [])
+  }
+  const visible = disabled.size
+    ? nodes.filter(node => !node.subscriptionId || !disabled.has(node.subscriptionId))
+    : nodes
+  for (const node of visible) {
+    const key = nodeSourceId(node)
+    if (!sources.has(key)) sources.set(key, [])
+    sources.get(key)!.push(node)
+  }
+  return { sources, nodes: visible }
+}
+
+/** Stable source key shared by the source tabs and the grouped node list. */
+export function nodeSourceId(node: { subscriptionId?: string }) {
+  return node.subscriptionId ? 'sub:' + node.subscriptionId : 'manual'
+}
+
+/**
+ * Split an already filtered and sorted node list into its source groups while
+ * preserving the list order inside each group. `order` keeps the same group
+ * order as the source tabs; any unexpected key is appended in first-seen order.
+ */
+export function groupNodesBySource<T extends { subscriptionId?: string }>(
+  nodes: readonly T[],
+  order: readonly string[] = [],
+): { id: string; nodes: T[] }[] {
+  const grouped = new Map<string, T[]>()
+  for (const node of nodes) {
+    const id = nodeSourceId(node)
+    const members = grouped.get(id)
+    if (members) members.push(node)
+    else grouped.set(id, [node])
+  }
+  const result: { id: string; nodes: T[] }[] = []
+  const used = new Set<string>()
+  for (const id of order) {
+    const members = grouped.get(id)
+    if (!members || used.has(id)) continue
+    result.push({ id, nodes: members })
+    used.add(id)
+  }
+  for (const [id, members] of grouped) {
+    if (!used.has(id)) result.push({ id, nodes: members })
+  }
+  return result
+}

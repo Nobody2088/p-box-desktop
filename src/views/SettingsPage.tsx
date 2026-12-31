@@ -328,7 +328,13 @@ function LocalProxyRow({
   )
 }
 
-export function SettingsPage({ onHelp }: { onHelp: () => void }) {
+export function SettingsPage({
+  onHelp,
+  onDirtyChange,
+}: {
+  onHelp: () => void
+  onDirtyChange?: (dirty: boolean) => void
+}) {
   const { t, isEn } = useI18n('settings')
   const {
     prefs,
@@ -476,6 +482,24 @@ export function SettingsPage({ onHelp }: { onHelp: () => void }) {
   const localEnabledCount = (httpEnabled ? 1 : 0) + (socksEnabled ? 1 : 0)
   const testUrlError = validateTestUrl(testUrlInput)
   const shownTestUrlError = testUrlTouched ? testUrlError : null
+  // Buffered port and test-URL edits are only written when their explicit
+  // Apply/Save button is clicked. Derive dirtiness from the actual drafts so
+  // reverting a value clears the warning, and report it to App for leave
+  // confirmation (Esc, navigation, shortcuts and the quick panel).
+  const mixedPortDirty = portDirty.current && portInput.trim() !== String(effectivePort ?? '')
+  const httpPortDraftDirty = httpPortDirty.current && httpPortInput.trim() !== String(savedHttpPort)
+  const socksPortDraftDirty = socksPortDirty.current && socksPortInput.trim() !== String(savedSocksPort)
+  const testUrlDraftDirty = testUrlDirty.current && testUrlInput.trim() !== (effectiveTestUrl || '').trim()
+  const hasUnsavedChanges =
+    mixedPortDirty || httpPortDraftDirty || socksPortDraftDirty || testUrlDraftDirty
+  const onDirtyChangeRef = useRef(onDirtyChange)
+  onDirtyChangeRef.current = onDirtyChange
+  useEffect(() => {
+    onDirtyChangeRef.current?.(hasUnsavedChanges)
+  }, [hasUnsavedChanges])
+  useEffect(() => () => {
+    onDirtyChangeRef.current?.(false)
+  }, [])
   const platformRaw = remote?.platform || runtime?.platform || systemInfo?.platform || ''
   const isWindows = detectWindows(platformRaw)
   const defaultSkin: SkinCode = isWindows ? 'b' : 'a'

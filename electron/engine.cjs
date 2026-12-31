@@ -31,7 +31,7 @@ const { setTimeout: probeSleep } = require('node:timers/promises');
 const subscriptionInput = require('./subscription-input.cjs');
 const { shareNode } = require('./config/node-share.cjs');
 const { isDeepStrictEqual } = require('node:util');
-const { parseShareLink, normalizeNode, nodeDedupeKey } = require('./config/nodes.cjs');
+const { parseShareLink, normalizeShareText, normalizeNode, nodeDedupeKey } = require('./config/nodes.cjs');
 const {
   DEFAULT_SETTINGS,
   ROUTE_PRESETS,
@@ -470,6 +470,7 @@ function findFreePort() {
 
 const {Lease,adapter}=require('./system-proxy.cjs')
 const egress = require('./config/egress.cjs');
+const mieruFront = require('./config/mieru-front.cjs');
 
 function defaultState() {
   return {
@@ -629,6 +630,7 @@ class StandaloneEngine {
     this.liveUp = 0;
     this.liveDown = 0;
     this.trafficRecords = {};
+    this._trafficConnSnapshots = new Map();
     this._trafficTimer = null;
     this._trafficBusy = false;
     this._trafficDirty = false;
@@ -781,17 +783,38 @@ class StandaloneEngine {
       settings.testUrl = probe.PING_URL;
     settings.testUrlVersion = 2;
 
+    const disabled = new Set((Array.isArray(src.subscriptions) ? src.subscriptions : [])
+      .filter(s=>s?.id && s.url && s.enabled === false).map(s=>String(s.id)));
     const nodes = [];
     const seenIds = new Set();
     for (const rawNode of Array.isArray(src.nodes) ? src.nodes : []) {
+      if (disabled.has(rawNode?.subscriptionId)) continue;
       let node;
       try {
         node = normalizeNode(rawNode);
+        // Old URI imports used :443 even when the only binding was ?port=.
+        // Repair only exact unedited copies, never infer credentials from a URL.
+        if (node.type==='mieru' && node.serverPort===443 && !node.localOverride &&
+            /^mierus?:\/\//i.test(node.shareUrl || '')) {
+          try {
+            const source = new URL(node.shareUrl);
+            if (!source.port && source.searchParams.has('port')) {
+              const parsed = parseShareLink(node.shareUrl);
+              const old = {...parsed.config,server_port:443};
+              if (isDeepStrictEqual(old,node.config))
+                node.config.server_port = node.serverPort = parsed.serverPort;
+            }
+          } catch { /* Malformed or ambiguous saved link: preserve the record. */ }
+        }
       } catch {
         node = null;
       }
       if (!node || !node.name || !node.type || !node.server) continue;
       if (!node.id || seenIds.has(node.id)) node.id = `node-${Date.now().toString(36)}-${nodes.length}`;
+      // Cloudflare-managed nodes are gone. Keep previously imported records as
+      // ordinary manual nodes instead of dropping them on load.
+      if (node.source === 'cloudflare') node.source = node.subscriptionId ? 'subscription' : 'manual';
+      if (Object.hasOwn(node, 'cloudflare')) delete node.cloudflare;
       // Only restore measurements belonging to this exact stored record.
       if (node.id !== rawNode.id || !probe.validMeasurement(node.measurement)) delete node.measurement;
       seenIds.add(node.id);
@@ -805,6 +828,9 @@ class StandaloneEngine {
         id: String(s.id),
         name: typeof s.name === 'string' && s.name.trim() ? s.name.trim() : '未命名订阅',
         url: String(s.url),
+        ...(s.enabled!==false && typeof s.mieruFrontId==='string' && s.mieruFrontId ? {mieruFrontId:s.mieruFrontId} : {}),
+        ...(s.enabled===false && /^[a-f0-9]{64}$/.test(s.frontFingerprint) ? {frontFingerprint:s.frontFingerprint} : {}),
+        ...(s.frontNeedsSetup===true && !s.mieruFrontId ? {frontNeedsSetup:true} : {}),
         ...(Array.isArray(s.supplementalAgents) ? {supplementalAgents:subscriptionInput.agents.filter(a=>s.supplementalAgents.includes(a))} : {}),
         ...(subscriptionInput.agents.includes(s.preferredAgent) ? {preferredAgent:s.preferredAgent} : {}),
         enabled: s.enabled !== false,
@@ -929,12 +955,17 @@ class StandaloneEngine {
         }
       } else raw = migrated;
     }
+    const legacyCloudflareNodes = source === 'existing' && Array.isArray(raw.nodes)
+      && raw.nodes.some((node) => node && (node.source === 'cloudflare' || Object.hasOwn(node, 'cloudflare')));
     this._normalizeState(raw);
     if (source === 'existing' && Array.isArray(raw.subscriptions) &&
         raw.subscriptions.some(s=>s?.url && s.id && !validHours(s.autoUpdateHours))) {
       const migrated = raw.subscriptions.map(s=>s?.url && s.id ? { ...s, ...restoreSchedule(s) } : s);
       await this._saveState(false, { ...raw, subscriptions: migrated });
     }
+    // Save last so an older schedule rewrite can never restore the legacy
+    // Cloudflare fields after normalization.
+    if (legacyCloudflareNodes) await this._saveState();
 
     // A stale "system proxy enabled" flag from a crashed previous run: the OS
     // setting may still point at our old port, so keep the flag (the user can
@@ -976,9 +1007,27 @@ class StandaloneEngine {
       const clean = {};
       for (const [date, rec] of Object.entries(records)) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < cutoff || !rec || typeof rec !== 'object') continue;
+        const hasNodeMap = rec.nodes && typeof rec.nodes === 'object' && !Array.isArray(rec.nodes);
+        const nodes = {};
+        if (hasNodeMap) {
+          for (const [key, item] of Object.entries(rec.nodes)) {
+            if (typeof key !== 'string' || key.length > 200 || !item || typeof item !== 'object') continue;
+            if (!key.startsWith('node:') && key !== 'builtin:direct') continue;
+            const upload = Number.isFinite(Number(item.upload)) ? Math.max(0, Number(item.upload)) : 0;
+            const download = Number.isFinite(Number(item.download)) ? Math.max(0, Number(item.download)) : 0;
+            if (!upload && !download) continue;
+            nodes[key] = {
+              upload,
+              download,
+              ...(typeof item.name === 'string' && item.name ? { name: item.name.slice(0, 160) } : {}),
+            };
+          }
+        }
         clean[date] = {
           upload: Math.max(0, Number(rec.upload) || 0),
           download: Math.max(0, Number(rec.download) || 0),
+          nodes,
+          ...(!hasNodeMap || rec.legacy === true ? { legacy: true } : {}),
         };
       }
       this.trafficRecords = clean;
@@ -993,7 +1042,7 @@ class StandaloneEngine {
     try {
       await fsp.mkdir(this.dataDir, { recursive: true });
       const tmp = `${this.trafficFile}.tmp-${process.pid}`;
-      await fsp.writeFile(tmp, `${JSON.stringify({ version: 1, records: this.trafficRecords }, null, 2)}\n`);
+      await fsp.writeFile(tmp, `${JSON.stringify({ version: 2, records: this.trafficRecords }, null, 2)}\n`);
       await fsp.rename(tmp, this.trafficFile);
     } catch {
       /* ignore */
@@ -1026,6 +1075,11 @@ class StandaloneEngine {
   _selectedNode() {
     const name = this._selectedNodeName();
     return this.state.nodes.find((n) => n.name === name) || null;
+  }
+
+  /** Direct mode routes everything directly and needs no proxy node. */
+  _canRunWithoutNodes() {
+    return this.settings.mode === 'direct';
   }
 
   _nodeItems() {
@@ -1074,7 +1128,7 @@ class StandaloneEngine {
   }
 
   _subscriptionViews() {
-    return this.state.subscriptions.map((s) => ({
+    return this.state.subscriptions.map(({ frontFingerprint, ...s }) => ({
       ...s,
       nodeCount: this.state.nodes.filter((n) => n.subscriptionId === s.id).length,
     }));
@@ -1345,7 +1399,7 @@ class StandaloneEngine {
       await this._forceKillChild(this.child);
     }
     const enabled = this._enabledNodes();
-    if (!enabled.length) throw new Error('还没有可用的节点。请先在「节点」中添加或启用节点。');
+    if (!enabled.length && !this._canRunWithoutNodes()) throw new Error('还没有可用的节点。请先在「节点」中添加或启用节点。');
     const coreType = 'singbox';
     const bin = this.coreBin();
     if (!fs.existsSync(bin)) throw new Error(`找不到 ${CORE_LABEL} 核心文件：${bin}`);
@@ -1567,6 +1621,7 @@ class StandaloneEngine {
     this.lastTotals = { up: 0, down: 0 };
     this.liveUp = 0;
     this.liveDown = 0;
+    this._trafficConnSnapshots = new Map();
     this._trafficTimer = setInterval(() => void this._pollTraffic(), 1000);
     if (typeof this._trafficTimer.unref === 'function') this._trafficTimer.unref();
   }
@@ -1579,6 +1634,36 @@ class StandaloneEngine {
     this.liveUp = 0;
     this.liveDown = 0;
     this.lastTotals = null;
+    this._trafficConnSnapshots = new Map();
+  }
+
+  /** Resolve a connection to the real leaf node, never to a selector/failover group. */
+  _trafficTarget(chains) {
+    if (!Array.isArray(chains)) return null;
+    for (const raw of chains) {
+      if (typeof raw !== 'string' || !raw) continue;
+      const node = this.state.nodes.find((n) => n.name === raw);
+      if (node) {
+        return { key: `node:${node.id}`, nodeId: node.id, name: node.name, kind: 'node' };
+      }
+    }
+    if (chains[0] === 'direct') {
+      return { key: 'builtin:direct', nodeId: null, name: 'direct', kind: 'direct' };
+    }
+    return null;
+  }
+
+  _addTrafficUsage(date, target, upload, download) {
+    if (!upload && !download) return;
+    let rec = this.trafficRecords[date];
+    if (!rec || typeof rec !== 'object') {
+      rec = this.trafficRecords[date] = { upload: 0, download: 0, nodes: {} };
+    }
+    if (!rec.nodes || typeof rec.nodes !== 'object' || Array.isArray(rec.nodes)) rec.nodes = {};
+    const entry = rec.nodes[target.key] || (rec.nodes[target.key] = { upload: 0, download: 0 });
+    entry.upload += upload;
+    entry.download += download;
+    if (target.name) entry.name = target.name;
   }
 
   async _pollTraffic() {
@@ -1591,6 +1676,33 @@ class StandaloneEngine {
       const up = Number(res.data.uploadTotal);
       const down = Number(res.data.downloadTotal);
       if (!Number.isFinite(up) || !Number.isFinite(down)) return;
+      const previous = this._trafficConnSnapshots instanceof Map ? this._trafficConnSnapshots : new Map();
+      const snapshots = new Map();
+      const usage = new Map();
+      const rawConnections = Array.isArray(res.data.connections) ? res.data.connections : [];
+      for (const conn of rawConnections) {
+        if (!conn || typeof conn !== 'object') continue;
+        const id = typeof conn.id === 'string' ? conn.id : '';
+        if (!id || id.length > 256) continue;
+        const connUpload = Number(conn.upload);
+        const connDownload = Number(conn.download);
+        const currentUp = Number.isFinite(connUpload) && connUpload > 0 ? connUpload : 0;
+        const currentDown = Number.isFinite(connDownload) && connDownload > 0 ? connDownload : 0;
+        const old = previous.get(id);
+        const previousUp = old && Number.isFinite(old.upload) ? old.upload : 0;
+        const previousDown = old && Number.isFinite(old.download) ? old.download : 0;
+        snapshots.set(id, { upload: currentUp, download: currentDown });
+        const deltaUp = Math.max(0, currentUp - previousUp);
+        const deltaDown = Math.max(0, currentDown - previousDown);
+        if (!deltaUp && !deltaDown) continue;
+        const target = this._trafficTarget(conn.chains);
+        if (!target) continue;
+        const entry = usage.get(target.key) || { ...target, upload: 0, download: 0 };
+        entry.upload += deltaUp;
+        entry.download += deltaDown;
+        usage.set(target.key, entry);
+      }
+      this._trafficConnSnapshots = snapshots;
       if (this.lastTotals) {
         const deltaUp = Math.max(0, up - this.lastTotals.up);
         const deltaDown = Math.max(0, down - this.lastTotals.down);
@@ -1598,9 +1710,21 @@ class StandaloneEngine {
         this.liveDown = deltaDown;
         if (deltaUp || deltaDown) {
           const key = localDateKey();
-          const rec = this.trafficRecords[key] || (this.trafficRecords[key] = { upload: 0, download: 0 });
+          const rec = this.trafficRecords[key] || (this.trafficRecords[key] = { upload: 0, download: 0, nodes: {} });
           rec.upload += deltaUp;
           rec.download += deltaDown;
+          // Counter deltas are bounded by the core's global delta. Short-lived
+          // connections that vanished between samples remain in the daily total
+          // and are reported as unattributed by _trafficNodeUsage.
+          let remainingUp = deltaUp;
+          let remainingDown = deltaDown;
+          for (const target of usage.values()) {
+            const usedUp = Math.min(target.upload, remainingUp);
+            const usedDown = Math.min(target.download, remainingDown);
+            this._addTrafficUsage(key, target, usedUp, usedDown);
+            remainingUp -= usedUp;
+            remainingDown -= usedDown;
+          }
           this._scheduleTrafficSave();
         }
       }
@@ -1653,6 +1777,91 @@ class StandaloneEngine {
         totalProxyUpload: totalUpload,
         totalProxyDownload: totalDownload,
       },
+    };
+  }
+
+  _trafficNodeUsage(days) {
+    const history = this._trafficHistory(days);
+    const items = new Map();
+    const unattributedByDate = [];
+    let totalUpload = 0;
+    let totalDownload = 0;
+    let attributedUpload = 0;
+    let attributedDownload = 0;
+    const legacyDays = [];
+    for (const day of history.records) {
+      totalUpload += day.upload;
+      totalDownload += day.download;
+      const stored = this.trafficRecords[day.date];
+      const rawNodes = stored && stored.nodes && typeof stored.nodes === 'object' && !Array.isArray(stored.nodes)
+        ? stored.nodes
+        : {};
+      let dayUpload = 0;
+      let dayDownload = 0;
+      for (const [key, raw] of Object.entries(rawNodes)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const upload = Number.isFinite(Number(raw.upload)) ? Math.max(0, Number(raw.upload)) : 0;
+        const download = Number.isFinite(Number(raw.download)) ? Math.max(0, Number(raw.download)) : 0;
+        if (!upload && !download) continue;
+        const direct = key === 'builtin:direct';
+        const nodeId = key.startsWith('node:') ? key.slice(5) : null;
+        if (!direct && !nodeId) continue;
+        const item = items.get(key) || {
+          key,
+          nodeId,
+          name: direct ? 'direct' : typeof raw.name === 'string' ? raw.name.slice(0, 160) : '',
+          kind: direct ? 'direct' : 'node',
+          upload: 0,
+          download: 0,
+          total: 0,
+          days: [],
+        };
+        if (!direct && typeof raw.name === 'string' && raw.name) item.name = raw.name.slice(0, 160);
+        item.upload += upload;
+        item.download += download;
+        item.total += upload + download;
+        item.days.push({ date: day.date, upload, download, total: upload + download });
+        items.set(key, item);
+        dayUpload += upload;
+        dayDownload += download;
+      }
+      attributedUpload += Math.min(dayUpload, day.upload);
+      attributedDownload += Math.min(dayDownload, day.download);
+      const restUpload = Math.max(0, day.upload - dayUpload);
+      const restDownload = Math.max(0, day.download - dayDownload);
+      if (restUpload || restDownload) {
+        unattributedByDate.push({ date: day.date, upload: restUpload, download: restDownload, total: restUpload + restDownload });
+      }
+      if (stored && stored.legacy === true && (day.upload || day.download)) legacyDays.push(day.date);
+    }
+    const result = [...items.values()].sort((a, b) => {
+      const rank = { node: 0, direct: 1 };
+      return (rank[a.kind] - rank[b.kind]) || (b.total - a.total) || (a.name || '').localeCompare(b.name || '');
+    });
+    const unattributedUpload = Math.max(0, totalUpload - attributedUpload);
+    const unattributedDownload = Math.max(0, totalDownload - attributedDownload);
+    if (unattributedUpload || unattributedDownload) {
+      result.push({
+        key: 'unattributed',
+        nodeId: null,
+        name: 'unattributed',
+        kind: 'unattributed',
+        upload: unattributedUpload,
+        download: unattributedDownload,
+        total: unattributedUpload + unattributedDownload,
+        days: unattributedByDate,
+      });
+    }
+    return {
+      startDate: history.startDate,
+      endDate: history.endDate,
+      coreType: this.settings.coreType,
+      totalUpload,
+      totalDownload,
+      attributedUpload,
+      attributedDownload,
+      legacyDays,
+      items: result,
     };
   }
 
@@ -2061,9 +2270,10 @@ class StandaloneEngine {
       signal.throwIfAborted();
       const current = new Map(this.state.nodes.map(n => [n.id, n]));
       const changes = [];
+      const fronts = mieruFront.resolve(this.state);
       for (const { node, delay, speed, failure } of rows) {
         const target = current.get(node.id);
-        if (!target || nodeDedupeKey(target) !== nodeDedupeKey(node)) continue;
+        if (!target || nodeDedupeKey(target) !== nodeDedupeKey(node) || !mieruFront.unchanged(fronts,node,target)) continue;
         changes.push([target, target.measurement]);
         target.measurement = { ...target.measurement, delay, at: Date.now(), ...(speed ? { speed } : {}) };
         if (!delay && Object.hasOwn(probe.failureLabels, failure)) target.measurement.failure = failure;
@@ -2114,7 +2324,8 @@ class StandaloneEngine {
     const selected = new Set(ids);
     // Editing a node updates the live record in place. Keep the tested
     // configuration immutable until _recordMeasurements compares identities.
-    const nodes = this.state.nodes.filter(n => selected.has(n.id) && n.enabled !== false).map(deepClone);
+    const fronts = mieruFront.resolve(this.state);
+    const nodes = this.state.nodes.filter(n => selected.has(n.id) && n.enabled !== false).map(n=>mieruFront.testNode(fronts,n));
     if (nodes.length !== selected.size) throw new HttpError(400, '节点不存在或已停用');
     return this._runProbe({ batchId }, async signal => {
       await this._testPage(nodes, url || this.settings.testUrl || probe.PING_URL,
@@ -2191,6 +2402,14 @@ class StandaloneEngine {
     finally { await fsp.rm(file,{force:true}); }
   }
 
+  async _clearRuntimeConfig() {
+    await fsp.rm(path.join(this.configDir,'singbox-config.json'), { force:true });
+    this.configPath='';
+    this._egressAliases=undefined;
+    this.coreSecret='';
+    this.coreApiPort=0;
+  }
+
   async _mutateState(mutator, subscriptionChange = null) {
     return this._exclusive(async () => {
       const prevState=deepClone(this.state);
@@ -2198,6 +2417,7 @@ class StandaloneEngine {
       let applying=false;
       try {
         const result=await mutator();
+        if (subscriptionChange?.unchanged) return result;
         this._dedupeNodeNames();
         egress.validate(this.state);
         await this._validateExpressions(this.state,prevState);
@@ -2217,7 +2437,7 @@ class StandaloneEngine {
         if(enabled.length){
           if(wasRunning)await this._startCoreLow(!!subscriptionChange);
           else await this._writeRuntimeConfig(true);
-        }
+        } else if (subscriptionChange?.disabling) await this._clearRuntimeConfig();
         await this._saveState(true);
         return result;
       }catch(err){
@@ -2227,6 +2447,7 @@ class StandaloneEngine {
             if(this.running||this.child)await this._stopCoreLow();
             if(wasRunning)await this._startCoreLow();
             else if(this._enabledNodes().length)await this._writeRuntimeConfig(false);
+            else await this._clearRuntimeConfig();
           }catch(rollback){
             this._engineLog('恢复配置失败：'+rollback.message);
             throw new HttpError(500,'配置失败且恢复核心失败：'+rollback.message);
@@ -2273,7 +2494,7 @@ class StandaloneEngine {
     if (input && typeof input.link === 'string' && input.link.trim()) {
       try {
         parsed = parseShareLink(input.link.trim());
-        parsed.shareUrl = input.link.trim();
+        parsed.shareUrl = normalizeShareText(input.link);
       } catch (err) {
         throw new HttpError(400, importIssue(err));
       }
@@ -2367,7 +2588,7 @@ class StandaloneEngine {
     return { nodes, node: nodes.find(item => item.id === node.id) };
   }
 
-  async importNodeLinks(text) {
+  async importNodeLinks(text, {skipExisting=false} = {}) {
     const raw = typeof text === 'string' ? text.trim() : '';
     if (!raw) throw new HttpError(400, '请粘贴节点分享链接');
     let parsed;
@@ -2380,7 +2601,13 @@ class StandaloneEngine {
     if (!list.length) throw new HttpError(400, [...new Set(parsed.errors.map(importIssue))].slice(0,4).join('；') || importIssue());
     const addedNodes = [];
     await this._mutateState(() => {
+      const known = skipExisting ? new Set(this.state.nodes.map(n => nodeDedupeKey(n))) : null;
       for (const item of list) {
+        if (known) {
+          const key = nodeDedupeKey(normalizeNode(item));
+          if (known.has(key)) { parsed.skipped = (parsed.skipped || 0) + 1; continue; }
+          known.add(key);
+        }
         const node = this._makeNode(item, { source: 'manual' });
         addedNodes.push(node);
         this.state.nodes.push(node);
@@ -2528,7 +2755,7 @@ class StandaloneEngine {
   async testNodeDownloadSpeed(id, options = {}) {
     const current = this.state.nodes.find(n => n.id === id);
     if (!current || current.enabled === false) throw new HttpError(400, '节点不存在或已停用');
-    const node = deepClone(current);
+    const node = mieruFront.testNode(mieruFront.resolve(this.state),current);
     const pingUrl = options.pingUrl || this.settings.testUrl || probe.PING_URL;
     if (typeof pingUrl !== 'string' || !/^https?:\/\//i.test(pingUrl) || pingUrl.length > 1000)
       throw new HttpError(400, '延迟测试地址不是有效的 URL');
@@ -2558,7 +2785,7 @@ class StandaloneEngine {
     });
   }
 
-  async _withProbeCore(nodes, measure, signal = this._probeAbort.signal, failures = []) {
+  async _withProbeCore(nodes, measure, signal = this._probeAbort.signal, failures = [], makeConfig = probe.config) {
     signal.throwIfAborted();
     const bin = this.coreBin();
     const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pbox-speed-'));
@@ -2577,7 +2804,7 @@ class StandaloneEngine {
       }
       const [controllerPort, ...ports] = used;
       const secret = crypto.randomBytes(18).toString('hex');
-      const config = probe.config(nodes, ports, controllerPort, secret);
+      const config = makeConfig(nodes, ports, controllerPort, secret);
       const configPath = path.join(tempDir, 'speed-config.json');
       await fsp.writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
       const checked = await runCommand(bin, ['check', '-c', configPath], 15_000, signal);
@@ -2654,7 +2881,7 @@ class StandaloneEngine {
 
   // ───────────────────────────── subscriptions ─────────────────────────────
 
-  async _fetchSubscription(url, nameHint, sub) {
+  async _fetchSubscription(url, nameHint, sub, signal) {
     let parsedUrl;
     try {
       parsedUrl = new URL(url);
@@ -2666,7 +2893,7 @@ class StandaloneEngine {
     }
     const old = sub ? this.state.nodes.filter(n=>n.subscriptionId===sub.id && !n.localOverride) : [];
     try {
-      const {parsed,agent,supplemental} = await subscriptionInput.negotiate(url,this.coreBin(),old,sub?.preferredAgent,sub?.supplementalAgents);
+      const {parsed,agent,supplemental} = await subscriptionInput.negotiate(url,this.coreBin(),old,sub?.preferredAgent,sub?.supplementalAgents,signal);
       return {list:parsed.nodes,skipped:parsed.skipped,agent,supplemental,errors:[...new Set(parsed.errors.map(importIssue))]};
     } catch (err) {
       if (err.name==='TimeoutError') throw new HttpError(502,'获取订阅超时（25 秒）');
@@ -2680,13 +2907,112 @@ class StandaloneEngine {
     return { subscriptions: this._subscriptionViews() };
   }
 
+  _checkSubscriptionRemoval(members, checkOnly = false) {
+    if (this._speedTesting) throw Error('请等待测速完成或先取消测速');
+    const ids=new Set(members.map(n=>n.id));
+    const names=new Set(members.map(n=>n.name));
+    const policy=egress.normalize(this.state.egress);
+    if (this.running && !egress.following(policy) && names.has(this._selectedNodeName()))
+      throw Error('请先切换到其他订阅的节点或断开连接');
+    const bound=[...(egress.active(policy)?[policy.primary]:[]),
+      ...(policy.enabled?policy.backups:[]), ...(policy.frontEnabled?policy.fronts:[]),
+      ...policy.groups.flatMap(g=>g.fronts)];
+    if (bound.some(id=>ids.has(id))) throw Error('请先在主备与前置代理中解除本组节点绑定');
+    const target=value=>{
+      const key=String(value || '').trim();
+      return ids.has(key) || (names.has(key) && !/^(proxy|proxy-main|direct|block|reject)$/i.test(key));
+    };
+    if ([...getRouteGroups(this.state), ...this.state.routeGroups].some(g=>target(g.target) ||
+        (Array.isArray(g.outbounds) && g.outbounds.some(target))) || this.state.customRules.some(r=>target(r.target)))
+      throw Error('请先在分流规则中解除本组节点绑定');
+    // Disabled sections can still contain old form values. Never change a live chain.
+    if (!checkOnly && this.state.egress) {
+      if (ids.has(policy.primary)) policy.primary='';
+      policy.backups=policy.backups.filter(id=>!ids.has(id));
+      policy.fronts=policy.fronts.filter(id=>!ids.has(id));
+      this.state.egress=policy;
+    }
+    return ids;
+  }
+
+  async _disableSubscription(id) {
+    const change={id,active:true,disabling:true};
+    let removed;
+    await this._mutateState(()=>{
+      const sub=this.state.subscriptions.find(s=>s.id===id);
+      if (!sub) throw Error('订阅不存在');
+      if (sub.enabled===false) {
+        this.subscriptionScheduler.invalidate(id);
+        change.unchanged=true;
+        return;
+      }
+      const members=this.state.nodes.filter(n=>n.subscriptionId===id);
+      removed=this._checkSubscriptionRemoval(members);
+      this.subscriptionScheduler.invalidate(id);
+      const front=members.find(n=>n.id===sub.mieruFrontId);
+      if (front) sub.frontFingerprint=providerKeys(front).identity;
+      delete sub.mieruFrontId;
+      Object.assign(sub,{enabled:false,nextUpdateAt:null,lastError:null,updateFailures:0});
+      this.state.nodes=this.state.nodes.filter(n=>!removed.has(n.id));
+    },change);
+    if (removed) {
+      this._deferredSubscriptions.delete(id);
+      this.health.data.samples=this.health.data.samples.filter(s=>!removed.has(s.id));
+      this.health.last.delete('sub:'+id);
+      this.health.revision++;
+      await this.health.flush();
+    }
+    const subscriptions=this._subscriptionViews();
+    return {subscription:subscriptions.find(s=>s.id===id),subscriptions,nodes:this._nodeItems()};
+  }
+
   async updateSubscription(id, input) {
+    if (Object.hasOwn(input || {},'enabled')) {
+      if (typeof input.enabled!=='boolean' || Object.keys(input).length!==1)
+        throw new HttpError(400,'订阅开关参数错误');
+      if (!input.enabled) return this._disableSubscription(id);
+      // Start the job inside the operation queue, but release it during network I/O.
+      const {job}=await this._exclusive(()=>{
+        const subscriptions=this._subscriptionViews();
+        const subscription=subscriptions.find(s=>s.id===id);
+        if (!subscription) throw new HttpError(404,'订阅不存在');
+        return {job:subscription.enabled===false ? this._queueSubscription(id,null,true) : {subscription,subscriptions}};
+      });
+      return job;
+    }
+    if (Object.hasOwn(input || {},'mieruFrontId')) {
+      const front = input.mieruFrontId;
+      if (typeof front !== 'string' || input.autoUpdateHours !== undefined) throw new HttpError(400,'请选择同一订阅中已启用的 VLESS 前置节点');
+      const change={id,active:false};
+      await this._mutateState(()=>{
+        const sub=this.state.subscriptions.find(s=>s.id===id);
+        if (!sub) throw Error('订阅不存在');
+        if (sub.enabled===false) throw Error('订阅已关闭，请先开启');
+        const peers=this.state.nodes.filter(n=>n.subscriptionId===id);
+        const exits=peers.filter(n=>n.type==='mieru');
+        if (front && !exits.length) throw Error('该订阅没有 Mieru 节点');
+        if (front && !peers.some(n=>n.id===front && n.enabled!==false && n.type==='vless' && !n.config?.detour))
+          throw Error('请选择同一订阅中已启用的 VLESS 前置节点');
+        if (front) sub.mieruFrontId=front;
+        else delete sub.mieruFrontId;
+        delete sub.frontNeedsSetup;
+        const policy=egress.normalize(this.state.egress);
+        const linked=[...(policy.enabled?policy.backups:[]),...(egress.active(policy)?[policy.primary]:[])];
+        const groups=getRouteGroups(this.state);
+        change.active=exits.some(n=>n.name===this._selectedNodeName() || linked.includes(n.id) ||
+          groups.some(g=>g.outbounds?.some(x=>x===n.name||x===n.id)||g.target===n.name||g.target===n.id) ||
+          this.state.customRules?.some(r=>r.target===n.name||r.target===n.id));
+      },change);
+      const subscriptions=this._subscriptionViews();
+      return {subscription:subscriptions.find(s=>s.id===id),subscriptions};
+    }
     if (!validHours(input?.autoUpdateHours)) throw new HttpError(400,'订阅间隔必须为 0 至 87600 的整数小时');
     return this._exclusive(async () => {
       const s = this.state.subscriptions.find(x=>x.id===id);
       if (!s) throw new HttpError(404,'订阅不存在');
       const previous = {...s};
       Object.assign(s, schedule(input.autoUpdateHours));
+      if (s.enabled===false) s.nextUpdateAt=null;
       try { await this._saveState(true); }
       catch (err) { Object.assign(s, previous); throw err; }
       const subscriptions = this._subscriptionViews();
@@ -2731,17 +3057,26 @@ class StandaloneEngine {
   }
 
   refreshSubscription(id, stillValid) {
-    return this.subscriptionScheduler.enqueue(id, async () => {
-      if (this._shuttingDown || (stillValid && !stillValid())) throw new HttpError(409,'订阅计划已变化');
+    if (this.state.subscriptions.find(s=>s.id===id)?.enabled===false)
+      return Promise.reject(new HttpError(409,'订阅已关闭，请先开启'));
+    return this._queueSubscription(id,stillValid,false);
+  }
+
+  _queueSubscription(id, stillValid, enabling) {
+    return this.subscriptionScheduler.enqueue(id, async (currentJob,signal) => {
+      const valid=()=>currentJob() && !this._shuttingDown && (!stillValid || stillValid());
+      if (!valid()) throw new HttpError(409,'订阅计划已变化');
       const sub = structuredClone(this.state.subscriptions.find(s=>s.id===id));
       if (!sub) throw new HttpError(404, '订阅不存在');
+      if ((sub.enabled===false)!==enabling) throw new HttpError(409,'订阅计划已变化');
       try {
-        const fetched = await this._fetchSubscription(sub.url, sub.name, sub);
-        return await this._applySubscription(sub, fetched, stillValid);
+        const fetched = await this._fetchSubscription(sub.url, sub.name, sub, signal);
+        return await this._applySubscription(sub, fetched, valid, enabling);
       } catch (err) {
+        if (enabling) throw new HttpError(502,'订阅开启失败，已保持关闭');
         await this._exclusive(async () => {
           const current=this.state.subscriptions.find(s=>s.id===id);
-          if (this._shuttingDown || !current || current.url!==sub.url || current.updatedAt!==sub.updatedAt || (stillValid && !stillValid())) return;
+          if (!valid() || !current || current.enabled===false || current.url!==sub.url || current.updatedAt!==sub.updatedAt) return;
           current.lastError = /^订阅中的|^正在使用的节点/.test(err.message) ? err.message : '订阅刷新失败，已保留原配置';
           Object.assign(current, schedule(current.autoUpdateHours, Date.now(), Math.min(11,(current.updateFailures||0)+1)));
           await this._saveState();
@@ -2751,14 +3086,16 @@ class StandaloneEngine {
     });
   }
 
-  async _applySubscription(sub, fetched, stillValid) {
+  async _applySubscription(sub, fetched, stillValid, enabling=false) {
     const id = sub.id;
     const change = { id, active:false };
+    let frontNeedsSetup=false;
     await this._mutateState(() => {
       if(this._shuttingDown) throw new Error('应用正在退出');
       const liveSub = this.state.subscriptions.find((s) => s.id === id);
       if ((stillValid && !stillValid()) || !liveSub || sub.url!==liveSub.url || liveSub.updatedAt!==sub.updatedAt) throw new Error('恢复设置或订阅已变化');
-      if (!liveSub) throw new Error('订阅已不存在');
+      if ((liveSub.enabled===false)!==enabling) throw new Error('订阅已关闭，请先开启');
+      if (enabling && !fetched.list?.length) throw new Error('订阅未返回可用节点');
       const old=new Map(this.state.nodes.filter(n=>n.subscriptionId===id).map(n=>[n.name,n]));
       const policy=egress.normalize(this.state.egress);
       const linked=new Set([...(policy.enabled?policy.backups:[]),...(policy.frontEnabled?policy.fronts:[]),
@@ -2772,6 +3109,7 @@ class StandaloneEngine {
       }
       const selected = !egress.following(policy) && old.get(this._selectedNodeName());
       change.active = !!selected || [...old.values()].some(n=>linked.has(n.id));
+      if(liveSub.mieruFrontId)linked.add(liveSub.mieruFrontId);
       // Resolve stable identities before allocating names. A recycled display
       // name alone never grants access to existing route / failover targets.
       const peers = [...old.values()];
@@ -2850,6 +3188,17 @@ class StandaloneEngine {
         }
         this.state.nodes.push(fresh);
       }
+      if (enabling) {
+        liveSub.enabled=true;
+        if (liveSub.frontFingerprint) {
+          const peers=this.state.nodes.filter(n=>n.subscriptionId===id);
+          const fronts=peers.filter(n=>n.type==='vless' && !n.config.detour && providerKeys(n).identity===liveSub.frontFingerprint);
+          if (fronts.length===1) liveSub.mieruFrontId=fronts[0].id;
+          else liveSub.frontNeedsSetup=true;
+          delete liveSub.frontFingerprint;
+        }
+        frontNeedsSetup=!!liveSub.frontNeedsSetup;
+      }
       if (fetched.agent) {
         liveSub.preferredAgent = fetched.agent;
         liveSub.supplementalAgents = fetched.supplemental;
@@ -2864,6 +3213,7 @@ class StandaloneEngine {
     }, change);
     this.health.revision++;
     return {
+      ...(frontNeedsSetup ? {frontNeedsSetup:true} : {}),
       nodes: this._nodeItems(),
       added: fetched.list.length,
       skipped: fetched.skipped,
@@ -3982,6 +4332,15 @@ class StandaloneEngine {
       return { ok: true };
     });
 
+    add('POST', '/api/desktop/nodes/address', async ({ body, req }) => {
+      if (this._addressJobs >= 2) throw new HttpError(429, '请稍后再试');
+      this._addressJobs = (this._addressJobs || 0) + 1;
+      try {
+        return await require('./node-address.cjs').inspect(this, body?.id, body?.current === true, req.socket, body?.lang);
+      } catch {
+        throw new HttpError(409, '当前节点不可用或已切换');
+      } finally { this._addressJobs--; }
+    });
     add('GET', '/api/nodes', () => this._nodeItems());
     add('GET', /^\/api\/desktop\/nodes\/(?<id>[^/]+)\/country\/?$/, async ({ params }) => {
       const id = decodeURIComponent(params.id);
@@ -4032,6 +4391,7 @@ class StandaloneEngine {
 
     add('GET', '/api/traffic/history', ({ query }) => this._trafficHistory(parseRangeDays(query.get('range'))));
     add('GET', '/api/traffic/summary', ({ query }) => this._trafficSummary(parseRangeDays(query.get('range'))));
+    add('GET', '/api/traffic/nodes', ({ query }) => this._trafficNodeUsage(parseRangeDays(query.get('range'))));
     add('GET', '/api/traffic/statistics', () => {
       const records = this._trafficHistory(365).records;
       let totalUpload = 0;

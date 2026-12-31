@@ -177,6 +177,21 @@ const dict: Record<string, string> = {
   '抖音': 'Douyin',
   '腾讯QQ': 'Tencent QQ',
   '微信': 'WeChat',
+
+  /* ───────────── direct mode ───────────── */
+  '当前核心运行在直连模式，不经过节点': 'The core is running in direct mode; traffic does not go through a node',
+  '直连模式': 'Direct mode',
+  '不经过当前节点': 'Without using the current node',
+  '直连模式 · 不经过节点': 'Direct mode · No node',
+  '当前核心运行在直连模式：出口查询与代理测速走直连，不经过当前节点；DNS 泄漏检测需先切换到规则或全局代理模式。':
+    'The core is running in direct mode: egress checks and speed tests go direct without using the current node. Switch to Rule or Global mode before running a DNS leak test.',
+  '直连出口': 'Direct egress',
+  '当前模式不可用': 'Unavailable in current mode',
+  '直连模式下，Ping 测试、端口扫描、站点连通、证书检测与 IP 查询都从本机网络直连发起，不经过当前节点。':
+    'In direct mode, Ping Test, Port Scan, Site Check, TLS Certificate and IP Lookup all originate directly from this device without using the current node.',
+  '当前不可用': 'Unavailable now',
+  '当前核心运行在直连模式，不经过节点：DNS 泄漏检测暂不可用；出口查询与网络测速请使用直连。切换到规则或全局代理模式后可经当前节点检测。':
+    'The core is running in direct mode without a node: DNS Leak Test is unavailable for now; use Direct for egress lookups and speed tests. Switch to Rule or Global mode to route checks through the current node.',
 }
 
 export default dict

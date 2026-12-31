@@ -79,11 +79,12 @@ function better(a,b) {
   if (a.parsed.nodes.length!==b.parsed.nodes.length) return a.parsed.nodes.length>b.parsed.nodes.length;
   return a.parsed.errors.length<b.parsed.errors.length;
 }
-async function negotiate(url,bin,old=[],preferred,supplemental=[]) {
+async function negotiate(url,bin,old=[],preferred,supplemental=[],cancel) {
   const prior = new Set(old.map(n=>n.type));
   const primary = agents.includes(preferred)?preferred:agents[0];
   const order = [...new Set([primary, ...supplemental.filter(a=>agents.includes(a)), ...agents.slice(1),agents[0]])];
-  const signal = AbortSignal.timeout(25000);
+  const deadline = AbortSignal.timeout(25000);
+  const signal = cancel ? AbortSignal.any([cancel,deadline]) : deadline;
   const budget = {remaining:64,signal};
   const candidates = [];
   const coverage = new Set();

@@ -257,6 +257,13 @@ const dict: Record<string, string> = {
   '本次扫描未返回结果': 'No results returned for this scan',
   '请查看上方错误提示，确认目标主机可解析并适当调大超时时间后重试。':
     'Check the error above, confirm the target host resolves, and increase the timeout before retrying.',
+
+  /* ── direct mode ─────────────────────────────────────────────────────── */
+  '读取本机网络的公网出口与任意 IP 的地理归属、运营商与出口属性；直连模式下当前出口与任意 IP 查询均从本机直连发起。':
+    "Read this device's public egress and the geolocation, ISP and egress attributes of any IP. In direct mode, both current egress and arbitrary IP lookups originate directly from this device.",
+  '核心运行在直连模式：「查询当前出口」直接使用本机公网出口，不经过当前节点；查询任意 IP 的归属信息也从本机直连发起。':
+    "The core is running in direct mode: Look up current egress uses this device's public IP without going through the current node; attribution lookups for any IP also go directly from this device.",
+  '经当前代理': 'Via current proxy',
 }
 
 export default dict

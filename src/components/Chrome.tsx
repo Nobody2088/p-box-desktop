@@ -117,7 +117,9 @@ export function Sidebar({active,onGo,onHelp}:NavProps) {
       <img src="./logo.svg" alt="" draggable={false} /><span>P-BOX</span>
     </button>
     <div id="rail-content">
-      <nav aria-label={t('主导航')}>{PRIMARY_NAV.map(item)}</nav>
+      <nav aria-label={t('主导航')}>
+        {PRIMARY_NAV.map(item)}
+      </nav>
       <nav aria-label={t('帮助与设置')}>
         {item(SECONDARY_NAV[0])}
         {item({id:'help',icon:'circle-help',label:t('帮助')})}

@@ -123,7 +123,7 @@ const dict: Record<string, string> = {
 
   // ── maintenance: backup / restore / updates ─────────────────────────────
   '连接健康与故障恢复': 'Connection health & recovery',
-  '节点质量历史、故障订阅刷新、Cloudflare 优选、切网处理和中断原因。所有联动默认关闭。': 'Node quality history, refresh subscriptions on failover, Cloudflare optimization, network-change handling, and outage causes. All automation is off by default.',
+  '节点质量历史、故障订阅刷新、切网处理和中断原因。所有联动默认关闭。': 'Node quality history, refresh subscriptions on failover, network-change handling, and outage causes. All automation is off by default.',
   '查看记录与配置策略': 'View records & configure policies',
   '收起': 'Collapse',
   '正在打开本机记录…': 'Opening local records…',
@@ -200,11 +200,6 @@ const dict: Record<string, string> = {
   '尚无记录。仅记录时间、错误分类和次数，不保存请求域名。': 'No records yet. Only time, error category, and count are stored; request domains are never saved.',
   '故障订阅刷新': 'Refresh subscriptions on failover',
   '故障切换或主备全部不可用时，仅更新受影响节点所属订阅。订阅变化可能重载核心；恢复回切不触发。': 'When failover occurs or primary and fallback are all unavailable, only subscriptions containing affected nodes are refreshed. Subscription changes may reload the core; switching back does not trigger a refresh.',
-  'Cloudflare 节点优选': 'Cloudflare node optimization',
-  '请选择 2 至 20 个已知 Cloudflare 节点。自动跟随主备时，故障节点在池内才通过其余候选访问设置中的测速地址，优先用最快可达节点替换首选，原首选降为备用。不绕过前置，不改手选，不访问 Cloudflare 账户。': 'Select 2–20 known Cloudflare nodes. With auto-follow enabled, only when the failed node is in the pool are the remaining candidates used to reach the speed-test URL from Settings; the fastest reachable node replaces the primary and the previous primary becomes fallback. This does not bypass front proxies, change manual selection, or access your Cloudflare account.',
-  '搜索 Cloudflare 节点': 'Search Cloudflare nodes',
-  '按节点名筛选': 'Filter by node name',
-  '清除已选 {n} 项': 'Clear selection ({n})',
   '故障冷却（秒）': 'Failover cooldown (s)',
   '物理网络变化后': 'On physical network change',
   '不处理': 'Ignore',
@@ -222,10 +217,6 @@ const dict: Record<string, string> = {
   '切网后代理复测通过': 'Proxy retest passed after network change',
   '切网后代理复测失败': 'Proxy retest failed after network change',
   '切网复测未找到确定出口': 'No confirmed exit after network change retest',
-  'CF 优选完成，已按实测延迟重排主备': 'Cloudflare optimization complete; primary and fallback reordered by measured latency',
-  'CF 已使用通过探测的首选节点': 'Cloudflare is using the primary node that passed probing',
-  'CF 候选均未通过代理探测': 'No Cloudflare candidate passed proxy probing',
-  'CF 优选未执行，保留手选、前置或独立分组': 'Cloudflare optimization skipped; keeping manual selection, front proxy, or standalone group',
   '已刷新故障节点所属订阅': 'Refreshed subscriptions of failed nodes',
   '故障订阅刷新失败或策略依赖已变化': 'Failed to refresh subscriptions for failed nodes, or the policy changed',
   '主节点恢复并回切': 'Primary recovered and switched back',
@@ -262,6 +253,9 @@ const dict: Record<string, string> = {
   '核心已停止，断开流程未完成': 'The core is stopped, but the disconnect flow did not finish',
   '本机引擎已重启': 'Local engine restarted',
   '认证与代理状态已重新同步': 'Authentication and proxy status resynced',
+  '本机引擎已重载': 'Local engine reloaded',
+  '代理核心当前未运行；连接后会重新启动核心': 'The proxy core is not running. It will start when you connect.',
+  '本机引擎已重载（代理核心未运行）': 'Local engine reloaded (proxy core not running)',
   '重启引擎失败': 'Failed to restart the engine',
   '已断开连接': 'Disconnected',
   '本机代理端口已关闭': 'Local proxy ports closed',
@@ -307,6 +301,14 @@ const dict: Record<string, string> = {
   '状态已刷新': 'Status refreshed',
   '已关闭 TUN 模式，恢复系统代理': 'TUN mode disabled; restored system proxy',
   '操作成功': 'Done',
+  '离开设置页？': 'Leave Settings?',
+  '有尚未应用的修改。': 'You have unsaved changes.',
+  '放弃修改并离开': 'Discard changes and leave',
+  '继续编辑': 'Keep editing',
+  '混合端口、本地 HTTP / SOCKS5 端口或默认延迟测试地址的修改尚未保存。':
+    'Your pending changes to the mixed port, local HTTP / SOCKS5 ports, or default latency-test URL are not saved.',
+  '离开后这些修改会丢失；继续留在设置页并点击对应的应用或保存按钮即可保留。':
+    'These changes will be lost if you leave. Stay on Settings and click the matching Apply or Save button to keep them.',
 }
 
 export default dict

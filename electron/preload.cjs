@@ -11,7 +11,7 @@
  *   invoke  pbox:diagnostics          -> Diagnostics
  *   invoke  pbox:restart-engine       -> { ok, error, apiBase, token, engine }
  *   invoke  pbox:open-external        -> { ok, error? }   (http/https only)
- *   invoke  pbox:quit                 -> { ok }           (really quits the app)
+ *   invoke  pbox:quit                 -> { ok }           (ordinary quit, backgrounds on macOS)
  *   invoke  pbox:set-badge            -> { ok }           (number | string | null)
  *   invoke  pbox:window-minimize      -> { ok }
  *   invoke  pbox:window-toggle-maximize -> { ok, maximized }

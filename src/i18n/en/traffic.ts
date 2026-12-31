@@ -7,8 +7,8 @@
 const dict: Record<string, string> = {
   // page header & actions
   '流量统计': 'Traffic',
-  '查看本机核心的实时吞吐，以及由本地引擎按日累计的流量历史。数据只保存在这台电脑上。':
-    'See live throughput from the local core and daily traffic history accumulated by the local engine. Data stays on this computer.',
+  '查看本机核心的实时吞吐、按日累计的流量历史，以及按实际出口节点统计的上传、下载和占比。数据只保存在这台电脑上。':
+    'See live throughput from the local core, daily traffic history, and upload, download and share by actual exit node. Data stays on this computer.',
   '刷新连接状态与流量历史': 'Refresh connection status and traffic history',
   '刷新中…': 'Refreshing…',
   '前往查看本机核心的实时日志': "Open the local core's live log",
@@ -68,6 +68,45 @@ const dict: Record<string, string> = {
   '单日峰值': 'Peak day',
   '流量统计仅保存在本机的应用数据目录，由本地引擎按天累计，不会上传到任何服务器。实时吞吐来自本机核心的 /connections 采样，历史数据直接读取自本机引擎。':
     "Traffic stats are stored only in this device's app data folder and accumulated daily by the local engine; nothing is uploaded to any server. Live throughput is sampled from the local core's /connections; history is read directly from the local engine.",
+
+  // per-node traffic breakdown
+  '节点流量明细': 'Traffic by node',
+  '按实际使用的出口节点汇总所选时间范围的上传与下载；展开可查看每日明细。':
+    'Upload and download for the selected range, grouped by the actual exit node in use; expand a row to see daily details.',
+  '正在加载节点流量明细': 'Loading traffic by node',
+  '节点流量明细加载失败': 'Failed to load traffic by node',
+  '还没有节点流量明细': 'No per-node traffic yet',
+  '从当前版本开始连接并产生流量后，这里会按实际出口节点分别统计上传、下载和合计。旧版本只保存总流量，无法补回节点归属。':
+    'Connect and generate traffic with this version to see upload, download and total grouped by actual exit node. Older versions only stored daily totals and cannot recover node attribution.',
+  '包含旧版汇总记录': 'Includes legacy daily totals',
+  '{n} 天包含旧版汇总流量，无法还原到具体节点，已计入“未归属流量”。新产生的流量会按实际出口节点统计。':
+    '{n} day includes legacy daily totals that cannot be split by node and is included in unattributed traffic. New traffic is attributed to the actual exit node.|{n} days include legacy daily totals that cannot be split by node and are included in unattributed traffic. New traffic is attributed to the actual exit node.',
+  '节点流量': 'Node traffic',
+  '直连流量': 'Direct traffic',
+  '未归属流量': 'Unattributed traffic',
+  '已用节点': 'Nodes used',
+  '{n} 个节点': '{n} node|{n} nodes',
+  '不经代理节点': 'Bypasses proxy nodes',
+  '旧版总量或采样间隙': 'Legacy totals or sampling gaps',
+  '区间内有流量': 'Traffic recorded in range',
+  '节点流量明细表': 'Traffic by node table',
+  '出口节点': 'Exit node',
+  '上传': 'Upload',
+  '下载': 'Download',
+  '合计': 'Total',
+  '占比': 'Share',
+  '当前出口': 'Current exit',
+  '已移除节点': 'Removed node',
+  '直连': 'Direct',
+  '直连（不经代理节点）': 'Direct (no proxy node)',
+  '旧版汇总记录或采样间隙': 'Legacy daily total or sampling gap',
+  '未知节点': 'Unknown node',
+  '展开 {name} 的按日明细': 'Expand daily details for {name}',
+  '收起 {name} 的按日明细': 'Collapse daily details for {name}',
+  '按日明细': 'Daily details',
+  '日期': 'Date',
+  '统计来自本机核心 /connections 的连接计数增量，按实际出口节点归属；采样间隙和旧版汇总记录计入“未归属流量”。':
+    'Attribution uses connection counter deltas from the local core /connections; sampling gaps and legacy daily totals are counted as unattributed traffic.',
 
   // TrafficChart default / caller-provided aria labels (shared with skin homes)
   '最近 60 秒实时流量': 'Live traffic over the last 60 seconds',

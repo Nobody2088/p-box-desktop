@@ -119,10 +119,12 @@ const RADAR_BARS = [5, 9, 7, 12, 8, 14, 10, 6, 11, 8, 13, 7]
 function GuideTab({
   setTab,
   isConnected,
+  directMode,
   nodeLabel,
 }: {
   setTab: (id: ToolsTabId) => void
   isConnected: boolean
+  directMode: boolean
   nodeLabel: string
 }) {
   const t = useT('tools-guide')
@@ -131,9 +133,9 @@ function GuideTab({
       <section
         className={cn(
           'pb-tools-stage is-display pb-tools-guide-hero',
-          isConnected ? 'is-online' : 'is-offline',
+          isConnected && !directMode ? 'is-online' : 'is-offline',
         )}
-        data-tone={isConnected ? 'green' : 'amber'}
+        data-tone={isConnected && !directMode ? 'green' : 'amber'}
         aria-labelledby="pb-tools-guide-title"
       >
         <div className="pb-tools-stage-decor" aria-hidden="true">
@@ -172,7 +174,8 @@ function GuideTab({
               <Icon name="laptop" size={13} /> {t('本机直连探测')}
             </span>
             <span>
-              <Icon name="route" size={13} /> {t('经当前节点探测')}
+              <Icon name={directMode ? 'zap' : 'route'} size={13} />{' '}
+              {directMode ? t('直连模式 · 不经过节点') : t('经当前节点探测')}
             </span>
             <span>
               <Icon name="shield-check" size={13} /> {t('加密工具本机处理')}
@@ -196,9 +199,13 @@ function GuideTab({
               <Icon name="activity" size={15} /> {t('开始 Ping')}
             </button>
           </div>
-          <div className={cn('pb-tools-guide-conn', isConnected ? 'is-on' : 'is-off')} role="status">
+          <div className={cn('pb-tools-guide-conn', isConnected && !directMode ? 'is-on' : 'is-off')} role="status">
             <span className="pb-tools-guide-conn-dot" aria-hidden="true" />
-            {isConnected ? (
+            {directMode ? (
+              <span>
+                {t('当前核心运行在直连模式：出口查询与代理测速走直连，不经过当前节点；DNS 泄漏检测需先切换到规则或全局代理模式。')}
+              </span>
+            ) : isConnected ? (
               <span>
                 {t('当前已连接{node}：查询当前出口、DNS 泄漏检测与代理测速将经当前 P-BOX 节点。', {
                   node: nodeLabel ? ` · ${nodeLabel}` : '',
@@ -212,7 +219,7 @@ function GuideTab({
           </div>
         </div>
 
-        <div className="pb-tools-guide-radar" data-on={isConnected ? 'true' : 'false'} aria-hidden="true">
+        <div className="pb-tools-guide-radar" data-on={isConnected && !directMode ? 'true' : 'false'} aria-hidden="true">
           <div className="pb-tools-guide-radar-grid" />
           <div className="pb-tools-guide-radar-top">
             <span className="pb-tools-guide-radar-label">
@@ -221,7 +228,7 @@ function GuideTab({
             </span>
             <span className="pb-tools-guide-radar-state">
               <i />
-              {isConnected ? 'NODE LINKED' : 'DIRECT ONLY'}
+              {directMode ? 'DIRECT MODE' : isConnected ? 'NODE LINKED' : 'DIRECT ONLY'}
             </span>
           </div>
           <div className="pb-tools-radar-rings">
@@ -248,7 +255,7 @@ function GuideTab({
             <Icon name="radar" size={30} />
           </span>
           <span className="pb-tools-radar-tag is-origin">{t('本机')}</span>
-          <span className="pb-tools-radar-tag is-proxy">{t('当前节点')}</span>
+          <span className="pb-tools-radar-tag is-proxy">{directMode ? t('直连出口') : t('当前节点')}</span>
           <span className="pb-tools-radar-tag is-target">{t('目标')}</span>
           <span className="pb-tools-radar-readout">NETWORK · DIAGNOSTICS</span>
           <span className="pb-tools-radar-meta">
@@ -277,7 +284,17 @@ function GuideTab({
           </span>
         </div>
         <div className="pb-tools-guide-grid">
-          {GUIDE_CARDS.map((item, index) => (
+          {GUIDE_CARDS.map((item, index) => {
+            const cardRoute = directMode
+              ? item.id === 'dnsleak'
+                ? t('当前模式不可用')
+                : item.id === 'speedtest' || item.id === 'iplookup'
+                  ? t('直连')
+                  : t(item.route)
+              : t(item.route)
+            const cardIsProxyTag =
+              !directMode && (item.route === '经当前代理' || item.route === '直连 / 代理')
+            return (
             <button
               key={item.id}
               type="button"
@@ -295,10 +312,10 @@ function GuideTab({
                     <span
                       className={cn(
                         'pb-tools-guide-card-tag',
-                        (item.route === '经当前代理' || item.route === '直连 / 代理') && 'is-proxy',
+                        cardIsProxyTag && 'is-proxy',
                       )}
                     >
-                      {t(item.route)}
+                      {cardRoute}
                     </span>
                   </span>
                   <span className="pb-tools-guide-card-desc">{t(item.description)}</span>
@@ -315,7 +332,8 @@ function GuideTab({
                 <span className="pb-tools-guide-card-open">OPEN</span>
               </span>
             </button>
-          ))}
+            )
+          })}
         </div>
       </section>
 
@@ -347,9 +365,11 @@ function GuideTab({
                   <span className="pb-tools-guide-route-chip">{t('不经代理')}</span>
                 </div>
                 <p>
-                  {t(
-                    'Ping 测试、端口扫描、站点连通与证书检测从本机网络直连发起；未连接节点时，IP 查询也直接使用本机公网出口。查询任意 IP 的归属信息始终从本机直连发起。',
-                  )}
+                  {directMode
+                    ? t('直连模式下，Ping 测试、端口扫描、站点连通、证书检测与 IP 查询都从本机网络直连发起，不经过当前节点。')
+                    : t(
+                        'Ping 测试、端口扫描、站点连通与证书检测从本机网络直连发起；未连接节点时，IP 查询也直接使用本机公网出口。查询任意 IP 的归属信息始终从本机直连发起。',
+                      )}
                 </p>
               </div>
             </div>
@@ -365,12 +385,16 @@ function GuideTab({
                 <span className="pb-tools-guide-route-kicker">PROXY · VIA PBOX CORE</span>
                 <div className="pb-tools-guide-route-title">
                   <strong>{t('经当前 P-BOX 代理 / 核心')}</strong>
-                  <span className="pb-tools-guide-route-chip is-proxy">{t('需先连接节点')}</span>
+                  <span className={cn('pb-tools-guide-route-chip', !directMode && 'is-proxy')}>
+                    {directMode ? t('当前不可用') : t('需先连接节点')}
+                  </span>
                 </div>
                 <p>
-                  {t(
-                    '已连接时，「查询当前出口」走当前节点；DNS 泄漏检测通过运行中的 P-BOX 核心 DNS 发起查询；代理测速经当前节点多线程下载与上传、测量延迟 / 抖动。未连接时，DNS 泄漏检测与代理测速会返回明确错误（可切换直连测速）。',
-                  )}
+                  {directMode
+                    ? t('当前核心运行在直连模式，不经过节点：DNS 泄漏检测暂不可用；出口查询与网络测速请使用直连。切换到规则或全局代理模式后可经当前节点检测。')
+                    : t(
+                        '已连接时，「查询当前出口」走当前节点；DNS 泄漏检测通过运行中的 P-BOX 核心 DNS 发起查询；代理测速经当前节点多线程下载与上传、测量延迟 / 抖动。未连接时，DNS 泄漏检测与代理测速会返回明确错误（可切换直连测速）。',
+                      )}
                 </p>
               </div>
             </div>
@@ -421,6 +445,7 @@ export function NetworkToolsPage() {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   const nodeLabel = currentNode?.displayName ?? (currentNodeName || status?.selectedNode || '')
+  const directMode = !!status?.running && status?.mode === 'direct'
 
   const loadMeta = useCallback(async () => {
     if (toolsMeta && performance.now() < toolsMeta.until) {
@@ -498,15 +523,21 @@ export function NetworkToolsPage() {
         )}
         actions={
           <div
-            className={cn('pb-tools-head-status', isConnected ? 'is-on' : 'is-off')}
+            className={cn('pb-tools-head-status', directMode ? 'is-direct' : isConnected ? 'is-on' : 'is-off')}
             role="status"
             aria-live="polite"
-            title={t('连接状态来自本机 P-BOX 核心')}
+            title={directMode ? t('当前核心运行在直连模式，不经过节点') : t('连接状态来自本机 P-BOX 核心')}
           >
             <span className="pb-tools-head-status-dot" aria-hidden="true" />
             <span className="pb-tools-head-status-main">
-              <strong>{isConnected ? t('已连接') : t('未连接')}</strong>
-              <small>{isConnected ? nodeLabel || t('当前节点') : t('本机直连 · 代理功能未启用')}</small>
+              <strong>{directMode ? t('直连模式') : isConnected ? t('已连接') : t('未连接')}</strong>
+              <small>
+                {directMode
+                  ? t('不经过当前节点')
+                  : isConnected
+                    ? nodeLabel || t('当前节点')
+                    : t('本机直连 · 代理功能未启用')}
+              </small>
             </span>
           </div>
         }
@@ -531,7 +562,7 @@ export function NetworkToolsPage() {
                 className={cn('pb-tools-tab-btn', active && 'is-active')}
                 onClick={() => switchTab(item.id)}
                 onKeyDown={(event) => onTabKeyDown(event, index)}
-                title={t(item.hint)}
+                title={item.id === 'dnsleak' && directMode ? t('当前模式不可用') : t(item.hint)}
               >
                 <Icon name={item.icon} size={15} />
                 <span>{t(item.label)}</span>
@@ -576,9 +607,11 @@ export function NetworkToolsPage() {
           >
             {visited.has(item.id) && <>
             {item.id === 'guide' && (
-              <GuideTab setTab={switchTab} isConnected={isConnected} nodeLabel={nodeLabel} />
+              <GuideTab setTab={switchTab} isConnected={isConnected} directMode={directMode} nodeLabel={nodeLabel} />
             )}
-            {item.id === 'iplookup' && <IpLookupTab active={tab === 'iplookup'} />}
+            {item.id === 'iplookup' && (
+              <IpLookupTab active={tab === 'iplookup'} connected={isConnected} directMode={directMode} />
+            )}
             {item.id === 'ping' && <PingTab meta={meta} />}
             {item.id === 'portscan' && <PortScanTab meta={meta} />}
             {item.id === 'sitecheck' && <SiteCheckTab meta={meta} metaLoading={metaLoading} />}
@@ -589,7 +622,9 @@ export function NetworkToolsPage() {
                 direct={status?.mode === 'direct'}
               />
             )}
-            {item.id === 'speedtest' && <SpeedTestTab meta={meta} isConnected={isConnected} />}
+            {item.id === 'speedtest' && (
+              <SpeedTestTab meta={meta} isConnected={isConnected} directMode={directMode} />
+            )}
             {item.id === 'crypto' && <CryptoTab />}
             {item.id === 'cert' && <CertTab />}
             </>}
