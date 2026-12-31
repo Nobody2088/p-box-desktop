@@ -24,9 +24,16 @@ function adapter(platform,run,dir){
   const command=args=>exec('/usr/sbin/networksetup',args)
   const snapshot=require('./proxy-reader.cjs').reader(dir)
   return {
-   readBatch:snapshot,
-   writeBatch:snapshot && require('./proxy-batch.cjs').writer(dir),
-   async refreshBatch(changes){checked(await this.writeBatch(changes),'系统代理恢复尚未生效，请重试')},
+   // Only networksetup writes on macOS. The native reader never requests
+   // authorization. A 0.0.8 journal can still contain a committed restore
+   // that needs applying; reassert just the verified field, not a new lease.
+   async refreshBatch(changes){
+    for(const {key,expected} of changes){
+     checked(equal(await this.read(key),expected),'系统代理被其他应用修改')
+     await this.write(key,expected,expected)
+     checked(equal(await this.read(key),expected),'系统代理恢复尚未生效，请重试')
+    }
+   },
    // Snapshot queries are independent. Keep writes serialized: networksetup
    // commits shared SystemConfiguration dictionaries.
    async snapshot(keys){
@@ -38,10 +45,10 @@ function adapter(platform,run,dir){
      for(let i=0;i<existing.length;i+=4)
       await Promise.all(existing.slice(i,i+4).map(async j=>{values[j]=await this.read(keys[j],true)}))
      return values
-    }catch{/* CLI fallback retains original credential and format checks. */}
+     }catch{/* CLI fallback retains original credential and format checks. */}
     const values=[]
     for(let i=0;i<keys.length;i+=4)
-     values.push(...await Promise.all(keys.slice(i,i+4).map(key=>this.read(key))))
+     values.push(...await Promise.all(keys.slice(i,i+4).map(key=>this.read(key,true))))
     return values
    },
    async entries(){
@@ -51,6 +58,7 @@ function adapter(platform,run,dir){
    },
    async read({service,kind,serviceId},cli=false){
     checked(kinds.includes(kind)&&typeof service==='string','代理快照无效')
+    if(serviceId&&!snapshot)throw Error('无法核实原网络服务，已保留快照')
     if(snapshot&&!cli){
      if(serviceId)return (await snapshot([{service,kind,serviceId}]))[0]
      try{return (await snapshot([{service,kind}]))[0]}catch{/* use networksetup */}
@@ -161,7 +169,9 @@ class Lease {
    // The OS may persist a restore and then fail to apply/notify it. Mark
    // the affected keys before committing, including across process death.
    const affected=new Set(changes.map(c=>c.key))
-   if(!rollback)await this.save(rows.map(r=>affected.has(r.key)?{...r,pendingApply:true}:r))
+   // A failed enable may itself need a retry after rollback. Journal the
+   // original baseline, not the previous local port we are rolling back to.
+   await this.save((rollback||rows).map(r=>affected.has(r.key)?{...r,pendingApply:true}:r))
    if(!await this.commitBatch(changes))return null
   }else if(refresh.length)await this.os.refreshBatch(refresh)
   if(!rollback)await this.save([])
@@ -170,10 +180,10 @@ class Lease {
  async restore(rollback=undefined){
   // When reverting a failed port change, keep the original journal intact
   // until enable() atomically restores the previous lease.
-  const rows=rollback||await this.load()
+  const rows=rollback?rollback.map(r=>({...r,before:r.previous})):await this.load()
   const result=await this.restoreBatch(rows,rollback)
   if(result!==null)return result
-  const pending=[]
+  const pending=[],disabled=new Map()
   let conflicts=0
   // On Windows ProxyEnable and ProxyServer form one setting. Never disable a
   // server the user chose while our lease was active.
@@ -191,11 +201,16 @@ class Lease {
     await this.os.write(r.key,r.before,now)
     const current=await this.os.read(r.key)
     checked(this.os.restored?this.os.restored(current,r.before):equal(current,r.before),'恢复校验失败')
+    // networksetup cannot erase a server. Only attest the exact endpoint
+    // we disabled, after a successful service-ID checked readback.
+    if(r.key.serviceId && r.before?.on===false && !r.before.host && r.applied?.on && equal(current,{...r.applied,on:false}))
+     disabled.set(r,current)
    }catch{pending.unshift(r)}
   }
   if(rows.length)await this.os.notify?.()
   if(!rollback)await this.save(pending)
   checked(!pending.length,'系统代理未完全恢复，快照已保留，请重试关闭系统代理')
+  if(!rollback && !conflicts && disabled.size)this.onCliRestore?.(rows,disabled)
   return conflicts
  }
  async enable(port){
@@ -223,8 +238,7 @@ class Lease {
    }
    await this.save(rows.map(({previous,...r})=>r))
   }catch(e){
-   const rollback=rows.map(r=>({...r,before:r.previous}))
-   try{await this.restore(rollback);await this.save(initial)}
+   try{await this.restore(rows);await this.save(initial)}
     catch{throw Error('系统代理设置和恢复失败，快照已保留')}
    throw e
   }

@@ -40,7 +40,7 @@ function placeLabel(geo: NodeAddressGeo | null | undefined, lang: 'zh' | 'en') {
 
 function useAddress(node: NodeItem | null, current: boolean, enabled: boolean, route = '', lang = 'zh') {
   const [generation, setGeneration] = useState(0)
-  const [result, setResult] = useState<{ key: string; data?: Result }>()
+  const [result, setResult] = useState<{ key: string; data?: Result; status?: number }>()
   const id = node?.id
   const key = JSON.stringify([id, node?.name, node?.server, node?.serverPort, current, enabled, route, generation, lang])
   useEffect(() => {
@@ -50,14 +50,15 @@ function useAddress(node: NodeItem | null, current: boolean, enabled: boolean, r
     const timer = window.setTimeout(() => {
       void api.nodeAddress(id, current, ctrl.signal, lang).then(data => {
         if (!ctrl.signal.aborted) setResult({key, data})
-      }).catch(() => {
-        if (!ctrl.signal.aborted) setResult({key})
+      }).catch(error => {
+        if (!ctrl.signal.aborted) setResult({key, status: error?.status})
       })
     }, current ? 450 : 40)
     return () => { clearTimeout(timer); ctrl.abort() }
   }, [key, id, current, enabled])
   const done = result?.key === key
-  return { data: done ? result?.data : undefined, loading: !!id && enabled && !done, refresh: () => setGeneration(g => g + 1) }
+  return { data: done ? result?.data : undefined, statusCode: done ? result?.status : undefined,
+    loading: !!id && enabled && !done, refresh: () => setGeneration(g => g + 1) }
 }
 
 function useAddressLabels() {
@@ -70,9 +71,27 @@ function useAddressLabels() {
       notify('success', tr('IP 已复制', 'IP copied'))
     } catch { notify('error', tr('复制失败，请检查剪贴板权限', 'Copy failed. Check clipboard access.')) }
   }
+  function failure(data?: Result, statusCode?: number) {
+    if (statusCode === 408 || data?.error === 'timeout') return tr('检测超时', 'Timed out')
+    if (statusCode === 429) return tr('检测繁忙，请重试', 'Busy, retry')
+    if (statusCode === 409) return tr('节点已切换或不可用', 'Node changed or offline')
+    if (statusCode === 0) return tr('引擎未响应', 'Engine unavailable')
+    switch (data?.reason) {
+      case 'config': return tr('节点配置无效', 'Invalid node config')
+      case 'core': return tr('探测核心启动失败', 'Probe failed to start')
+      case 'provider': return tr('查询服务不可用', 'IP service unavailable')
+      case 'rate': return tr('查询服务限流，稍后重试', 'Rate limited, retry later')
+      case 'dns': return tr('域名解析失败', 'DNS failed')
+      case 'ipv6': return tr('IPv6 不可用', 'IPv6 unavailable')
+      case 'tls': return tr('TLS 握手失败', 'TLS failed')
+      case 'reality': return tr('REALITY 验证失败', 'REALITY failed')
+      case 'connection': return tr('节点连接失败', 'Connection failed')
+      default: return tr('检测失败', 'Unavailable')
+    }
+  }
   return { tr, copy, entry: tr('入口 IP', 'Entry IP'), exit: tr('落地 IP', 'Exit IP'),
     wait: tr('检测中…', 'Checking…'), failed: tr('检测失败', 'Unavailable'),
-    timeout: tr('检测超时', 'Timed out'), refreshLabel: tr('重新检测 IP', 'Refresh IPs'),
+    failure, refreshLabel: tr('重新检测 IP', 'Refresh IPs'),
     locating: tr('定位中…', 'Locating…'), unknownLocation: tr('位置未知', 'Location unknown'),
     entryGeoHint: tr('地理位置来自首个入口候选 IP', 'Location of the first entry candidate IP'),
     targetGeoHint: tr('地理位置来自首个目标节点候选 IP', 'Location of the first target-node candidate IP'),
@@ -80,20 +99,20 @@ function useAddressLabels() {
     geoUnknownHint: tr('未获取到该 IP 的地理位置，可重新检测', 'No location was returned for this IP. Try refreshing.'),
     formatPlace: (geo: NodeAddressGeo | null | undefined) => placeLabel(geo, lang), lang,
     candidate: tr('域名解析候选，实际拨号可能不同', 'DNS candidates, not confirmed dial addresses'),
-    detail: tr('落地 IP 通过该节点独立连接 ipwho.is 实测，入口 IP 地理位置由本机查询 ipwho.is；结果可能与已有会话不同。', 'The exit IP is measured through a separate connection via this node; entry locations are resolved directly by ipwho.is. Existing sessions may differ.') }
+    detail: tr('落地 IP 经该节点查询 ipwho.is，失败时依次尝试 ipify、IPinfo 和 ipapi.co，成功即停。备用结果使用离线国家或地区数据。入口位置由本机查询 ipwho.is。', 'Exit IP is measured through this node using ipwho.is, then ipify, IPinfo and ipapi.co only as needed. Backup locations use offline country data. Entry locations are checked directly with ipwho.is.') }
 }
 
 export function HomeAddress() {
-  const {currentNode, status, isConnected, nodes} = usePbox()
-  const { tr, copy, entry, exit, wait, failed, timeout, refreshLabel, candidate, detail, lang, locating,
+  const {currentNode, status, isConnected, nodes, transition} = usePbox()
+  const { tr, copy, entry, exit, wait, failure, refreshLabel, candidate, detail, lang, locating,
     unknownLocation, entryGeoHint, exitGeoHint, geoUnknownHint, formatPlace } = useAddressLabels()
   const policy = status?.egress
   const balanced = policy?.follow && !['single', 'failover'].includes(policy.strategy)
   const direct = status?.mode === 'direct'
-  const enabled = !!currentNode && isConnected && !direct && !balanced
-  const { data, loading, refresh } = useAddress(currentNode, true, enabled, JSON.stringify([status?.startTime, status?.mode, policy]), lang)
+  const enabled = !!currentNode && isConnected && !transition && !direct && !balanced
+  const { data, statusCode, loading, refresh } = useAddress(currentNode, true, enabled, JSON.stringify([status?.startTime, status?.mode, policy]), lang)
   const idle = balanced ? tr('多出口', 'Multiple') : !nodes.length ? '—' : direct ? tr('直连模式', 'Direct') :
-    !isConnected ? tr('未连接', 'Offline') : !currentNode ? tr('等待节点', 'Pending') : ''
+    transition ? tr('等待连接状态', 'Pending') : !isConnected ? tr('未连接', 'Offline') : !currentNode ? tr('等待节点', 'Pending') : ''
   const entryIps = data?.entryIps ?? (currentNode && !balanced && !policy?.follow && currentNode.type !== 'mieru' && literal(currentNode.server) ? [currentNode.server] : [])
   const entryHint = data?.candidate ? candidate + '\n' : ''
   const showGeo = enabled || !!data
@@ -116,7 +135,7 @@ export function HomeAddress() {
       {renderIp(entryIps, entryHint + (data?.hops ? tr('前置节点 · 目标 ', 'Front · Target ') + data.targetIps.join(', ') + '\n' : ''), idle || '—')}
       {renderGeo(data?.entryGeo, entryIps.length > 0, entryGeoHint)}</div>
     <div><small title={detail}>{exit}{data?.exit ? tr('（实测）',' · Probe') : ''}</small>
-      {renderIp(data?.exit ? [data.exit] : [], detail + '\n', idle || (data?.error === 'timeout' ? timeout : failed))}
+      {renderIp(data?.exit ? [data.exit] : [], detail + '\n', idle || failure(data, statusCode))}
       {renderGeo(data?.exitGeo, !!data?.exit, exitGeoHint)}</div>
     <button type="button" className="pb-ip-refresh" title={refreshLabel + ' · ' + detail} aria-label={refreshLabel}
       disabled={!enabled || loading} onClick={refresh}><Icon name="refresh-cw" size={14}/></button>
@@ -126,9 +145,9 @@ export function HomeAddress() {
 export function NodeAddressModal({ id, onClose }: { id: string; onClose: () => void }) {
   const {nodes} = usePbox()
   const node = nodes.find(n => n.id === id && n.enabled !== false) ?? null
-  const { tr, copy, entry, exit, wait, failed, timeout, refreshLabel, candidate, detail, lang, unknownLocation,
+  const { tr, copy, entry, exit, wait, failed, failure, refreshLabel, candidate, detail, lang, unknownLocation,
     entryGeoHint, targetGeoHint, exitGeoHint, geoUnknownHint, formatPlace } = useAddressLabels()
-  const { data, loading, refresh } = useAddress(node, false, !!node, '', lang)
+  const { data, statusCode, loading, refresh } = useAddress(node, false, !!node, '', lang)
   function row(label: string, ips: string[] = [], resolved = false, empty = failed,
     geo?: NodeAddressGeo | null, geoHint = '') {
     return <div className="pb-ip-row">
@@ -148,7 +167,7 @@ export function NodeAddressModal({ id, onClose }: { id: string; onClose: () => v
       {!node ? tr('节点不可用或已移除', 'Node unavailable or removed') : <>
         {row(data?.hops ? tr('入口 IP · 前置首跳', 'Entry IP · First hop') : entry, data?.entryIps, data?.candidate, failed, data?.entryGeo, entryGeoHint)}
         {!!data?.hops && row(tr('目标节点 IP', 'Target node IP'), data.targetIps, data.targetCandidate, failed, data?.targetGeo, targetGeoHint)}
-        {row(exit, data?.exit ? [data.exit] : [], false, data?.error === 'timeout' ? timeout : failed, data?.exitGeo, exitGeoHint)}
+        {row(exit, data?.exit ? [data.exit] : [], false, failure(data, statusCode), data?.exitGeo, exitGeoHint)}
         <p>{(data?.candidate || data?.targetCandidate) && <>{candidate}{tr('。','.')}<br/></>}{detail} {tr('不改变当前连接，不使用直连回退。','Your active connection stays unchanged. No direct fallback.')}</p>
       </>}
     </div>

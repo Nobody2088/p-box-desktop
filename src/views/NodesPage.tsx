@@ -2883,8 +2883,13 @@ export function NodesPage() {
     if (rowLocked || pendingRef.current || subsLoading) return
     setRefreshing(true)
     try {
-      await refreshNodes()
+      const nodesRead = await refreshNodes()
+      if (nodesRead === undefined) return
       await loadSubscriptions({ silent: true })
+      if (!nodesRead) {
+        notify('error', t('刷新节点列表失败'), t('请稍后重试'))
+        return
+      }
       notify('success', t('已刷新'), t('节点与订阅列表已同步'))
     } catch (err) {
       notify('error', t('刷新失败'), t('订阅列表读取失败：{message}', { message: hideSubscriptionUrls(errorMessage(err)) }))
@@ -3428,7 +3433,7 @@ export function NodesPage() {
               />
               <button type="button" className="pb-node-ip" disabled={node.enabled === false}
                 aria-label={(isEn ? 'Check node IPs: ' : '检测节点 IP：') + displayName}
-                title={isEn ? 'Check entry and exit IPs via ipwho.is' : '查看入口 IP 与落地 IP（通过 ipwho.is 检测）'}
+                title={isEn ? 'Check entry and exit IPs' : '查看入口 IP 与落地 IP'}
                 onClick={() => setModal({type:'node-ip',id:node.id})}><Icon name="globe" size={14}/></button>
               <button
                 type="button"

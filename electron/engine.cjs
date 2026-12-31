@@ -419,6 +419,8 @@ function requestJson(port, requestPath, options = {}) {
       },
       (res) => {
         const chunks = [];
+        res.once('aborted', () => reject(new Error('核心响应中断')));
+        res.once('error', reject);
         res.on('data', (chunk) => chunks.push(chunk));
         res.on('end', () => {
           const text = Buffer.concat(chunks).toString('utf8');
@@ -446,6 +448,7 @@ function runCommand(file, args, timeout = 15_000, signal) {
     execFile(file, args, { timeout, signal, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
       resolve({
         ok: !err,
+        exited: !err || (Number.isInteger(err.code) && !err.killed),
         code: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
         stdout: String(stdout || ''),
         stderr: String(stderr || ''),
@@ -2298,8 +2301,9 @@ class StandaloneEngine {
         Promise.all(ports.map((port, i) => probe.realPing(port, url, signal, timeout, reason => { failures[i] ||= reason; }))), signal, failures);
     } catch (error) {
       signal.throwIfAborted();
+      if (error.code === 'PROBE_CORE') throw error;
       // A bad outbound must not mark every other node as unreachable.
-      if (nodes.length > 1) {
+      if (nodes.length > 1 && error.code === 'PROBE_CONFIG') {
         const size = Math.floor(nodes.length / 2);
         if (size <= 10) {
           for (let i = 0; i < nodes.length; i += 10)
@@ -2310,7 +2314,8 @@ class StandaloneEngine {
         }
         return;
       }
-      failures[0] = error.message.includes('配置校验失败') ? 'config' : 'core';
+      if (nodes.length > 1) throw error;
+      failures[0] = error.code === 'PROBE_CONFIG' ? 'config' : 'core';
       this._engineLog(probe.failureLabels[failures[0]]);
       delays = [0];
     }
@@ -2775,6 +2780,8 @@ class StandaloneEngine {
         }, signal, failures);
       } catch (error) {
         signal.throwIfAborted();
+        if (error.code === 'PROBE_CORE') throw error;
+        if (error.code === 'PROBE_CONFIG') failures[0] = 'config';
         failure = error;
       }
       const testedAt = nowIso();
@@ -2787,12 +2794,12 @@ class StandaloneEngine {
 
   async _withProbeCore(nodes, measure, signal = this._probeAbort.signal, failures = [], makeConfig = probe.config) {
     signal.throwIfAborted();
-    const bin = this.coreBin();
-    const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pbox-speed-'));
-    let child;
+    let child, tempDir, measuring = false, exited = false;
     const onCancel = () => child?.kill('SIGTERM');
     const used = new Set();
     try {
+      const bin = this.coreBin();
+      tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pbox-speed-'));
       let attempts = 0;
       while (used.size <= nodes.length) {
         if (++attempts > nodes.length * 2 + 16) throw Error('无法分配测速端口');
@@ -2809,7 +2816,8 @@ class StandaloneEngine {
       await fsp.writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
       const checked = await runCommand(bin, ['check', '-c', configPath], 15_000, signal);
       if (!checked.ok) {
-        throw new Error('测速配置校验失败');
+        if (checked.exited) throw Object.assign(new Error('测速配置校验失败'), { code: 'PROBE_CONFIG' });
+        throw new Error('无法执行测速核心校验');
       }
       signal.throwIfAborted();
       const env = { ...process.env };
@@ -2822,7 +2830,6 @@ class StandaloneEngine {
       });
       signal.addEventListener('abort', onCancel, { once: true });
       const started = Date.now();
-      let exited = false;
       probe.probeLog(child.stdout, failures, nodes.length);
       probe.probeLog(child.stderr, failures, nodes.length);
       child.once('error', () => { exited = true; });
@@ -2836,6 +2843,7 @@ class StandaloneEngine {
           const probe = await requestJson(controllerPort, '/version', {
             headers: { Authorization: `Bearer ${secret}` },
             timeout: 800,
+            signal,
           });
           if (probe.status === 200) {
             ready = true;
@@ -2852,7 +2860,16 @@ class StandaloneEngine {
       await probeSleep(Math.max(0, 1000 - (Date.now() - started)), undefined, { signal });
       signal.throwIfAborted();
       if (exited) throw Error('临时测速核心提前退出');
-      return await measure(ports);
+      measuring = true;
+      const result = await measure(ports);
+      if (exited) throw Error('临时测速核心提前退出');
+      return result;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error.code === 'PROBE_CONFIG' || (measuring && !exited)) throw error;
+      // A local startup failure is not evidence against any node. Never expose
+      // filesystem paths or process diagnostics, or retry it once per outbound.
+      throw Object.assign(new HttpError(502, probe.failureLabels.core), { code: 'PROBE_CORE' });
     } finally {
       signal.removeEventListener('abort', onCancel);
       if (child) {

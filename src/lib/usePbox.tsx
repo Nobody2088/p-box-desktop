@@ -116,7 +116,7 @@ interface PboxContextValue {
   notify: (kind: ToastMessage['kind'], title: string, message?: string) => void
   refresh: () => Promise<void>
   refreshRules: () => Promise<void>
-  refreshNodes: () => Promise<void>
+  refreshNodes: () => Promise<boolean | undefined>
   togglePower: (connect?: boolean) => Promise<void>
   setMode: (mode: string) => Promise<void>
   followEgress: () => Promise<void>
@@ -259,9 +259,11 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     const [proxiesRes, rulesRes] = await Promise.allSettled([api.proxies(), api.rules()])
     if (token !== generation.current) return
     const p = valueOf(proxiesRes)
-    if (p && p.proxies && typeof p.proxies === 'object') setProxies(p.proxies)
+    const selectorsRead = !!p?.proxies && typeof p.proxies === 'object'
+    setProxies(selectorsRead ? p.proxies : {})
     const r = valueOf(rulesRes)
     if (r && Array.isArray(r.rules)) setRules(r.rules)
+    return selectorsRead
   }, [])
 
   const refreshAllInner = useCallback(async () => {
@@ -290,9 +292,11 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     if (info) setSystemInfo(info)
     const stats = valueOf(statsRes)
     if (stats) setRouteStats(stats)
+    let selectorsRead = true
     if (st?.running) {
-      await refreshRuntimeData()
+      selectorsRead = !!(await refreshRuntimeData())
     } else {
+      if (st) setProxies({}) // An offline status supersedes the previous live selector.
       // The core is stopped: try reading cached rules when a previous session left them.
       try {
         const r = await api.rules()
@@ -301,7 +305,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         // expected when everything is stopped
       }
     }
-    return st
+    return { status: st, complete: !!st && Array.isArray(n) && selectorsRead }
   }, [refreshRuntimeData])
 
   const boot = useCallback(async (forceRestart = false) => {
@@ -317,7 +321,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
       if (!rt) throw new Error(translate('shell', '无法初始化 P-BOX 运行时'))
       setRuntimeState(rt)
       setRuntimeVersion((v) => v + 1)
-      const st = await refreshAllInner()
+      const st = (await refreshAllInner())?.status
       prevRunningRef.current = st?.running ?? null
       autoTried.current = autoTried.current || rt.firstLaunch === false || forceRestart || !st
       setActivities([{ id: ++activitySeq.current, at: Date.now(), kind: 'info', text: 'P-BOX 本机引擎已就绪' }])
@@ -618,18 +622,30 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     [addActivity, errText, notifySource, refreshRuntimeData, status, waitForStatus, pending, syncStatus],
   )
 
+  // The engine has committed the selection. The previous selector snapshot is
+  // no longer authoritative, even if one or both subsequent reads fail.
+  const syncSelection = useCallback(async (manualName?: string) => {
+    setProxies({})
+    setStatus(prev => prev && ({
+      ...prev,
+      selectedNode: manualName ?? prev.selectedNode,
+      egress: prev.egress && { ...prev.egress, follow: manualName === undefined },
+    }))
+    await Promise.all([refreshRuntimeData(), syncStatus()])
+  }, [refreshRuntimeData, syncStatus])
+
   const followEgress = useCallback(async()=>{
     if (busyRef.current || pending) return
     setBusy('node')
     try {
       await api.followEgress()
-      await Promise.all([refreshRuntimeData(),syncStatus()])
+      await syncSelection()
       notifySource('success', { title: '已跟随策略出口' })
     } catch (err) {
       await syncStatus()
       notifySource('error', { title: '跟随失败', message: errText(err) })
     } finally { setBusy(null) }
-  },[errText,notifySource,refreshRuntimeData,pending,syncStatus])
+  },[errText,notifySource,syncSelection,pending,syncStatus])
 
   const selectNode = useCallback(
     async (name: string, confirmed=false) => {
@@ -638,8 +654,8 @@ export function PboxProvider({ children }: { children: ReactNode }) {
       if (status?.egress?.follow && !confirmed && !window.confirm(translate('shell', '手选节点会退出自动策略，绕过默认出口的主备与前置链。要固定到此节点吗？'))) return
       setBusy('node')
       try {
-        await api.selectNode(name)
-        await Promise.all([refreshRuntimeData(),syncStatus()])
+        const { selectedNode } = await api.selectNode(name)
+        await syncSelection(selectedNode)
         setPrefs({ lastNode: name })
         const label = nodes.find(node => node.name === name)?.displayName ?? name
         addActivity('node', `已切换到 ${label}`)
@@ -651,7 +667,7 @@ export function PboxProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [addActivity, errText, notifySource, status, refreshRuntimeData, pending, syncStatus, nodes],
+    [addActivity, errText, notifySource, status, syncSelection, pending, syncStatus, nodes],
   )
 
   const refreshNodes = useCallback(async () => {
@@ -664,6 +680,9 @@ export function PboxProvider({ children }: { children: ReactNode }) {
     if (pv?.proxies) setProxies(pv.proxies)
     const cv = valueOf(c)
     if (cv) applyCoreState(cv)
+    // An explicit refresh must report this failure, but a completed mutation
+    // must not be reported as rejected just because rereading the list failed.
+    return Array.isArray(nv)
   }, [])
 
   // The main window and tray share a single run, including all pages and workers.
@@ -894,9 +913,15 @@ export function PboxProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     if (refreshing || busyRef.current) return
+    const token = generation.current
     setRefreshing(true)
     try {
-      await refreshAllInner()
+      const result = await refreshAllInner()
+      if (token !== generation.current || !result) return
+      if (!result.complete) {
+        notifySource('error', { title: '刷新失败', message: result.status ? '请稍后重试' : '无法获取代理状态' })
+        return
+      }
       notifySource('success', { title: '状态已刷新' })
     } catch (err) {
       notifySource('error', { title: '刷新失败', message: errText(err) })

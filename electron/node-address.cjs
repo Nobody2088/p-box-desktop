@@ -2,11 +2,13 @@
 const { BlockList, isIP } = require('node:net')
 const dns = require('node:dns/promises')
 const https = require('node:https')
+const { createHash } = require('node:crypto')
 const { runtimeOutbound } = require('./config/nodes.cjs')
 const egress = require('./config/egress.cjs')
 const mieru = require('./config/mieru-front.cjs')
 const probe = require('./node-probe.cjs')
 const { normalizePlace } = require('./place-names.cjs')
+const { countryForIp } = require('./node-country.cjs')
 
 // Do not report local, documentation, transition, benchmark or multicast addresses as public exits.
 const special = new BlockList()
@@ -28,42 +30,75 @@ function geoLanguage(lang) {
   return String(lang || '').toLowerCase().startsWith('en') ? 'en' : 'zh-CN'
 }
 
-async function requestIpwho(url, options, signal) {
+async function requestJson(url, agent, signal) {
+  signal.throwIfAborted()
   const res = await new Promise((resolve, reject) => {
     https.get(url, {
-      ...options, signal,
-      headers: { Accept: 'application/json', Connection: 'close' },
+      agent, signal,
+      headers: { Accept: 'application/json', 'User-Agent': 'P-BOX Desktop', 'Cache-Control': 'no-cache', Connection: 'close' },
     }, resolve).on('error', reject)
   })
+  if (res.statusCode === 429) {
+    const retry = res.headers['retry-after']
+    const wait = /^\d+$/.test(retry) ? Number(retry)*1000 : Date.parse(retry)-Date.now()
+    res.destroy()
+    throw Object.assign(Error('rate'), { code:'IP_RATE', wait:Math.min(300000,Math.max(1000,wait || 30000)) })
+  }
   if (res.statusCode !== 200 || !/^application\/json\b/i.test(res.headers['content-type'] || '')) {
     res.destroy()
     throw Error('response')
   }
-  let data = ''
+  const chunks = []
+  let bytes = 0
   for await (const chunk of res) {
-    data += chunk.toString()
-    if (data.length > 4096) throw Error('length')
+    bytes += Buffer.byteLength(chunk)
+    if (bytes > 4096) throw Error('length')
+    chunks.push(Buffer.from(chunk))
   }
+  signal.throwIfAborted()
   if (!res.complete) throw Error('response')
-  const result = JSON.parse(data)
-  if (result?.success !== true) throw Error('response')
-  return result
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-// Exit address and its geolocation come from the same request through the
-// node, so the displayed city always belongs to the measured exit IP.
-async function exitDetails(port, signal, lang = 'zh-CN') {
+// Short-lived, bounded process-local data. Never cache an exit address or
+// keep node configurations in a persistent key.
+const sessions = new WeakMap()
+function remember(map, key, value) {
+  if (map.size >= 128) map.delete(map.keys().next().value)
+  map.set(key, value)
+}
+
+// Try one service at a time, always over the same fixed outbound. The sum
+// of deadlines fits the overall budget including temporary core startup.
+async function exitDetails(port, signal = AbortSignal.timeout(12000), lang = 'zh-CN', cooldown = new Map(), pathId = '') {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('port')
-  const agent = probe.agentFor(port, 8000)
-  try {
-    const result = await requestIpwho(
-      `https://ipwho.is/?lang=${geoLanguage(lang)}&fields=${GEO_FIELDS}`,
-      { agent },
-      signal,
-    )
-    if (!publicIp(result.ip)) throw Error('address')
-    return { ip: result.ip, geo: normalizePlace(result, geoLanguage(lang)) }
-  } finally { agent.destroy() }
+  const primary = `https://ipwho.is/?lang=${geoLanguage(lang)}&fields=${GEO_FIELDS}`
+  const providers = [[primary,3500], ['https://api64.ipify.org/?format=json',3000],
+    ['https://ipinfo.io/json',2450], ['https://ipapi.co/json/',2450]]
+  let lastError
+  for (const [url,ms] of providers) {
+    signal.throwIfAborted()
+    const key = pathId+':'+new URL(url).hostname
+    if (cooldown.get(key)>Date.now()) continue
+    const deadline = AbortSignal.timeout(ms)
+    const agent = probe.agentFor(port, ms)
+    // agent-base otherwise infers the protocol from a JS stack trace.
+    agent.protocol = 'https:'
+    try {
+      const result = await requestJson(url, agent, AbortSignal.any([signal, deadline]))
+      if (!publicIp(result?.ip) || result.error || result.success === false || (url === primary && result.success !== true)) throw Error('response')
+      if (url === primary) return { ip: result.ip, geo: normalizePlace(result, geoLanguage(lang)) }
+      // Never submit a measured exit to a direct location lookup.
+      const countryCode = countryForIp(result.ip)
+      return { ip: result.ip, geo: countryCode ? { countryCode, city:'', country:'' } : null }
+    } catch (err) {
+      signal.throwIfAborted()
+      if (err.code === 'IP_RATE') remember(cooldown,key,Date.now()+err.wait)
+      else lastError = deadline.aborted ? deadline.reason : err
+    } finally { agent.destroy() }
+  }
+  // A mixed set of timeouts, invalid replies and 429s does not prove rate limiting.
+  throw lastError || Object.assign(Error('rate'),{code:'IP_RATE'})
 }
 
 async function exitAddress(port, signal) {
@@ -78,9 +113,9 @@ async function lookupPlace(ip, lang = 'zh-CN', signal, timeoutMs = 4000) {
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
   try {
     const language = geoLanguage(lang)
-    const result = await requestIpwho(
+    const result = await requestJson(
       `https://ipwho.is/${encodeURIComponent(ip)}?lang=${language}&fields=${GEO_FIELDS}`,
-      { agent: false },
+      false,
       requestSignal,
     )
     if (result.ip !== ip) return null
@@ -150,34 +185,87 @@ function fixedConfig(path, ports, controller, secret) {
   return config
 }
 
-async function inspect(engine, id, current, socket, lang = 'zh-CN') {
-  const controller = new AbortController()
-  const timeout = AbortSignal.timeout(14000)
-  const signal = AbortSignal.any([controller.signal, engine._probeAbort.signal, timeout])
-  const cancel = () => controller.abort()
-  socket?.once('close', cancel)
-  try {
-    const path = await pathFor(engine, id, current)
-    const child = engine.child
+async function measure(engine, path, lang, signal, session, pathId) {
+    async function location(ips) {
+      if (!ips[0]) return null
+      const key = lang+':'+ips[0]
+      const hit = session.places.get(key)
+      if (hit?.until>Date.now()) return hit.value
+      const value = await lookupPlace(ips[0],lang,signal)
+      if (value) remember(session.places,key,{value,until:Date.now()+600000})
+      return value
+    }
     const entry = path[0].server
     const target = path.at(-1).server
     const entryCandidates = candidates(entry)
     const targetCandidates = target !== entry ? candidates(target) : Promise.resolve([])
-    const exitProbe = engine._withProbeCore([path.at(-1)], ([port]) => exitDetails(port, signal, lang), signal, [],
-      (_, ...args) => fixedConfig(path, ...args)).catch(() => null)
+    const failures = []
+    let reason, measuring = false
+    const exitProbe = engine._withProbeCore([path.at(-1)], ([port]) => {
+      measuring = true
+      return exitDetails(port, signal, lang, session.cooldown, pathId)
+    }, signal, failures, (_, ...args) => fixedConfig(path, ...args)).catch(err => {
+      // Only return a fixed category; a raw exception may include a server or credential.
+      if (signal.aborted || err?.name === 'TimeoutError' || err?.code === 'ETIMEDOUT') reason = 'timeout'
+      else if (err?.code === 'IP_RATE') reason = 'rate'
+      else if (err?.code === 'PROBE_CONFIG') reason = 'config'
+      else if (Object.hasOwn(probe.failureLabels, failures[0])) reason = failures[0]
+      else if (err?.code === 'PROBE_CORE' || !measuring) reason = 'core'
+      else if (/^ERR_(TLS|SSL)|CERT_/.test(err?.code || '')) reason = 'tls'
+      else reason = 'provider'
+      return null
+    })
     const [entryIps, targetIps, exitInfo, entryGeo, targetGeo] = await Promise.all([
       entryCandidates, targetCandidates,
       exitProbe,
-      entryCandidates.then(ips => ips[0] ? lookupPlace(ips[0], lang, signal) : null),
-      targetCandidates.then(ips => ips[0] ? lookupPlace(ips[0], lang, signal) : null),
+      entryCandidates.then(location), targetCandidates.then(location),
     ])
     const exit = exitInfo?.ip || null
     const hops = path.length - 1
-    if ((current && engine.child !== child) || JSON.stringify(path) !== JSON.stringify(await pathFor(engine, id, current))) throw Error('changed')
     return { entryIps, targetIps: entry === target ? entryIps : targetIps, hops,
-      candidate:!isIP(entry), targetCandidate:!isIP(target), exit, error:exit ? null : timeout.aborted ? 'timeout' : 'failed',
+      candidate:!isIP(entry), targetCandidate:!isIP(target), exit, reason, error:exit ? null : reason === 'timeout' ? 'timeout' : 'failed',
       entryGeo, targetGeo: hops > 0 ? (target === entry ? entryGeo : targetGeo) : null,
       exitGeo: exitInfo?.geo || null }
-  } finally { socket?.off('close', cancel) }
+}
+
+async function inspect(engine, id, current, socket, lang = 'zh-CN') {
+  let session = sessions.get(engine)
+  if (!session) {
+    session = { jobs:new Map(), places:new Map(), cooldown:new Map() }
+    sessions.set(engine,session)
+  }
+  let job, cancelled = false
+  const cancel = () => {
+    if (cancelled) return
+    cancelled = true
+    if (job && --job.users===0) job.controller.abort()
+  }
+  socket?.once('close',cancel)
+  try {
+    const child = engine.child
+    const path = await pathFor(engine,id,current)
+    if (cancelled || socket?.destroyed || (current && child!==engine.child)) throw Error('changed')
+    const pathId = createHash('sha256').update(JSON.stringify(path)).digest('hex')
+    const language = geoLanguage(lang), key = pathId+':'+language
+    job = session.jobs.get(key)
+    if (!job || job.child!==child || job.controller.signal.aborted) {
+      const controller = new AbortController()
+      const signal = AbortSignal.any([controller.signal, engine._probeAbort.signal, AbortSignal.timeout(14000)])
+      job = { controller, child, users:0 }
+      job.promise = measure(engine,path,language,signal,session,pathId).finally(()=>{
+        if (session.jobs.get(key)===job) session.jobs.delete(key)
+      })
+      session.jobs.set(key,job)
+    }
+    job.users++
+    const result = await job.promise
+    engine._probeAbort.signal.throwIfAborted()
+    if (cancelled || JSON.stringify(path)!==JSON.stringify(await pathFor(engine,id,current)) ||
+        (current && child!==engine.child)) throw Error('changed')
+    return result
+  } finally {
+    socket?.off('close',cancel)
+    if (job && !cancelled) job.users--
+  }
 }
 module.exports = { inspect, exitAddress, exitDetails, lookupPlace, publicIp, pathFor, fixedConfig, candidates }

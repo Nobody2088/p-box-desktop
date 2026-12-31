@@ -177,6 +177,7 @@ const config = {
   files: [
     'dist/**/*',
     'electron/**/*',
+    '!electron/proxy-batch.bin', // Stale output from the removed 0.0.8 writer.
     'package.json',
     '!node_modules/**/*',
     '!**/*.map',

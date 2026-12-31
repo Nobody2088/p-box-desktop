@@ -22,7 +22,5 @@ for(const [target,digest] of Object.entries(integrity)){
 }
 execFileSync('go',['build','-trimpath','-buildvcs=false','-ldflags=-s -w -buildid= -X main.expected='+integrity['win32-x64'],'-o','electron/tun-launcher.bin','native/tun/main_windows.go'],{cwd:root,stdio:'inherit',env:{...process.env,GOOS:'windows',GOARCH:'amd64',CGO_ENABLED:'0'}})
 if(process.platform==='darwin'){
- for(const name of ['read','batch']){
-  execFileSync('/usr/bin/clang',['-Os','-fobjc-arc','-fvisibility=hidden','-framework','Foundation','-framework','SystemConfiguration','-framework','Security','-target','arm64-apple-macos11',`native/proxy/${name}.m`,'-o',`electron/proxy-${name}.bin`],{cwd:root,stdio:'inherit'})
- }
+ execFileSync('/usr/bin/clang',['-Os','-fobjc-arc','-fvisibility=hidden','-framework','Foundation','-framework','SystemConfiguration','-target','arm64-apple-macos11','native/proxy/read.m','-o','electron/proxy-read.bin'],{cwd:root,stdio:'inherit'})
 }

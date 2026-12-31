@@ -10,8 +10,12 @@ async function fingerprint(e,lease){
   const values=await os.snapshot?.(keys) // Include the same service IDs as the journal.
   rows=await Promise.all(keys.map(async(key,i)=>({key,before:values?values[i]:await os.read(key)})))
  }
+ return hashRows(rows,lease)
+}
+function hashRows(rows,lease,disabled){
  if(!rows.length)return null
- return crypto.createHash('sha256').update(JSON.stringify(rows.map(({key,before,applied})=>{
+ return crypto.createHash('sha256').update(JSON.stringify(rows.map(row=>{
+  const {key,applied}=row,before=disabled?.get(row)??row.before
   // networksetup can disable but cannot erase an empty server field.
   const normalized=lease&&!key.serviceId&&before?.on===false&&!before.host&&applied?.on?{...applied,on:false}:before
   if(key.serviceId && typeof before?.on==='boolean')return [key,before.on,before.host,before.port,before.auth]
@@ -107,9 +111,18 @@ function service({app,state,dialog,previous,api=U,requestExit=()=>app.quit()}){
      write(resume,saved)
      if(action==='full')await require('./whole-update.cjs').launch(app,item,nonce,safe)
      else app.relaunch({args:[...(app.isPackaged?[]:[app.getAppPath()]),'--pb-resume='+nonce]})
+     // Shutdown chooses native or CLI writes after the handoff is saved.
+     // Replace the digest only for verified CLI residues of this exact lease.
+     if(saved.baseline)e._lease.onCliRestore=(rows,disabled)=>{
+      delete e._lease.onCliRestore
+      if(hashRows(rows,true)!==saved.baseline)return
+      try{write(resume,{...saved,baseline:hashRows(rows,true,disabled)})}
+      catch{/* Keep the stricter original digest if the handoff cannot be updated. */}
+     }
      done=true
      requestExit()
     }catch(err){
+     if(saved.baseline)delete e._lease.onCliRestore
      fs.rmSync(resume,{force:true})
      u.write('app',old)
      throw err

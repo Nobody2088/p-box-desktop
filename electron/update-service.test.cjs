@@ -91,6 +91,46 @@ test('native proxy resume matches restored empty endpoints and rejects replaceme
  id='replacement'
  a.notEqual(baseline,await fingerprint(engine,false))
 })
+test('resume accepts only the verified CLI residue for the original native service',async t=>{
+ const dir=root(t),base={app:'0.0.7',core:'1.14.10+r1'}
+ const key={service:'test',kind:'webproxy',serviceId:'original'}
+ const before={on:false,host:'',port:0,auth:false},applied={on:true,host:'127.0.0.1',port:7890,auth:false}
+ let current=applied,id=key.serviceId,resumeArg,claims=0
+ const driver={
+  entries:()=>[{service:key.service,kind:key.kind}],
+  snapshot:async keys=>{keys[0].serviceId=id;return [current]},
+  readBatch:async()=>[current],writeBatch:async()=>false,read:async()=>current,
+  write:async()=>{current={...current,on:false}},restored:v=>!v.on&&!v.auth,
+ }
+ const lease=new Lease(dir,driver)
+ await lease.save([{key,before,applied}])
+ const engine={running:true,state:{systemProxy:{enabled:true}},settings:{mixedPort:7890},_lease:lease,
+  _exclusive:fn=>fn(),startCore(){},enableSystemProxy(){claims++}}
+ const app={getPath:()=>dir,getVersion:()=>base.app,relaunch:({args})=>{resumeArg=args.at(-1)},isPackaged:true,quit(){}}
+ const previous=U.create(dir,base)
+ previous.current.app='0.0.8'
+ previous.write('app',{active:'0.0.8',previous:base.app})
+ const update=service({previous,app,state:{engine,engineReady:true},dialog:{showMessageBox:async()=>({response:1})}})
+ await update.ipc('app','rollback')
+ update.dispose()
+ await lease.restore()
+ const next=service({previous:U.create(dir,base),app,state:{engine}})
+ t.after(next.dispose)
+ process.argv.push(resumeArg)
+ try{
+  const disabled={...applied,on:false}
+  a.deepEqual(current,disabled)
+  id='replacement';await next.restore()
+  id=undefined;await next.restore()
+  id=key.serviceId
+  for(const patch of [{port:7891},{host:'other.invalid'},{auth:true},{on:true}]){
+   current={...disabled,...patch};await next.restore()
+  }
+  a.equal(claims,0)
+  current=disabled;await next.restore()
+  a.equal(claims,1)
+ }finally{process.argv.pop()}
+})
 test('non-standard full install paths fail before download',()=>{
  a.throws(()=>require('./whole-update.cjs').location({isPackaged:false}),/installer/)
 })

@@ -2,7 +2,7 @@
 
 A local Electron desktop client for macOS arm64 and Windows x64. MIT licensed application code. The separately built [P-BOX Core](https://github.com/Nobody2088/p-box-core) is a GPL-licensed independent fork with upstream attribution in its repository. No affiliation with upstream projects is implied. The proxy core, rule databases and third-party assets retain their own licenses.
 
-## Install 0.0.8
+## Install 0.0.9
 
 Open [Releases](https://github.com/Nobody2088/p-box-desktop/releases/latest) and select the **mac-arm64.dmg** (Apple silicon) or **win-x64-setup.exe** (64-bit Windows). The application-layer ZIP files are for the built-in updater, not first installs. Existing local prototype builds labelled 1.0.0 require a one-time manual replacement. The public release series starts at **0.0.1**. macOS builds use ad hoc signing only. Windows installers have no Authenticode signature. Verify published file hashes before opening installers.
 
@@ -35,7 +35,7 @@ Install Go 1.26 or newer before building. The renderer build also cross-compiles
 
 ## Build from source
 
-Use Node.js 22, npm and the build requirements of electron-builder on macOS. The [0.0.8 release](https://github.com/Nobody2088/p-box-desktop/releases/tag/v0.0.8) includes the corresponding GPL core source (`P-BOX-Core-1.14.12-r6-source.tar.gz`). Extract it next to this checkout as `../p-box-core` and run `bash ../p-box-core/build.sh darwin-arm64` and `bash ../p-box-core/build.sh win32-x64` with Go 1.26.5 to prepare both pinned helpers. Then run:
+Use Node.js 22, npm and the build requirements of electron-builder on macOS. The [0.0.9 release](https://github.com/Nobody2088/p-box-desktop/releases/tag/v0.0.9) includes the corresponding GPL core source (`P-BOX-Core-1.14.12-r6-source.tar.gz`). Extract it next to this checkout as `../p-box-core` and run `bash ../p-box-core/build.sh darwin-arm64` and `bash ../p-box-core/build.sh win32-x64` with Go 1.26.5 to prepare both pinned helpers. Then run:
 
 ```sh
 npm ci
@@ -82,4 +82,4 @@ Never upload private keys, account credentials, node lists, backups, machine set
 
 After independently validating both platform packages and their bundled ASAR files, run `node scripts/full-manifest.cjs release /path/to/offline-key /path/to/output` on the signing machine. Publish both full ZIP files and their corresponding full-TARGET.json manifests alongside the application-layer update assets. The Ed25519 signature covers the domain P-BOX-full-v1, a zero byte and the exact manifest payload. Keep signing keys offline.
 
-The resource step reads local `out/<target>/tun-agent.bin` helpers from `PBOX_CORE_ROOT` (default `../p-box-core`) when present, or obtains them from the core release, and always checks SHA-256 pins. The current pins match P-BOX Core 1.14.12 revision 6 built with Go 1.26.5 for both desktop targets. On macOS, proxy changes are batched under a SystemConfiguration lock when available. The fallback uses serialized networksetup commands. Both paths verify the result against a fresh snapshot.
+The resource step reads local `out/<target>/tun-agent.bin` helpers from `PBOX_CORE_ROOT` (default `../p-box-core`) when present, or obtains them from the core release, and always checks SHA-256 pins. The current pins match P-BOX Core 1.14.12 revision 6 built with Go 1.26.5 for both desktop targets. On macOS the native proxy reader is read-only. System proxy changes use serialized `networksetup` commands with readback checks. P-BOX does not request or cache administrator credentials for these changes. System policy and temporary TUN privileges are separate.

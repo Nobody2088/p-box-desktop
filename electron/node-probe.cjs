@@ -28,6 +28,9 @@ async function get(agent, url, signal, jar, headers = {}) {
     const target = new URL(url)
     if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password)
       throw Error('测速地址仅支持 http:// 或 https://')
+    // This agent belongs to one sequential probe. Set the scheme on every hop:
+    // agent-base otherwise guesses it from a Node-specific HTTPS stack frame.
+    agent.protocol = target.protocol
     const client = target.protocol === 'https:' ? https : http
     const cookie = jar.getCookieStringSync(target.href)
     const res = await new Promise((resolve, reject) => {
@@ -94,10 +97,14 @@ async function realPing(port, url = PING_URL, cancel, timeout = 5000, report) {
     for (let i = 0; i < 2; i++) {
       const start = performance.now()
       const { res } = await get(agent, url, signal, jar)
+      if (url === PING_URL ? res.statusCode !== 204 : !(res.statusCode >= 200 && res.statusCode < 300)) {
+        res.destroy()
+        throw Error('延迟测试地址返回异常状态')
+      }
       for await (const _chunk of res) { /* GetAsync includes response body time. */ }
       const elapsed = Math.floor(performance.now() - start)
       if (elapsed > 0) times.push(elapsed)
-      await sleep(100, undefined, { signal })
+      if (i === 0) await sleep(100, undefined, { signal })
     }
     return times.length ? Math.min(...times) : 0
   } catch (error) {
@@ -213,6 +220,12 @@ async function download(port, url, timeout, cancel, progress) {
         if (!position || (url === DOWNLOAD_URL && position < 1024)) throw Error('未收到有效的下载数据')
         return meter.result(clock())
       } catch (error) {
+        // Only an active transfer hitting the sampling deadline can return a
+        // partial peak. A failed stream or a timeout during retry is not one.
+        if (res && deadline.signal.aborted && !cancel.aborted) {
+          const result = meter.result(clock())
+          if (result.mbps > 0) return result
+        }
         signal.throwIfAborted()
         if (!resumable || !retryable(error) || attempt >= 2) throw error
         await sleep(Math.floor(Math.random() * (5000 * (attempt + 1) + 1)), undefined, { signal })
@@ -222,8 +235,6 @@ async function download(port, url, timeout, cancel, progress) {
     }
   } catch (error) {
     cancel.throwIfAborted()
-    const result = meter.result(clock())
-    if (result.mbps > 0) return result
     if (signal.aborted) throw Error('下载超时')
     throw error
   } finally {

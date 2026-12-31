@@ -4,6 +4,9 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const http = require('node:http')
+const https = require('node:https')
+const { Readable } = require('node:stream')
+const { EventEmitter } = require('node:events')
 const net = require('node:net')
 const test = require('node:test')
 const { StandaloneEngine } = require('./engine.cjs')
@@ -40,6 +43,140 @@ test('complete 1000ms windows, decimal MB/s and peak rather than average', () =>
   assert.equal(meter.add(2000000, 2100).mbps, 16)
   assert.equal(meter.add(250000, 3100).mbps, 16)
   assert.equal(meter.result(3400).bytes, 3500000)
+})
+
+function reply(cb, statusCode, headers = {}, body = []) {
+  cb(Object.assign(Readable.from(body), { statusCode, headers, setTimeout() {} }))
+  return new EventEmitter()
+}
+
+test('probe: HTTP to HTTPS uses the same SOCKS proxy without stack-based protocol detection', async t => {
+  const seen = []
+  t.mock.method(http, 'get', (_url, {agent}, cb) => {
+    seen.push([agent.protocol, agent.proxy.port])
+    return reply(cb, 302, { location: 'https://fixture.invalid/ok' })
+  })
+  t.mock.method(https, 'get', (_url, {agent}, cb) => {
+    seen.push([agent.protocol, agent.proxy.port])
+    return reply(cb, 204)
+  })
+  const limit = Error.stackTraceLimit
+  try {
+    Error.stackTraceLimit = 0
+    await probe.realPing(23456, 'http://fixture.invalid/start', new AbortController().signal)
+  } finally { Error.stackTraceLimit = limit }
+  assert.deepEqual(seen, [['http:', 23456], ['https:', 23456], ['http:', 23456], ['https:', 23456]])
+})
+
+test('probe: HTTP errors and an unexpected page from the 204 endpoint are not successful delays', async t => {
+  let status
+  t.mock.method(https, 'get', (_url, _options, cb) => reply(cb, status, {}, ['error page']))
+  let clock = 0
+  t.mock.method(performance, 'now', () => ++clock)
+  for (status of [503, 429, 403, 200]) {
+    assert.equal(await probe.realPing(23456, probe.PING_URL, new AbortController().signal), 0, `HTTP ${status}`)
+  }
+  assert.ok(await probe.realPing(23456, 'https://fixture.invalid/custom', new AbortController().signal) > 0)
+})
+
+test('probe: two completed requests have no cancellable wait after the final sample', async t => {
+  const ctrl = new AbortController()
+  let calls = 0, clock = 0
+  t.mock.method(performance, 'now', () => ++clock)
+  t.mock.method(https, 'get', (_url, _options, cb) => {
+    if (++calls === 2) setImmediate(() => ctrl.abort())
+    return reply(cb, 204)
+  })
+  assert.equal(await probe.realPing(23456, probe.PING_URL, ctrl.signal), 1)
+  assert.equal(calls, 2)
+})
+
+test('probe: a peak before a truncated file is not a successful download', async t => {
+  let clock = 0, resumable = false
+  t.mock.method(performance, 'now', () => clock)
+  async function* truncated() {
+    yield Buffer.alloc(1000000)
+    await new Promise(resolve => setImmediate(resolve))
+    clock += 1100
+    yield Buffer.alloc(1000000)
+  }
+  t.mock.method(https, 'get', (_url, {headers}, cb) => resumable && headers.Range
+    ? reply(cb, 206, {'content-range':'bytes 0-0/3000000'})
+    : reply(cb, 200, {'content-length':'3000000'}, truncated()))
+  await assert.rejects(probe.download(23456, probe.DOWNLOAD_URL, 5000, new AbortController().signal), /未下载完整/)
+  // A retry backoff expiring at the deadline is not an active transfer either.
+  clock = 0
+  resumable = true
+  t.mock.method(Math, 'random', () => 0.9)
+  await assert.rejects(probe.download(23456, probe.DOWNLOAD_URL, 100, new AbortController().signal), /下载超时/)
+})
+
+test('probe: a download deadline still returns a completed measurement window', async t => {
+  let clock = 0, expire
+  t.mock.method(performance, 'now', () => clock)
+  const timeout = setTimeout
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (ms === 5000) { expire = fn; return }
+    return timeout(fn, ms, ...args)
+  })
+  async function* slow() {
+    yield Buffer.alloc(1000000)
+    await new Promise(resolve => setImmediate(resolve))
+    clock += 1100
+    yield Buffer.alloc(1024)
+    await new Promise(resolve => setImmediate(resolve))
+    expire()
+  }
+  t.mock.method(https, 'get', (_url, _options, cb) => reply(cb, 200, {'content-length':'3000000'}, slow()))
+  const result = await probe.download(23456, probe.DOWNLOAD_URL, 5000, new AbortController().signal)
+  assert.ok(result.mbps > 0)
+})
+
+test('probe: missing core stops the whole page and preserves previous speed and latency', async t => {
+  const e = setup(t)
+  e.coreBin = () => path.join(e.userDataDir, 'no-such-core')
+  e._normalizeState({nodes:[node('A',12345),node('B',12346)]})
+  const previous = { delay: 34, at: 1, speed: { mbps: 12, bytes: 1500000, durationMs: 1000, testedAt: new Date().toISOString() } }
+  e.state.nodes[0].measurement = structuredClone(previous)
+  const run = t.mock.method(e, '_withProbeCore')
+  await assert.rejects(e.testNodeDelays(['A','B']), { code: 'PROBE_CORE', status: 502, message: /核心/ })
+  assert.equal(run.mock.callCount(), 1)
+  await assert.rejects(e.testNodeDownloadSpeed('A'), { code: 'PROBE_CORE', status: 502, message: /核心/ })
+  assert.deepEqual(e.state.nodes[0].measurement, previous)
+  assert.equal(e.state.nodes[1].measurement, undefined)
+  assert.equal(e._probePorts.size, 0)
+  assert.equal(e._speedTesting, false)
+})
+
+test('probe: configuration rejection still isolates the invalid outbound', async t => {
+  const e = setup(t)
+  e._normalizeState({nodes:[node('A',12345),node('B',12346)]})
+  e._withProbeCore = async nodes => {
+    if (nodes.some(n => n.id === 'B')) throw Object.assign(Error('invalid'), {code:'PROBE_CONFIG'})
+    return [42]
+  }
+  const results = await e.testNodeDelays(['A','B'])
+  assert.equal(results[0].delay, 42)
+  assert.equal(results[1].delayFailure, 'config')
+})
+
+test('probe: truncated controller replies reject rather than stranding the batch', async t => {
+  const e = setup(t)
+  t.mock.method(http, 'request', (_opts, cb) => {
+    const req = new EventEmitter()
+    req.setTimeout = () => {}
+    req.end = () => {
+      const res = new EventEmitter()
+      cb(res)
+      res.emit('data', Buffer.from('{'))
+      res.emit('aborted')
+      res.emit('close')
+    }
+    return req
+  })
+  const job = e._runProbe({}, () => e._coreRequest('GET', '/version'))
+  await assert.rejects(Promise.race([job, new Promise(resolve => setImmediate(resolve))]), /核心响应中断/)
+  assert.equal(e._speedTesting, false)
 })
 
 test('restart, rename, refresh by stable id, explicit failures, same name replacement and rollback', async t => {

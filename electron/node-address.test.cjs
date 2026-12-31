@@ -160,7 +160,7 @@ test('ignore result if live selector changes while checking an IP', async()=>{
   await assert.rejects(inspect(e,'a',true))
 })
 
-test('strict HTTPS response, explicit SOCKS agent, no redirects or fallback',async t=>{
+test('strict HTTPS responses, only fixed providers via SOCKS, never follow redirects or fall back to direct',async t=>{
   let status=200, body='{"ip":"8.8.8.8","success":true}'
   const calls=[]
   t.mock.method(https,'get',(url,options,cb)=>{
@@ -177,8 +177,8 @@ test('strict HTTPS response, explicit SOCKS agent, no redirects or fallback',asy
   status=302;await assert.rejects(check())
   status=200;body='{"ip":"127.0.0.1","success":true}';await assert.rejects(check())
   body='x'.repeat(5000);await assert.rejects(check())
-  assert.equal(calls.length,4)
-  assert.equal(new Set(calls).size,1)
+  assert.equal(calls.length,13)
+  assert.deepEqual([...new Set(calls.map(u=>new URL(u).hostname))],['ipwho.is','api64.ipify.org','ipinfo.io','ipapi.co'])
 })
 
 test('real temporary core: rejected loopback SOCKS destination never falls back to direct', {skip:!process.env.PBOX_TEST_CORE},async t=>{
@@ -197,4 +197,192 @@ test('real temporary core: rejected loopback SOCKS destination never falls back 
   assert.equal(data.error,'failed')
   assert.equal(e._probePorts.size,0)
   assert.deepEqual(e.state,initial)
+})
+
+test('home and node dialog can measure a public exit when the GeoIP endpoint is rate-limited', async t=>{
+  const e=engine(), calls=[]
+  e._withProbeCore=async (_,measure)=>measure([23450])
+  t.mock.method(https,'get',(url,options,cb)=>{
+    const host=new URL(url).hostname
+    calls.push([host,options.agent?.proxy?.port])
+    const blocked=host==='ipwho.is'
+    const res=Readable.from([blocked?'Too many requests':'{"ip":"8.8.8.8"}'])
+    Object.assign(res,{statusCode:blocked?429:200,headers:{'content-type':blocked?'text/plain':'application/json'},complete:true})
+    cb(res)
+    return new EventEmitter()
+  })
+  for(const current of [true,false]){
+    calls.length=0
+    const data=await inspect(e,'a',current)
+    assert.equal(data.exit,'8.8.8.8')
+    assert.equal(data.error,null)
+    // The modal reuses the primary service's 429 cooldown for this node.
+    assert.deepEqual(calls,current ? [['ipwho.is',23450],['api64.ipify.org',23450]] : [['api64.ipify.org',23450]])
+  }
+})
+
+test('fragmented UTF-8 locations do not corrupt the exit city',async t=>{
+  const e=engine()
+  e._withProbeCore=async (_,measure)=>measure([23450])
+  t.mock.method(https,'get',(_,options,cb)=>{
+    const data=Buffer.from(JSON.stringify({success:true,ip:'8.8.8.8',country_code:'JP',city:'東京'}))
+    const cut=data.indexOf('東')+1
+    const res=Readable.from([data.subarray(0,cut),data.subarray(cut)])
+    Object.assign(res,{statusCode:200,headers:{'content-type':'application/json; charset=UTF-8'},complete:true})
+    cb(res)
+    return new EventEmitter()
+  })
+  assert.equal((await inspect(e,'a',false)).exitGeo.city,'东京')
+})
+
+test('a cancelled address query does not initiate further requests',async t=>{
+  const ctrl=new AbortController(), calls=[]
+  ctrl.abort()
+  t.mock.method(https,'get',url=>{calls.push(String(url));throw Error('cancelled')})
+  await assert.rejects(exitAddress(12345,ctrl.signal))
+  assert.deepEqual(calls,[])
+})
+
+test('a slow primary leaves time for the secondary; cancelling the probe stops the chain',async t=>{
+  const attempts=[]
+  const ctrl=new AbortController()
+  const timeout=AbortSignal.timeout.bind(AbortSignal)
+  t.mock.method(AbortSignal,'timeout',ms=>timeout(ms===3500?15:ms))
+  const keepAlive=setTimeout(()=>{},1000)
+  t.after(()=>clearTimeout(keepAlive))
+  t.mock.method(https,'get',(url,{signal},cb)=>{
+    const req=new EventEmitter()
+    attempts.push(new URL(url).hostname)
+    if(attempts.length===2){
+      const res=Readable.from(['{"ip":"2606:4700:4700::1111"}'])
+      Object.assign(res,{statusCode:200,headers:{'content-type':'application/json'},complete:true})
+      cb(res)
+    }else{
+      signal.addEventListener('abort',()=>req.emit('error',signal.reason),{once:true})
+      if(attempts.length===3)queueMicrotask(()=>ctrl.abort())
+    }
+    return req
+  })
+  assert.equal(await exitAddress(12345,timeout(800)),'2606:4700:4700::1111')
+  await assert.rejects(exitAddress(12345,ctrl.signal),{name:'AbortError'})
+  assert.deepEqual(attempts,['ipwho.is','api64.ipify.org','ipwho.is'])
+})
+
+test('address diagnostics separate provider, core, configuration and outbound failures without leaking details',async t=>{
+  const e=engine()
+  t.mock.method(https,'get',()=>{throw Error('private.invalid')})
+  for(const [code,reason] of [['PROBE_CONFIG','config'],['PROBE_CORE','core'],['socket','dns'],['timeout','timeout'],['measure','provider']]){
+    e._withProbeCore=async(_,measure,signal,failures)=>{
+      if(code==='measure')return measure([23450])
+      if(code==='socket')failures[0]='dns'
+      throw Object.assign(Error('private.invalid'),{code,name:code==='timeout'?'TimeoutError':'Error'})
+    }
+    const result=await inspect(e,'a',false)
+    assert.equal(result.exit,null)
+    assert.equal(result.reason,reason)
+    assert.equal(result.error,reason==='timeout'?'timeout':'failed')
+    assert(!JSON.stringify(result).includes('private.invalid'))
+  }
+})
+
+test('fallbacks stop on first public address, rate limiting requires HTTP evidence',async t=>{
+  const e=engine(),calls=[]
+  let mode='fallback'
+  e._withProbeCore=async(_,fn)=>fn([23450])
+  t.mock.method(https,'get',(url,{agent},cb)=>{
+    const host=new URL(url).hostname
+    calls.push([host,agent.proxy.port])
+    const ip=host==='ipapi.co'?'8.8.4.4':'127.0.0.1'
+    const res=Readable.from([JSON.stringify({ip,success:true})])
+    const statusCode=mode==='limited'?429:mode==='unavailable'?503:200
+    Object.assign(res,{statusCode,headers:{'content-type':'application/json','retry-after':'30'},complete:true})
+    cb(res);return new EventEmitter()
+  })
+  assert.equal((await inspect(e,'a',false)).exit,'8.8.4.4')
+  assert.deepEqual(calls,['ipwho.is','api64.ipify.org','ipinfo.io','ipapi.co'].map(h=>[h,23450]))
+  mode='unavailable'
+  assert.equal((await inspect(e,'a',true)).reason,'provider')
+  mode='limited'
+  assert.equal((await inspect(e,'a',true)).reason,'rate')
+  const count=calls.length
+  assert.equal((await inspect(e,'a',false)).reason,'rate')
+  assert.equal(calls.length,count)
+})
+
+test('same-node home and modal share in-flight work, manual refresh remeasures but reuses entry geography',async t=>{
+  const e=engine(),calls=[],s1=new EventEmitter(),s2=new EventEmitter()
+  let runs=0,signal,finish
+  e.state.nodes[0].config.server='8.8.4.4'
+  const gate=new Promise(resolve=>{finish=resolve})
+  e._withProbeCore=async(_,fn,s)=>{runs++;signal=s;await gate;return fn([23450])}
+  t.mock.method(https,'get',(url,options,cb)=>{
+    calls.push(options.agent?'exit':'entry')
+    const res=Readable.from([JSON.stringify({ip:options.agent?'8.8.8.8':'8.8.4.4',country_code:'US',success:true})])
+    Object.assign(res,{statusCode:200,headers:{'content-type':'application/json'},complete:true})
+    cb(res);return new EventEmitter()
+  })
+  const home=inspect(e,'a',true,s1), modal=inspect(e,'a',false,s2)
+  await new Promise(r=>setImmediate(r))
+  s1.emit('close');finish()
+  await assert.rejects(home)
+  assert.equal((await modal).exit,'8.8.8.8')
+  assert.equal(signal.aborted,false)
+  assert.equal(runs,1)
+  assert.equal((await inspect(e,'a',false)).exit,'8.8.8.8')
+  assert.equal(runs,2)
+  assert.deepEqual(calls,['entry','exit','exit'])
+  assert.equal(s2.listenerCount('close'),0)
+})
+
+test('local TLS via real fixed-path core works even without a usable JS stack and survives primary failure',async t=>{
+  const fs=require('node:fs'), path=require('node:path'), http=require('node:http')
+  const bin=process.env.PBOX_TEST_CORE || path.join(__dirname,'../resources/cores',process.platform+'-'+process.arch,process.platform==='win32'?'sing-box.exe':'sing-box')
+  if(!fs.existsSync(bin))return t.skip('No bundled core for this platform')
+  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'pb-exit-test-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const key=path.join(dir,'key.pem'),cert=path.join(dir,'cert.pem')
+  try{require('node:child_process').execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=fixture.invalid','-addext','subjectAltName=DNS:fixture.invalid'],{stdio:'ignore'})}
+  catch{return t.skip('openssl not available')}
+  const ca=fs.readFileSync(cert),requests=[],tunnels=[]
+  let limit=false
+  const origin=https.createServer({key:fs.readFileSync(key),cert:ca},(req,res)=>{
+    requests.push(req.url)
+    if(limit && req.url==='/ipwho.is')return res.writeHead(429).end()
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({success:true,ip:'8.8.4.4'}))
+  })
+  const proxy=http.createServer()
+  proxy.on('connect',(req,socket,head)=>{
+    tunnels.push(req.url)
+    const upstream=net.connect(origin.address().port,'127.0.0.1',()=>{
+      socket.write('HTTP/1.1 200 OK\r\n\r\n')
+      if(head.length)upstream.write(head)
+      socket.pipe(upstream).pipe(socket)
+    })
+    socket.on('error',()=>upstream.destroy()).on('close',()=>upstream.destroy())
+    upstream.on('error',()=>socket.destroy()).on('close',()=>socket.destroy())
+  })
+  for(const server of [origin,proxy]){
+    await new Promise(r=>server.listen(0,'127.0.0.1',r))
+    t.after(()=>{server.closeAllConnections();server.close()})
+  }
+  const get=https.get
+  t.mock.method(https,'get',(url,opts,cb)=>{
+    assert.equal(opts.agent?.proxy?.host,'127.0.0.1')
+    const before=Error.stackTraceLimit
+    try{
+      Error.stackTraceLimit=0
+      return get('https://fixture.invalid/'+new URL(url).hostname,{...opts,ca},cb)
+    }finally{Error.stackTraceLimit=before}
+  })
+  const e=engine()
+  e.state.nodes[0]=node('a','http')
+  e.state.nodes[0].config.server_port=proxy.address().port
+  e.coreBin=()=>bin
+  e._withProbeCore=StandaloneEngine.prototype._withProbeCore
+  assert.equal((await inspect(e,'a',true)).exit,'8.8.4.4')
+  limit=true
+  assert.equal((await inspect(e,'a',false)).exit,'8.8.4.4')
+  assert.deepEqual(requests,['/ipwho.is','/ipwho.is','/api64.ipify.org'])
+  assert.deepEqual(tunnels,Array(3).fill('fixture.invalid:443'))
+  assert.equal(e._probePorts.size,0)
 })

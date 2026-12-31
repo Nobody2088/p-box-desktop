@@ -4,11 +4,51 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os')
 const {adapter,Lease}=require('./system-proxy.cjs')
 const {StandaloneEngine}=require('./engine.cjs')
 const tmp=t=>{const p=fs.mkdtempSync(path.join(os.tmpdir(),'pb-check-'));t.after(()=>fs.rmSync(p,{recursive:true,force:true}));return p}
-test('Mac native proxy patch preserves unrelated fields and reads fragmented input offline',{skip:process.platform!=='darwin'},t=>{
- const {execFileSync}=require('node:child_process')
- const file=path.join(tmp(t),'batch-test')
- execFileSync('/usr/bin/clang',['-fobjc-arc','-framework','Foundation',path.join(__dirname,'../native/proxy/batch_test.m'),'-o',file])
- execFileSync(file)
+test('macOS toggles never launch a private network authorization helper, even with a native reader',async t=>{
+ const dir=tmp(t),calls=[]
+ const off={on:false,host:'127.0.0.1',port:7890,auth:false}
+ let value=off
+ t.mock.method(require('./proxy-reader.cjs'),'reader',()=>async keys=>keys.map(()=>value))
+ const mac=adapter('darwin',async(bin,args)=>{
+  calls.push([bin,...args])
+  value={...value,on:args[2]==='on'}
+  return {ok:true,stdout:''}
+ },dir)
+ // Check before invoking anything: even a failing test must not prompt.
+ assert.equal(mac.writeBatch,undefined)
+ const key={kind:'webproxy',service:'fixture',serviceId:'fixture-id'}
+ mac.entries=async()=>[key]
+ mac.snapshot=async()=>[value]
+ const lease=new Lease(dir,mac)
+ for(let i=0;i<2;i++){
+  await lease.enable(7890)
+  assert.equal(value.on,true)
+  await lease.restore()
+  assert.deepEqual(value,off)
+ }
+ assert.deepEqual(calls,['on','off','on','off'].map(state=>['/usr/sbin/networksetup','-setwebproxystate','fixture',state]))
+})
+test('macOS re-applies a pending 0.0.8 restore without reauthorizing or overwriting a later edit',async t=>{
+ const dir=tmp(t),calls=[]
+ const before={on:false,host:'',port:0,auth:false},applied={on:true,host:'127.0.0.1',port:7890,auth:false}
+ const key={kind:'securewebproxy',service:'fixture',serviceId:'original'}
+ let value=before,ok=false
+ t.mock.method(require('./proxy-reader.cjs'),'reader',()=>async keys=>keys.map(()=>value))
+ const mac=adapter('darwin',async(bin,args)=>{calls.push([bin,...args]);return {ok,stdout:''}},dir)
+ assert.equal(mac.writeBatch,undefined)
+ const lease=new Lease(dir,mac)
+ const pending=[{key,before,applied,pendingApply:true}]
+ await lease.save(pending)
+ await assert.rejects(lease.restore(),/快照已保留/)
+ assert.deepEqual(await lease.load(),pending)
+ ok=true
+ await lease.restore()
+ assert.deepEqual(await lease.load(),[])
+ assert.deepEqual(calls,Array(2).fill(['/usr/sbin/networksetup','-setsecurewebproxystate','fixture','off']))
+ await lease.save(pending)
+ value={...applied,port:9988}
+ assert.equal(await lease.restore(),1)
+ assert.equal(calls.length,2)
 })
 function mock(){
  const before={webproxy:'old-a',securewebproxy:'old-b',proxybypassdomains:'localhost'}
@@ -134,6 +174,31 @@ test('failed port-change rollback never journals the intermediate proxy as the o
  m.driver.writeBatch=apply
  await new Lease(m.d,m.driver).restore()
  assert.deepEqual(m.state,m.before)
+})
+test('first enable rollback retries a committed but unapplied restore before clearing the journal',async t=>{
+ const m=batchFixture(t),apply=m.driver.writeBatch,read=m.driver.readBatch
+ let effective={...m.before},failRead=false
+ m.driver.readBatch=async keys=>{
+  if(failRead){failRead=false;throw Error('readback timeout')}
+  return read(keys)
+ }
+ m.driver.writeBatch=async changes=>{
+  await apply(changes)
+  if(m.batches.length===2)throw Error('rollback apply failed')
+  effective={...m.state};failRead=true
+  return true
+ }
+ await assert.rejects(m.lease.enable(7890),/快照已保留/)
+ assert.deepEqual(m.state,m.before)
+ assert.notDeepEqual(effective,m.before)
+ m.driver.refreshBatch=async()=>{throw Error('notification still pending')}
+ await assert.rejects(m.lease.restore(),/notification still pending/)
+ const retry=new Lease(m.d,m.driver)
+ assert.equal((await retry.load()).filter(r=>r.pendingApply).length,3)
+ m.driver.refreshBatch=async changes=>{assert.equal(changes.length,3);effective={...m.state}}
+ assert.equal(await retry.restore(),0)
+ assert.deepEqual(effective,m.before)
+ assert.deepEqual(await retry.load(),[])
 })
 test('Mac CLI fallback only changes state when endpoints already match',async()=>{
  const calls=[],mac=adapter('darwin',async(_,args)=>{calls.push(args);return {ok:true,stdout:''}})
