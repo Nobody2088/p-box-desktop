@@ -30,6 +30,19 @@ function geoLanguage(lang) {
   return String(lang || '').toLowerCase().startsWith('en') ? 'en' : 'zh-CN'
 }
 
+// Classify an outbound failure reported by the isolated core itself. These are
+// node/path failures, not query-provider failures; never show raw core lines.
+function classifyPathFailure(classification, line = '') {
+  const stage = /xhttp stage=([a-z-]+)/i.exec(String(line))?.[1]?.toLowerCase()
+  if (stage === 'tls') return 'path_tls'
+  if (stage === 'dial' || stage === 'create') return 'path_timeout'
+  if (classification === 'reality') return 'path_reality'
+  if (classification === 'tls') return 'path_tls'
+  if (classification === 'dns' || classification === 'ipv6') return 'path_dns'
+  if (classification === 'timeout' || classification === 'core') return 'path_timeout'
+  return 'path_connection'
+}
+
 async function requestJson(url, agent, signal) {
   signal.throwIfAborted()
   const res = await new Promise((resolve, reject) => {
@@ -70,11 +83,14 @@ function remember(map, key, value) {
 
 // Try one service at a time, always over the same fixed outbound. The sum
 // of deadlines fits the overall budget including temporary core startup.
-async function exitDetails(port, signal = AbortSignal.timeout(12000), lang = 'zh-CN', cooldown = new Map(), pathId = '') {
+async function exitDetails(port, signal = AbortSignal.timeout(26000), lang = 'zh-CN', cooldown = new Map(), pathId = '', nodePath = null) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('port')
   const primary = `https://ipwho.is/?lang=${geoLanguage(lang)}&fields=${GEO_FIELDS}`
-  const providers = [[primary,3500], ['https://api64.ipify.org/?format=json',3000],
-    ['https://ipinfo.io/json',2450], ['https://ipapi.co/json/',2450]]
+  // Give the first provider enough time for a slow mobile/transoceanic node
+  // (the old working implementation allowed 8s). The core reports node-level
+  // failures independently; those abort the current attempt and skip fallbacks.
+  const providers = [[primary,16000], ['https://api64.ipify.org/?format=json',3500],
+    ['https://ipinfo.io/json',3500], ['https://ipapi.co/json/',3500]]
   let lastError
   for (const [url,ms] of providers) {
     signal.throwIfAborted()
@@ -85,7 +101,10 @@ async function exitDetails(port, signal = AbortSignal.timeout(12000), lang = 'zh
     // agent-base otherwise infers the protocol from a JS stack trace.
     agent.protocol = 'https:'
     try {
-      const result = await requestJson(url, agent, AbortSignal.any([signal, deadline]))
+      const attemptSignal = nodePath?.abort
+        ? AbortSignal.any([signal, deadline, nodePath.abort.signal])
+        : AbortSignal.any([signal, deadline])
+      const result = await requestJson(url, agent, attemptSignal)
       if (!publicIp(result?.ip) || result.error || result.success === false || (url === primary && result.success !== true)) throw Error('response')
       if (url === primary) return { ip: result.ip, geo: normalizePlace(result, geoLanguage(lang)) }
       // Never submit a measured exit to a direct location lookup.
@@ -93,7 +112,17 @@ async function exitDetails(port, signal = AbortSignal.timeout(12000), lang = 'zh
       return { ip: result.ip, geo: countryCode ? { countryCode, city:'', country:'' } : null }
     } catch (err) {
       signal.throwIfAborted()
-      if (err.code === 'IP_RATE') remember(cooldown,key,Date.now()+err.wait)
+      if (nodePath?.state?.reason) {
+        throw Object.assign(Error('node path failure'), { code:'IP_PATH', pathReason:nodePath.state.reason })
+      }
+      if (err.code === 'IP_RATE') {
+        remember(cooldown,key,Date.now()+err.wait)
+        lastError = err
+      } else if (nodePath && /Proxy connection timed out|SOCKS5?.*(?:timeout|refused|closed)/i.test(String(err?.message||''))) {
+        // The local SOCKS request never established a tunnel. Trying another
+        // provider through the same broken path only multiplies the wait.
+        throw Object.assign(Error('node path failure'), { code:'IP_PATH', pathReason:'path_timeout' })
+      }
       else lastError = deadline.aborted ? deadline.reason : err
     } finally { agent.destroy() }
   }
@@ -201,15 +230,23 @@ async function measure(engine, path, lang, signal, session, pathId) {
     const targetCandidates = target !== entry ? candidates(target) : Promise.resolve([])
     const failures = []
     let reason, measuring = false
+    const nodePathState = {}
+    const nodePathAbort = new AbortController()
+    const onFailure = (index, classification, line) => {
+      if (index !== 0 || nodePathState.reason) return
+      nodePathState.reason = classifyPathFailure(classification, line)
+      nodePathAbort.abort()
+    }
     const exitProbe = engine._withProbeCore([path.at(-1)], ([port]) => {
       measuring = true
-      return exitDetails(port, signal, lang, session.cooldown, pathId)
-    }, signal, failures, (_, ...args) => fixedConfig(path, ...args)).catch(err => {
+      return exitDetails(port, signal, lang, session.cooldown, pathId, { abort:nodePathAbort, state:nodePathState })
+    }, signal, failures, (_, ...args) => fixedConfig(path, ...args), onFailure).catch(err => {
       // Only return a fixed category; a raw exception may include a server or credential.
-      if (signal.aborted || err?.name === 'TimeoutError' || err?.code === 'ETIMEDOUT') reason = 'timeout'
+      if (err?.code === 'IP_PATH') reason = err.pathReason || 'path_connection'
+      else if (signal.aborted || err?.name === 'TimeoutError' || err?.code === 'ETIMEDOUT') reason = 'timeout'
       else if (err?.code === 'IP_RATE') reason = 'rate'
       else if (err?.code === 'PROBE_CONFIG') reason = 'config'
-      else if (Object.hasOwn(probe.failureLabels, failures[0])) reason = failures[0]
+      else if (Object.hasOwn(probe.failureLabels, failures[0])) reason = classifyPathFailure(failures[0], '')
       else if (err?.code === 'PROBE_CORE' || !measuring) reason = 'core'
       else if (/^ERR_(TLS|SSL)|CERT_/.test(err?.code || '')) reason = 'tls'
       else reason = 'provider'
@@ -250,7 +287,7 @@ async function inspect(engine, id, current, socket, lang = 'zh-CN') {
     job = session.jobs.get(key)
     if (!job || job.child!==child || job.controller.signal.aborted) {
       const controller = new AbortController()
-      const signal = AbortSignal.any([controller.signal, engine._probeAbort.signal, AbortSignal.timeout(14000)])
+      const signal = AbortSignal.any([controller.signal, engine._probeAbort.signal, AbortSignal.timeout(28000)])
       job = { controller, child, users:0 }
       job.promise = measure(engine,path,language,signal,session,pathId).finally(()=>{
         if (session.jobs.get(key)===job) session.jobs.delete(key)

@@ -2792,7 +2792,7 @@ class StandaloneEngine {
     });
   }
 
-  async _withProbeCore(nodes, measure, signal = this._probeAbort.signal, failures = [], makeConfig = probe.config) {
+  async _withProbeCore(nodes, measure, signal = this._probeAbort.signal, failures = [], makeConfig = probe.config, onFailure) {
     signal.throwIfAborted();
     let child, tempDir, measuring = false, exited = false;
     const onCancel = () => child?.kill('SIGTERM');
@@ -2830,8 +2830,8 @@ class StandaloneEngine {
       });
       signal.addEventListener('abort', onCancel, { once: true });
       const started = Date.now();
-      probe.probeLog(child.stdout, failures, nodes.length);
-      probe.probeLog(child.stderr, failures, nodes.length);
+      probe.probeLog(child.stdout, failures, nodes.length, onFailure);
+      probe.probeLog(child.stderr, failures, nodes.length, onFailure);
       child.once('error', () => { exited = true; });
       child.once('exit', () => { exited = true; });
       let ready = false;

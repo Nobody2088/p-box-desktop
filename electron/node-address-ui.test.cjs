@@ -48,6 +48,7 @@ for(const current of [true,false])test(`${current?'home':'node modal'} presents 
   assert.match(await render(current,{...result,exit:null,error:'failed',reason:'config'}),/配置无效/)
   assert.match(await render(current,{status:429}),/检测繁忙/)
   assert.match(await render(current,{...result,exit:null,error:'failed',reason:'rate'}),/查询服务限流/)
+  assert.match(await render(current,{...result,exit:null,error:'failed',reason:'path_tls'}),/节点 TLS 握手超时/)
   assert.match(await render(current,{status:408}),/检测超时/)
   assert.match(await render(current,{status:409},'en'),/Node changed/)
 })

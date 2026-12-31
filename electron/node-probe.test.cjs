@@ -50,6 +50,15 @@ function reply(cb, statusCode, headers = {}, body = []) {
   return new EventEmitter()
 }
 
+test('probe log reports core-reported outbound failures to the caller without exposing raw lines in results', async () => {
+  const failures=[],seen=[]
+  const stream=Readable.from(['ERROR outbound/vless[out-0]: xhttp stage=tls: context deadline exceeded\n'])
+  probe.probeLog(stream,failures,1,(index,reason,line)=>seen.push([index,reason,/xhttp stage=tls/.test(line)]))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(failures,['timeout'])
+  assert.deepEqual(seen,[[0,'timeout',true]])
+})
+
 test('probe: HTTP to HTTPS uses the same SOCKS proxy without stack-based protocol detection', async t => {
   const seen = []
   t.mock.method(http, 'get', (_url, {agent}, cb) => {

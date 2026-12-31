@@ -71,7 +71,7 @@ function classifyFailure(message) {
   if (/tls:|handshake|x509|certificate|ERR_TLS|ERR_SSL/i.test(message)) return 'tls'
   if (/refused|reset by peer|unexpected EOF|no route|unreachable|dial tcp/i.test(message)) return 'connection'
 }
-function probeLog(stream, failures, count) {
+function probeLog(stream, failures, count, onFailure) {
   let pending = ''
   stream?.on('data', chunk => {
     const lines = (pending + chunk.toString()).split(/\r?\n/)
@@ -82,7 +82,10 @@ function probeLog(stream, failures, count) {
       if (!match || Number(match[1]) >= count) continue
       const index = Number(match[1])
       const reason = classifyFailure(line)
-      if (reason && (!failures[index] || (failures[index] === 'connection' && ['dns','ipv6'].includes(reason)) || reason === 'reality' || (reason === 'tls' && failures[index] !== 'reality'))) failures[index] = reason
+      if (reason && (!failures[index] || (failures[index] === 'connection' && ['dns','ipv6'].includes(reason)) || reason === 'reality' || (reason === 'tls' && failures[index] !== 'reality'))) {
+        failures[index] = reason
+        try { onFailure?.(index, reason, line) } catch { /* observer must never break probing */ }
+      }
     }
   })
 }

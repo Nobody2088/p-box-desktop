@@ -341,7 +341,7 @@ export const api = {
     post<import('./types').NodeMutationResponse>('/api/desktop/nodes/import', { text }, { timeoutMs: 60_000 }),
   nodeAddress: (id: string, current: boolean, signal: AbortSignal, lang = 'zh') =>
     post<import('./types').NodeAddressResult>(
-      '/api/desktop/nodes/address', {id, current, lang}, {signal, timeoutMs:20000}),
+      '/api/desktop/nodes/address', {id, current, lang}, {signal, timeoutMs:35000}),
   nodeDetails: (id: string) =>
     post<{ name: string; revision: string; config: Record<string, unknown> }>(`/api/desktop/nodes/${encodeURIComponent(id)}/details`),
   shareNode: (id: string) =>

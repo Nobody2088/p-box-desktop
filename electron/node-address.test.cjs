@@ -247,7 +247,7 @@ test('a slow primary leaves time for the secondary; cancelling the probe stops t
   const attempts=[]
   const ctrl=new AbortController()
   const timeout=AbortSignal.timeout.bind(AbortSignal)
-  t.mock.method(AbortSignal,'timeout',ms=>timeout(ms===3500?15:ms))
+  t.mock.method(AbortSignal,'timeout',ms=>timeout(ms===16000?15:ms))
   const keepAlive=setTimeout(()=>{},1000)
   t.after(()=>clearTimeout(keepAlive))
   t.mock.method(https,'get',(url,{signal},cb)=>{
@@ -271,7 +271,7 @@ test('a slow primary leaves time for the secondary; cancelling the probe stops t
 test('address diagnostics separate provider, core, configuration and outbound failures without leaking details',async t=>{
   const e=engine()
   t.mock.method(https,'get',()=>{throw Error('private.invalid')})
-  for(const [code,reason] of [['PROBE_CONFIG','config'],['PROBE_CORE','core'],['socket','dns'],['timeout','timeout'],['measure','provider']]){
+  for(const [code,reason] of [['PROBE_CONFIG','config'],['PROBE_CORE','core'],['socket','path_dns'],['timeout','timeout'],['measure','provider']]){
     e._withProbeCore=async(_,measure,signal,failures)=>{
       if(code==='measure')return measure([23450])
       if(code==='socket')failures[0]='dns'
@@ -385,4 +385,50 @@ test('local TLS via real fixed-path core works even without a usable JS stack an
   assert.deepEqual(requests,['/ipwho.is','/ipwho.is','/api64.ipify.org'])
   assert.deepEqual(tunnels,Array(3).fill('fixture.invalid:443'))
   assert.equal(e._probePorts.size,0)
+})
+
+test('a core-reported node TLS failure aborts the query immediately and skips other providers',async t=>{
+  const e=engine(),calls=[]
+  let notify
+  e._withProbeCore=async(_, measure, signal, failures, makeConfig, onFailure)=>{
+    notify=onFailure
+    return measure([23450])
+  }
+  t.mock.method(https,'get',(url,{signal},cb)=>{
+    calls.push(new URL(url).hostname)
+    const req=new EventEmitter()
+    const stop=()=>req.emit('error',signal.reason||Object.assign(Error('aborted'),{name:'AbortError'}))
+    if(signal.aborted)setImmediate(stop);else signal.addEventListener('abort',stop,{once:true})
+    setImmediate(()=>notify?.(0,'timeout','ERROR [x] outbound/vless[out-0]: xhttp stage=tls: context deadline exceeded'))
+    return req
+  })
+  const started=performance.now()
+  const result=await inspect(e,'a',false)
+  assert.equal(result.exit,null)
+  assert.equal(result.error,'failed')
+  assert.equal(result.reason,'path_tls')
+  assert.deepEqual(calls,['ipwho.is'])
+  assert.ok(performance.now()-started<1500)
+})
+
+test('a node-level DNS or REALITY failure is not mislabeled as a query provider outage',async t=>{
+  for(const [line,classification,reason] of [
+    ['ERROR outbound/vless[out-0]: lookup: no such host','dns','path_dns'],
+    ['ERROR outbound/vless[out-0]: REALITY: verification failed','reality','path_reality'],
+    ['ERROR outbound/vless[out-0]: xhttp stage=dial: i/o timeout','timeout','path_timeout'],
+  ]){
+    const e=engine()
+    e._withProbeCore=async(_, measure, signal, failures, makeConfig, onFailure)=>{
+      const pending=measure([23450])
+      setImmediate(()=>onFailure?.(0,classification,line))
+      return pending
+    }
+    t.mock.method(https,'get',(url,{signal},cb)=>{
+      const req=new EventEmitter()
+      const stop=()=>req.emit('error',signal.reason||Object.assign(Error('aborted'),{name:'AbortError'}))
+      if(signal.aborted)setImmediate(stop);else signal.addEventListener('abort',stop,{once:true})
+      return req
+    })
+    assert.equal((await inspect(e,'a',false)).reason,reason,line)
+  }
 })

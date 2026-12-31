@@ -107,7 +107,7 @@ export interface NodeAddressResult {
   hops: number
   exit: string | null
   error: 'timeout' | 'failed' | null
-  reason?: NonNullable<NodeItem['delayFailure']> | 'provider' | 'rate'
+  reason?: NonNullable<NodeItem['delayFailure']> | 'provider' | 'rate' | 'path_tls' | 'path_timeout' | 'path_reality' | 'path_dns' | 'path_connection'
   entryGeo: NodeAddressGeo | null
   targetGeo: NodeAddressGeo | null
   exitGeo: NodeAddressGeo | null
